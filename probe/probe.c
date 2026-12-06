@@ -1,0 +1,412 @@
+/* xmbprobe.suprx: maps SceShell's UI so the XMB can take over the home screen.
+ *
+ * Install under *main. It changes nothing: it only hooks ScePaf (the UI
+ * framework SceShell is built with) and writes what it sees to
+ * ux0:data/xmbprobe.log:
+ *   - every PAF plugin SceShell loads (name, resource file)
+ *   - every plugin name SceShell looks up
+ *   - every page SceShell opens or closes, with the full widget tree of the
+ *     page as it is built (class, name, hash, position, size, children)
+ *   - 30 s and 90 s after boot, the widget trees of all pages still open,
+ *     including what was added after they opened (the bubbles)
+ *
+ * Widget layout (offsets) and NIDs: from the ScePaf-RE project headers.
+ */
+#include <psp2/kernel/modulemgr.h>
+#include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/clib.h>
+#include <psp2/io/fcntl.h>
+#include <taihen.h>
+#include <stdarg.h>
+#include <stdint.h>
+
+#define LOG_PATH "ux0:data/xmbprobe.log"
+
+/* ---- ScePaf NIDs ---- */
+#define PAF_MOD "ScePaf"
+#define LIB_TOPLEVEL 0x4D9A9DD0 /* ScePafToplevel: paf::Plugin */
+#define LIB_WIDGET 0x073F8C68   /* ScePafWidget: paf::ui::* */
+#define NID_FIND 0x004D98CC           /* Plugin::Find(const char *) */
+#define NID_LOADSYNC 0xBE479650       /* Plugin::LoadSync(InitParam const&, cb, int) */
+#define NID_LOADASYNC 0xF702E40A      /* Plugin::LoadAsync(InitParam const&, cb, int) */
+#define NID_PAGEOPEN_ID 0x30B442D9    /* Plugin::PageOpen(IDParam const&, PageOpenParam const&) */
+#define NID_PAGEOPEN_EL 0x4B5FE871    /* Plugin::PageOpen(cxml::Element const&, PageOpenParam const&) */
+#define NID_PAGECLOSE_ID 0x3FE812F6   /* Plugin::PageClose(IDParam const&, PageCloseParam const&) */
+#define NID_PAGECLOSE_EL 0x7AA8DE18   /* Plugin::PageClose(cxml::Element const&, PageCloseParam const&) */
+#define NID_PAGECLOSEALL 0xF9639E7F   /* Plugin::PageCloseAll() */
+
+/* ---- object layouts (32-bit) ----
+ * paf::string  { char *ptr; size_t count; alloc }            12 bytes
+ * IDParam      { string m_id; uint32_t m_idhash; }            16 bytes
+ * paf::list    { node *root; int32 count; allocs }            12 bytes
+ * list node    { node *prev; node *next; T val; }
+ * ui::Widget   m_pos @0x28, m_size @0x48, m_name @0x140,
+ *              m_parent @0x168, m_children @0x170
+ * InitParam    name @0x00, caller_name @0x0C, resource_file @0x2C */
+#define W_POS 0x28
+#define W_SIZE 0x48
+#define W_NAME 0x140
+#define W_PARENT 0x168
+#define W_CHILDREN 0x170
+#define IP_NAME 0x00
+#define IP_CALLER 0x0C
+#define IP_RESOURCE 0x2C
+
+static const struct {
+    const char *name;
+    uint32_t nid;
+} k_types[] = {
+    {"ButtonBase", 0x0C27E5ED}, {"ScrollView", 0xC1680F39}, {"AppIconBase", 0xCDA6ACBE},
+    {"ImageButton", 0xBCDBE29A}, {"PlaneButton", 0x75D4C5F0}, {"ProgressBar", 0x064AF4AA},
+    {"RadioButton", 0x9D26B32A}, {"ScrollBar2d", 0x00714ACB}, {"CornerButton", 0x8E8EA698},
+    {"PageTurnBase", 0xB37108A7}, {"AppIconSimple", 0xAAECAF31}, {"BusyIndicator", 0xDBCC58BB},
+    {"ImageSlideBar", 0xBEEE0DCA}, {"SlidingDrawer", 0x167D054C}, {"ScrollBarTouch", 0xF64A59EF},
+    {"ScrollViewBase", 0x2CDBBC1B}, {"CompositeButton", 0xE3AFE3D2}, {"CompositeDrawer", 0x8A9DDAE6},
+    {"StateButtonBase", 0x8B0C4F14}, {"ProgressBarTouch", 0xD3057352}, {"ScrollViewParent", 0xDA94A4AE},
+    {"Box", 0x3A28435A}, {"Text", 0x45AA2058}, {"Group", 0x4923EE85}, {"Plane", 0xE3700EE7},
+    {"Scene", 0x39C194E8}, {"Button", 0x240106D7}, {"Camera", 0x3E2D18C5}, {"Dialog", 0x644CA867},
+    {"Widget", 0x6A74B572}, {"NumSpin", 0xE055FBA3}, {"TextBox", 0xBE985097}, {"CheckBox", 0x8EC2F0BF},
+    {"FileList", 0x8A33FF2B}, {"ItemSpin", 0x9B72616F}, {"ListItem", 0xCB4AF8D4}, {"ListView", 0x32B98BD0},
+    {"PageTurn", 0x2F886BFA}, {"RadioBox", 0xF7086918}, {"RichText", 0x7A10B2CE}, {"SlideBar", 0x63E55B87},
+    {"SpinBase", 0xDD6D6411}, {"Supplier", 0x90C77CC5}, {"AppIcon2d", 0xB102817A},
+    {"DirectBar", 0x15087DB7}, {"ScrollBar", 0xB3878D10},
+};
+#define NTYPES (sizeof k_types / sizeof k_types[0])
+static uintptr_t g_type_addr[NTYPES];
+
+/* ---------------- log ---------------- */
+
+static SceUID g_lock = -1;
+static char g_buf[16384];
+static int g_len;
+static int g_lines;
+#define MAX_LINES 60000
+
+static void flush_locked(void) {
+    if (g_len <= 0) return;
+    SceUID fd = sceIoOpen(LOG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+    if (fd >= 0) {
+        sceIoWrite(fd, g_buf, g_len);
+        sceIoClose(fd);
+    }
+    g_len = 0;
+}
+
+static void lg(const char *fmt, ...) {
+    char line[320];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = sceClibVsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    if (n <= 0) return;
+    if (n >= (int)sizeof line) n = sizeof line - 1;
+    if (g_lock >= 0) sceKernelLockMutex(g_lock, 1, NULL);
+    if (g_lines < MAX_LINES) {
+        g_lines++;
+        if (g_len + n > (int)sizeof g_buf) flush_locked();
+        sceClibMemcpy(g_buf + g_len, line, n);
+        g_len += n;
+    }
+    if (g_lock >= 0) sceKernelUnlockMutex(g_lock, 1);
+}
+
+static void lg_flush(void) {
+    if (g_lock >= 0) sceKernelLockMutex(g_lock, 1, NULL);
+    flush_locked();
+    if (g_lock >= 0) sceKernelUnlockMutex(g_lock, 1);
+}
+
+/* ---------------- safe reads ---------------- */
+
+/* User heap / data on the Vita lives here; anything else is not followed. */
+static int ok_ptr(const void *p) {
+    uintptr_t a = (uintptr_t)p;
+    return a >= 0x81000000u && a < 0xA0000000u && !(a & 3);
+}
+
+static uint32_t rd32(const void *base, uint32_t off) {
+    return *(const volatile uint32_t *)((const char *)base + off);
+}
+
+/* Copies a paf::string at base+off into out (printable ASCII only). */
+static void rd_str(const void *base, uint32_t off, char *out, int size) {
+    out[0] = 0;
+    const char *p = (const char *)rd32(base, off);
+    uint32_t n = rd32(base, off + 4);
+    if (!p || n == 0) return;
+    if ((uintptr_t)p < 0x81000000u || (uintptr_t)p >= 0xF0000000u || n > 200) {
+        sceClibSnprintf(out, size, "<str %p/%u>", p, (unsigned)n);
+        return;
+    }
+    int i = 0;
+    for (; i < size - 1 && i < (int)n; i++) {
+        char c = p[i];
+        out[i] = (c >= 32 && c < 127) ? c : '?';
+    }
+    out[i] = 0;
+}
+
+static int fl(const void *w, uint32_t off) { /* float field as int */
+    float f = *(const volatile float *)((const char *)w + off);
+    if (!(f > -100000.0f && f < 100000.0f)) return -99999;
+    return (int)f;
+}
+
+/* Class of a widget: find its GetTypeName implementation in its vtable. */
+static const char *type_of(const void *w, uint32_t *vt_out) {
+    const uintptr_t *vt = (const uintptr_t *)rd32(w, 0);
+    *vt_out = (uint32_t)(uintptr_t)vt;
+    /* vtables live in module data: the app's (0x81..) or system modules' (0xE0..) */
+    if (!vt || (uintptr_t)vt < 0x81000000u || (uintptr_t)vt >= 0xF0000000u || ((uintptr_t)vt & 3)) return "?";
+    for (int s = 0; s < 64; s++) {
+        uintptr_t f = vt[s] & ~(uintptr_t)1;
+        if (!f) continue;
+        for (unsigned t = 0; t < NTYPES; t++)
+            if (g_type_addr[t] && f == (g_type_addr[t] & ~(uintptr_t)1)) return k_types[t].name;
+    }
+    return "?";
+}
+
+/* ---------------- widget tree ---------------- */
+
+static int g_nodes;
+
+static void walk(const void *w, int depth) {
+    if (!ok_ptr(w) || depth > 24 || g_nodes > 20000) return;
+    g_nodes++;
+    char name[64];
+    rd_str(w, W_NAME, name, sizeof name);
+    uint32_t hash = rd32(w, W_NAME + 12);
+    uint32_t vt;
+    const char *type = type_of(w, &vt);
+    const void *root = (const void *)rd32(w, W_CHILDREN);
+    int count = (int)rd32(w, W_CHILDREN + 4);
+    lg("%*s%s %p name='%s' hash=%08X pos=%d,%d size=%dx%d kids=%d vt=%08X\n", depth * 2, "", type, w,
+       name, (unsigned)hash, fl(w, W_POS), fl(w, W_POS + 4), fl(w, W_SIZE), fl(w, W_SIZE + 4), count,
+       (unsigned)vt);
+    if (!ok_ptr(root) || count <= 0 || count > 2000) return;
+    const void *node = (const void *)rd32(root, 4); /* root->next */
+    for (int i = 0; i < count && ok_ptr(node) && node != root; i++) {
+        walk((const void *)rd32(node, 8), depth + 1);
+        node = (const void *)rd32(node, 4);
+    }
+}
+
+/* ---------------- open pages ---------------- */
+
+#define MAX_PAGES 96
+static struct page {
+    void *plugin;
+    const void *elem; /* cxml::Element* when opened from an element */
+    uint32_t hash;    /* IDParam hash when opened by id */
+    void *scene;
+    int open;
+} g_pages[MAX_PAGES];
+static int g_npages;
+
+static void page_add(void *plugin, const void *elem, uint32_t hash, void *scene) {
+    if (!scene) return;
+    for (int i = 0; i < g_npages; i++)
+        if (g_pages[i].scene == scene) {
+            g_pages[i].open = 1;
+            return;
+        }
+    if (g_npages >= MAX_PAGES) return;
+    g_pages[g_npages++] = (struct page){plugin, elem, hash, scene, 1};
+}
+
+/* ---------------- plugin names ---------------- */
+
+#define MAX_NAMES 96
+static struct {
+    char name[48];
+    void *plugin;
+} g_names[MAX_NAMES];
+static int g_nnames;
+
+static const char *plugin_name(const void *plugin) {
+    for (int i = 0; i < g_nnames; i++)
+        if (g_names[i].plugin == plugin) return g_names[i].name;
+    return "?";
+}
+
+/* ---------------- hooks ---------------- */
+
+static tai_hook_ref_t h_find, h_loadsync, h_loadasync, h_open_id, h_open_el, h_close_id, h_close_el,
+    h_closeall;
+static SceUID u_hooks[8];
+
+static void *find_hook(const char *name) {
+    void *r = TAI_CONTINUE(void *, h_find, name);
+    if (name && g_nnames < MAX_NAMES) {
+        int seen = 0;
+        for (int i = 0; i < g_nnames; i++)
+            if (!sceClibStrncmp(g_names[i].name, name, sizeof g_names[i].name)) {
+                seen = 1;
+                if (r) g_names[i].plugin = r;
+            }
+        if (!seen) {
+            sceClibStrncpy(g_names[g_nnames].name, name, sizeof g_names[g_nnames].name - 1);
+            g_names[g_nnames].plugin = r;
+            g_nnames++;
+            lg("find '%s' -> %p\n", name, r);
+        }
+    }
+    return r;
+}
+
+static void log_load(const char *kind, const void *ip) {
+    if (!ok_ptr(ip)) return;
+    char name[64], caller[64], res[96];
+    rd_str(ip, IP_NAME, name, sizeof name);
+    rd_str(ip, IP_CALLER, caller, sizeof caller);
+    rd_str(ip, IP_RESOURCE, res, sizeof res);
+    lg("%s plugin='%s' caller='%s' resource='%s'\n", kind, name, caller, res);
+}
+
+static void loadsync_hook(const void *ip, void *cb, int opt) {
+    log_load("load_sync", ip);
+    TAI_CONTINUE(void, h_loadsync, ip, cb, opt);
+}
+
+static void loadasync_hook(const void *ip, void *cb, int opt) {
+    log_load("load_async", ip);
+    TAI_CONTINUE(void, h_loadasync, ip, cb, opt);
+}
+
+static void *open_id_hook(void *plugin, const void *id, const void *param) {
+    void *scene = TAI_CONTINUE(void *, h_open_id, plugin, id, param);
+    char name[64] = "";
+    uint32_t hash = 0;
+    if (ok_ptr(id)) {
+        rd_str(id, 0, name, sizeof name);
+        hash = rd32(id, 12);
+    }
+    lg("page_open plugin=%p(%s) id='%s' hash=%08X -> scene %p\n", plugin, plugin_name(plugin), name,
+       (unsigned)hash, scene);
+    if (ok_ptr(scene)) {
+        g_nodes = 0;
+        walk(scene, 1);
+        page_add(plugin, 0, hash, scene);
+    }
+    lg_flush();
+    return scene;
+}
+
+static void *open_el_hook(void *plugin, const void *elem, const void *param) {
+    void *scene = TAI_CONTINUE(void *, h_open_el, plugin, elem, param);
+    lg("page_open plugin=%p(%s) element=%p -> scene %p\n", plugin, plugin_name(plugin), elem, scene);
+    if (ok_ptr(scene)) {
+        g_nodes = 0;
+        walk(scene, 1);
+        page_add(plugin, elem, 0, scene);
+    }
+    lg_flush();
+    return scene;
+}
+
+static void close_id_hook(void *plugin, const void *id, const void *param) {
+    uint32_t hash = ok_ptr(id) ? rd32(id, 12) : 0;
+    lg("page_close plugin=%p(%s) hash=%08X\n", plugin, plugin_name(plugin), (unsigned)hash);
+    for (int i = 0; i < g_npages; i++)
+        if (g_pages[i].plugin == plugin && g_pages[i].hash == hash && hash) g_pages[i].open = 0;
+    TAI_CONTINUE(void, h_close_id, plugin, id, param);
+}
+
+static void close_el_hook(void *plugin, const void *elem, const void *param) {
+    lg("page_close plugin=%p(%s) element=%p\n", plugin, plugin_name(plugin), elem);
+    for (int i = 0; i < g_npages; i++)
+        if (g_pages[i].plugin == plugin && g_pages[i].elem == elem && elem) g_pages[i].open = 0;
+    TAI_CONTINUE(void, h_close_el, plugin, elem, param);
+}
+
+static void closeall_hook(void *plugin) {
+    lg("page_close_all plugin=%p(%s)\n", plugin, plugin_name(plugin));
+    for (int i = 0; i < g_npages; i++)
+        if (g_pages[i].plugin == plugin) g_pages[i].open = 0;
+    TAI_CONTINUE(void, h_closeall, plugin);
+}
+
+/* ---------------- later dumps ---------------- */
+
+static void dump_open_pages(const char *when) {
+    lg("==== %s: %d pages seen ====\n", when, g_npages);
+    for (int i = 0; i < g_npages; i++) {
+        struct page *p = &g_pages[i];
+        lg("-- page %d plugin=%p(%s) hash=%08X element=%p scene=%p %s\n", i, p->plugin,
+           plugin_name(p->plugin), (unsigned)p->hash, p->elem, p->scene, p->open ? "OPEN" : "closed");
+        if (!p->open) continue;
+        g_nodes = 0;
+        walk(p->scene, 1);
+        lg_flush();
+    }
+    lg("==== plugin names ====\n");
+    for (int i = 0; i < g_nnames; i++) lg("  '%s' -> %p\n", g_names[i].name, g_names[i].plugin);
+    lg_flush();
+}
+
+static volatile int g_stop;
+
+static int probe_thread(SceSize args, void *argp) {
+    (void)args;
+    (void)argp;
+    for (int s = 0; s < 30 && !g_stop; s++) sceKernelDelayThread(1000000);
+    if (!g_stop) dump_open_pages("30 s after boot");
+    for (int s = 0; s < 60 && !g_stop; s++) sceKernelDelayThread(1000000);
+    if (!g_stop) dump_open_pages("90 s after boot");
+    return 0;
+}
+
+static SceUID hook(int slot, tai_hook_ref_t *ref, uint32_t lib, uint32_t nid, const void *fn, const char *what) {
+    SceUID r = taiHookFunctionExport(ref, PAF_MOD, lib, nid, fn);
+    u_hooks[slot] = r;
+    lg("hook %s -> 0x%08X\n", what, (unsigned)r);
+    return r;
+}
+
+void _start() __attribute__((weak, alias("module_start")));
+
+int module_start(SceSize argc, const void *args) {
+    (void)argc;
+    (void)args;
+    for (int i = 0; i < 8; i++) u_hooks[i] = -1;
+    g_lock = sceKernelCreateMutex("xmbprobe_log", 0, 0, NULL);
+    sceIoRemove(LOG_PATH);
+    lg("xmbprobe start\n");
+
+    for (unsigned t = 0; t < NTYPES; t++) {
+        uintptr_t a = 0;
+        if (taiGetModuleExportFunc(PAF_MOD, LIB_WIDGET, k_types[t].nid, &a) >= 0) g_type_addr[t] = a;
+    }
+    {
+        int found = 0;
+        for (unsigned t = 0; t < NTYPES; t++) found += g_type_addr[t] != 0;
+        lg("type names resolved: %d/%d\n", found, (int)NTYPES);
+    }
+
+    hook(0, &h_find, LIB_TOPLEVEL, NID_FIND, find_hook, "Plugin::Find");
+    hook(1, &h_loadsync, LIB_TOPLEVEL, NID_LOADSYNC, loadsync_hook, "Plugin::LoadSync");
+    hook(2, &h_loadasync, LIB_TOPLEVEL, NID_LOADASYNC, loadasync_hook, "Plugin::LoadAsync");
+    hook(3, &h_open_id, LIB_TOPLEVEL, NID_PAGEOPEN_ID, open_id_hook, "Plugin::PageOpen(id)");
+    hook(4, &h_open_el, LIB_TOPLEVEL, NID_PAGEOPEN_EL, open_el_hook, "Plugin::PageOpen(element)");
+    hook(5, &h_close_id, LIB_TOPLEVEL, NID_PAGECLOSE_ID, close_id_hook, "Plugin::PageClose(id)");
+    hook(6, &h_close_el, LIB_TOPLEVEL, NID_PAGECLOSE_EL, close_el_hook, "Plugin::PageClose(element)");
+    hook(7, &h_closeall, LIB_TOPLEVEL, NID_PAGECLOSEALL, closeall_hook, "Plugin::PageCloseAll");
+    lg_flush();
+
+    SceUID th = sceKernelCreateThread("xmbprobe", probe_thread, 0x10000100, 0x4000, 0, 0, NULL);
+    if (th >= 0) sceKernelStartThread(th, 0, NULL);
+    return SCE_KERNEL_START_SUCCESS;
+}
+
+int module_stop(SceSize argc, const void *args) {
+    (void)argc;
+    (void)args;
+    g_stop = 1;
+    tai_hook_ref_t *refs[8] = {&h_find, &h_loadsync, &h_loadasync, &h_open_id,
+                               &h_open_el, &h_close_id, &h_close_el, &h_closeall};
+    for (int i = 0; i < 8; i++)
+        if (u_hooks[i] >= 0) taiHookRelease(u_hooks[i], *refs[i]);
+    lg_flush();
+    return SCE_KERNEL_STOP_SUCCESS;
+}
