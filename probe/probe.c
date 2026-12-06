@@ -22,6 +22,20 @@
 
 #define LOG_PATH "ux0:data/xmbprobe.log"
 
+/* No C runtime in a plugin: the compiler may still emit these for array and
+ * struct initialisation. */
+void *memset(void *d, int c, unsigned n) {
+    unsigned char *p = d;
+    while (n--) *p++ = (unsigned char)c;
+    return d;
+}
+void *memcpy(void *d, const void *s, unsigned n) {
+    unsigned char *p = d;
+    const unsigned char *q = s;
+    while (n--) *p++ = *q++;
+    return d;
+}
+
 /* ---- ScePaf NIDs ---- */
 #define PAF_MOD "ScePaf"
 #define LIB_TOPLEVEL 0x4D9A9DD0 /* ScePafToplevel: paf::Plugin */
