@@ -20,6 +20,6 @@ target_link_libraries(xmbprobe
   SceLibKernel_stub
   SceIofilemgr_stub
   SceKernelThreadMgr_stub
-  SceModulemgr_stub
+  SceKernelModulemgr_stub
   gcc)
 vita_create_self(xmbprobe.suprx xmbprobe CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/xmbprobe.yml" UNSAFE)
