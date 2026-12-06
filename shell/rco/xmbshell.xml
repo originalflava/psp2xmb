@@ -25,25 +25,58 @@
         <plane style="xmb_style_icon" texture="tex_cat_network" id="xmb_cat_5">
           <layout_hint size="96, 96" />
         </plane>
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_0">
+          <layout_hint size="80, 80" />
+        </plane>
         <text style="xmb_style_item" id="xmb_item_0">
           <layout_hint size="600, 44" />
         </text>
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_1">
+          <layout_hint size="80, 80" />
+        </plane>
         <text style="xmb_style_item" id="xmb_item_1">
           <layout_hint size="600, 44" />
         </text>
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_2">
+          <layout_hint size="80, 80" />
+        </plane>
         <text style="xmb_style_item" id="xmb_item_2">
           <layout_hint size="600, 44" />
         </text>
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_3">
+          <layout_hint size="80, 80" />
+        </plane>
         <text style="xmb_style_item" id="xmb_item_3">
           <layout_hint size="600, 44" />
         </text>
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_4">
+          <layout_hint size="80, 80" />
+        </plane>
         <text style="xmb_style_item" id="xmb_item_4">
           <layout_hint size="600, 44" />
         </text>
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_5">
+          <layout_hint size="80, 80" />
+        </plane>
         <text style="xmb_style_item" id="xmb_item_5">
           <layout_hint size="600, 44" />
         </text>
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_6">
+          <layout_hint size="80, 80" />
+        </plane>
         <text style="xmb_style_item" id="xmb_item_6">
+          <layout_hint size="600, 44" />
+        </text>
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_7">
+          <layout_hint size="80, 80" />
+        </plane>
+        <text style="xmb_style_item" id="xmb_item_7">
+          <layout_hint size="600, 44" />
+        </text>
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_8">
+          <layout_hint size="80, 80" />
+        </plane>
+        <text style="xmb_style_item" id="xmb_item_8">
           <layout_hint size="600, 44" />
         </text>
         <text style="xmb_style_shadow" id="xmb_cat_label_shadow">

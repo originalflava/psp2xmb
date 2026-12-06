@@ -102,10 +102,12 @@ static int s_selected = 4; /* Game */
 
 static const wchar_t *const k_cat_names[6] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Network"};
 
-/* XMB geometry (paf coordinates: centre origin, y up) */
-#define BAR_Y 140.0f
-#define SEL_X -300.0f
-#define STEP_X 140.0f
+/* XMB geometry, PS3 proportions (paf coordinates: centre origin, y up).
+ * The selected category sits about 30% in from the left and 30% down from
+ * the top; its items run down below it, earlier items go above the bar. */
+#define BAR_Y 105.0f
+#define SEL_X -190.0f
+#define STEP_X 150.0f
 
 /* ---------- SceShell widget search ---------- */
 
@@ -122,10 +124,13 @@ static ui::Widget *find_hash(ui::Widget *w, uint32_t hash, int depth) {
 
 /* ---------- per frame, on paf's main thread ---------- */
 
+static float fabs_(float v) { return v < 0 ? -v : v; }
+
 /* ---------- Game: installed apps (ux0:app) ---------- */
 
 #define MAX_APPS 256
-#define ITEM_SLOTS 7
+#define ITEM_SLOTS 9 /* 2 above the bar, the selected one, 6 below */
+#define ITEMS_ABOVE 2
 struct App {
     char id[10];
     wchar_t title[64];
@@ -134,6 +139,8 @@ static App *s_apps;
 static int s_app_count;
 static int s_item; /* selected app */
 static ui::Text *s_items[ITEM_SLOTS];
+static ui::Widget *s_item_icons[ITEM_SLOTS];
+static float s_item_scroll;
 
 /* UTF-8 to UTF-16 (BMP only, which covers app titles) */
 static void utf8_to_w(const char *in, int in_len, wchar_t *out, int out_size) {
@@ -219,28 +226,106 @@ static void scan_apps(void) {
 }
 
 #define CAT_GAME 4
-#define ITEM_X (SEL_X + 70.0f) /* left edge of the item text */
-#define ITEM_Y0 (BAR_Y - 140.0f)
-#define ITEM_STEP 50.0f
+#define ITEM_TEXT_X (SEL_X + 70.0f) /* left edge of the item names */
 #define ITEM_W 600.0f
+#define ITEM_SEL_Y (BAR_Y - 150.0f) /* selected item, under the category label */
+#define ITEM_STEP 68.0f
+#define ITEM_ABOVE_Y (BAR_Y + 115.0f) /* first item above the bar */
+
+static intrusive_ptr<graph::Surface> load_surface(const char *path);
+
+/* App icons (ur0:appmeta/<id>/icon0.png), decoded on demand: a small cache
+ * keeps the ones around the selection. Zeroed memory is a valid empty
+ * intrusive_ptr, so no constructors are needed. */
+#define ICON_CACHE 16
+static int s_icon_app[ICON_CACHE];
+static intrusive_ptr<graph::Surface> *s_icon_surf;
+
+static graph::Surface *app_icon(int app) {
+    if (!s_icon_surf) {
+        s_icon_surf = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof(intrusive_ptr<graph::Surface>) * ICON_CACHE);
+        if (!s_icon_surf) return NULL;
+        sce_paf_memset(s_icon_surf, 0, sizeof(intrusive_ptr<graph::Surface>) * ICON_CACHE);
+        for (int i = 0; i < ICON_CACHE; i++) s_icon_app[i] = -1;
+    }
+    int victim = 0, far = -1;
+    for (int i = 0; i < ICON_CACHE; i++) {
+        if (s_icon_app[i] == app) return s_icon_surf[i].get();
+        int d = s_icon_app[i] < 0 ? 1 << 30 : s_icon_app[i] - s_item;
+        if (d < 0) d = -d;
+        if (d > far) far = d, victim = i;
+    }
+    char path[64];
+    sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/icon0.png", s_apps[app].id);
+    s_icon_surf[victim] = load_surface(path);
+    s_icon_app[victim] = app;
+    return s_icon_surf[victim].get();
+}
+
+static int s_items_shown = 1;
 
 static void layout_items(void) {
-    static int drawn_item = -1, drawn_cat = -1;
-    if (drawn_item == s_item && drawn_cat == s_selected) return;
-    drawn_item = s_item;
+    static int bound[ITEM_SLOTS];
+    static int init;
+    static float drawn = -1.0f;
+    static int drawn_cat = -1;
+    if (!init) {
+        for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
+        init = 1;
+    }
+    float target = (float)s_item;
+    s_item_scroll += (target - s_item_scroll) * 0.3f;
+    if (fabs_(target - s_item_scroll) < 0.002f) s_item_scroll = target;
+    int show = s_selected == CAT_GAME;
+    if (drawn == s_item_scroll && drawn_cat == s_selected) return;
+    drawn = s_item_scroll;
     drawn_cat = s_selected;
+
     for (int k = 0; k < ITEM_SLOTS; k++) {
         ui::Text *t = s_items[k];
-        if (!t) continue;
-        int i = s_item + k;
-        if (s_selected != CAT_GAME || i >= s_app_count) {
-            t->SetString(paf::wstring(L""));
+        ui::Widget *ic = s_item_icons[k];
+        int i = s_item - ITEMS_ABOVE + k;
+        int valid = show && i >= 0 && i < s_app_count;
+        if (!valid) {
+            if (bound[k] != -1) {
+                if (t) t->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+                if (ic) ic->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+                bound[k] = -1;
+            }
             continue;
         }
-        t->SetString(paf::wstring(s_apps[i].title));
-        t->SetPos(ITEM_X + ITEM_W / 2, ITEM_Y0 - k * ITEM_STEP - (k ? 12.0f : 0.0f), 0.0f);
-        t->SetColor(1.0f, 1.0f, 1.0f, k == 0 ? 1.0f : 0.6f);
-        t->SetScale(k == 0 ? 1.1f : 1.0f, k == 0 ? 1.1f : 1.0f, 1.0f);
+        if (bound[k] != i) {
+            if (t) t->SetString(paf::wstring(s_apps[i].title));
+            graph::Surface *surf = ic ? app_icon(i) : NULL;
+            if (ic && surf) {
+                intrusive_ptr<graph::Surface> p(surf, true);
+                ic->SetTexture(p);
+            }
+            bound[k] = i;
+        }
+        /* r: position relative to the selection, animated */
+        float r = i - s_item_scroll;
+        float y;
+        if (r >= 0.0f)
+            y = ITEM_SEL_Y - r * ITEM_STEP - (r > 1.0f ? 1.0f : r) * 14.0f;
+        else if (r <= -1.0f)
+            y = ITEM_ABOVE_Y + (-r - 1.0f) * ITEM_STEP;
+        else
+            y = ITEM_SEL_Y + (-r) * (ITEM_ABOVE_Y - ITEM_SEL_Y);
+        float d = r < 0 ? -r : r;
+        if (d > 1.0f) d = 1.0f;
+        float scale = 1.0f - 0.3f * d;
+        float alpha = r < -0.5f ? 0.45f : 1.0f - 0.4f * d;
+        if (t) {
+            t->SetPos(ITEM_TEXT_X + ITEM_W / 2 + 40.0f * (1.0f - d), y, 0.0f);
+            t->SetScale(1.0f + 0.15f * (1.0f - d), 1.0f + 0.15f * (1.0f - d), 1.0f);
+            t->SetColor(1.0f, 1.0f, 1.0f, alpha);
+        }
+        if (ic) {
+            ic->SetPos(SEL_X, y, 0.0f);
+            ic->SetScale(scale, scale, 1.0f);
+            ic->SetColor(1.0f, 1.0f, 1.0f, alpha);
+        }
     }
 }
 
@@ -265,8 +350,6 @@ static void set_label(void) {
     if (s_label_shadow) s_label_shadow->SetString(name);
 }
 
-static float fabs_(float v) { return v < 0 ? -v : v; }
-
 /* Called every frame: eases the bar toward the selected category. The
  * selected icon is full size and bright, the others smaller and dimmed, as
  * on the PSP. */
@@ -286,8 +369,8 @@ static void layout_bar(void) {
         s_cat[i]->SetScale(scale, scale, 1.0f);
         s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, 1.0f - 0.45f * d);
     }
-    if (s_label) s_label->SetPos(SEL_X, BAR_Y - 78.0f, 0.0f);
-    if (s_label_shadow) s_label_shadow->SetPos(SEL_X + 2.0f, BAR_Y - 80.0f, 0.0f);
+    if (s_label) s_label->SetPos(SEL_X, BAR_Y - 74.0f, 0.0f);
+    if (s_label_shadow) s_label_shadow->SetPos(SEL_X + 2.0f, BAR_Y - 76.0f, 0.0f);
 }
 
 /* D-pad with key repeat when held; X launches. */
@@ -354,6 +437,9 @@ static void frame(void *arg) {
         int vis = s_home->IsVisible();
         if (vis != last_vis) {
             xs_log("home visible %d", vis);
+            /* the XMB belongs to the home screen only: off over apps and LiveAreas */
+            if (vis) s_page->Show();
+            else s_page->Hide();
             last_vis = vis;
             vis_frames = 0;
         }
@@ -396,6 +482,20 @@ static int find_theme_file(const char *name, char *path, int size) {
             }
         }
     return 0;
+}
+
+/* A PNG into a texture, in paf's shared pool (SceShell's: room for many). */
+static intrusive_ptr<graph::Surface> load_surface(const char *path) {
+    intrusive_ptr<graph::Surface> surf;
+    graph::SurfacePool *pool = Framework::Instance() ? Framework::Instance()->surface_pool : NULL;
+    if (!pool) pool = surface_pool();
+    if (!pool) return surf;
+    int32_t err = 0;
+    common::SharedPtr<LocalFile> file = LocalFile::Open(path, SCE_O_RDONLY, 0, &err);
+    if (err < 0 || !file.get()) return surf;
+    surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file));
+    if (!surf.get()) xs_log("icon %s: decode failed", path);
+    return surf;
 }
 
 /* Decoding from a paf file, as QuickMenuReborn loads its textures (decoding
@@ -464,6 +564,8 @@ static void open_page(void) {
         char id[16];
         sceClibSnprintf(id, sizeof id, "xmb_item_%d", k);
         s_items[k] = (ui::Text *)s_page->FindChild(id);
+        sceClibSnprintf(id, sizeof id, "xmb_item_icon_%d", k);
+        s_item_icons[k] = s_page->FindChild(id);
     }
     set_label();
     xs_stage("layout");
