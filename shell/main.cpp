@@ -922,6 +922,8 @@ static void png_probe_dir(const char *dir);
  * ScrollView 9CC405A3). Logs child positions whenever they change, to see
  * what moves when a LiveArea comes up. */
 #define HASH_HOME_SCROLL 0x9CC405A3u
+/* Widget::m_pos is at 0x28 (x first) */
+static float pos_x(ui::Widget *w) { return *(const float *)((const char *)w + 0x28); }
 static void log_strip(void) {
     static ui::Widget *strip;
     static char last[512];
@@ -931,15 +933,15 @@ static void log_strip(void) {
     if (!strip) return;
     char sig[512];
     int n = 0;
-    n += sceClibSnprintf(sig + n, sizeof sig - n, "strip x%d:", (int)strip->m_pos.x());
+    n += sceClibSnprintf(sig + n, sizeof sig - n, "strip x%d:", (int)pos_x(strip));
     int c = strip->GetChildrenNum();
     for (int i = 0; i < c && n < 460; i++) {
         ui::Widget *ch = strip->GetChild(i);
-        n += sceClibSnprintf(sig + n, sizeof sig - n, " %08X@%d", (unsigned)ch->GetName().GetIDHash(), (int)ch->m_pos.x());
+        n += sceClibSnprintf(sig + n, sizeof sig - n, " %08X@%d", (unsigned)ch->GetName().GetIDHash(), (int)pos_x(ch));
         int g = ch->GetChildrenNum();
         for (int j = 0; j < g && j < 6 && n < 460; j++) {
             ui::Widget *gc = ch->GetChild(j);
-            n += sceClibSnprintf(sig + n, sizeof sig - n, "[%08X@%d]", (unsigned)gc->GetName().GetIDHash(), (int)gc->m_pos.x());
+            n += sceClibSnprintf(sig + n, sizeof sig - n, "[%08X@%d]", (unsigned)gc->GetName().GetIDHash(), (int)pos_x(gc));
         }
     }
     if (sceClibStrcmp(sig, last) != 0) {
