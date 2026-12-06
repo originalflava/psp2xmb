@@ -436,8 +436,11 @@ static void dump_pages(const char *when) {
 
 static volatile int g_stop;
 
+/* Import hooks: only SceShell's call entries are redirected; PAF's own code
+ * stays untouched. (Export hooks rewrite the start of each PAF function, and
+ * crashed SceShell ~1-2 s after the first plugin load.) */
 static SceUID hook(int slot, tai_hook_ref_t *ref, uint32_t nid, const void *fn, const char *what) {
-    SceUID r = taiHookFunctionExport(ref, PAF_MOD, LIB_TOPLEVEL, nid, fn);
+    SceUID r = taiHookFunctionImport(ref, "SceShell", LIB_TOPLEVEL, nid, fn);
     u_hooks[slot] = r;
     lg("hook %s -> 0x%08X\n", what, (unsigned)r);
     return r;
