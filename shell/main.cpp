@@ -463,6 +463,7 @@ static void handle_input(void) {
 }
 
 static void load_theme_icons(void);
+static void png_probe_dir(const char *dir);
 
 static void frame(void *arg) {
     (void)arg;
