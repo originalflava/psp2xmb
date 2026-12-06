@@ -21,6 +21,7 @@
 #include <paf.h>
 #undef private
 #undef protected
+#include <psp2/ctrl.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/clib.h>
 #include <stdarg.h>
@@ -100,9 +101,9 @@ static int s_selected = 4; /* Game */
 static const wchar_t *const k_cat_names[6] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Network"};
 
 /* XMB geometry (paf coordinates: centre origin, y up) */
-#define BAR_Y 150.0f
-#define SEL_X -240.0f
-#define STEP_X 150.0f
+#define BAR_Y 140.0f
+#define SEL_X -300.0f
+#define STEP_X 140.0f
 
 /* ---------- SceShell widget search ---------- */
 
@@ -119,27 +120,61 @@ static ui::Widget *find_hash(ui::Widget *w, uint32_t hash, int depth) {
 
 /* ---------- per frame, on paf's main thread ---------- */
 
+static ui::Text *s_label_shadow;
+static float s_scroll = 4.0f; /* animated position of the bar, in icons */
+
+static void set_label(void) {
+    paf::wstring name(k_cat_names[s_selected]);
+    if (s_label) s_label->SetString(name);
+    if (s_label_shadow) s_label_shadow->SetString(name);
+}
+
+static float fabs_(float v) { return v < 0 ? -v : v; }
+
+/* Called every frame: eases the bar toward the selected category. The
+ * selected icon is full size and bright, the others smaller and dimmed, as
+ * on the PSP. */
 static void layout_bar(void) {
-    for (int i = 0; i < 6; i++)
-        if (s_cat[i]) s_cat[i]->SetPos(SEL_X + (i - s_selected) * STEP_X, BAR_Y, 0.0f);
-    if (s_label) {
-        xs_stage("label pos");
-        s_label->SetPos(SEL_X + 200.0f, BAR_Y - 110.0f, 0.0f);
-        xs_stage("label size");
-        s_label->SetSize(700.0f, 120.0f, 0.0f);
-        /* test build: status on screen */
-        char d[200];
-        sceClibSnprintf(d, sizeof d, "Game\nlog ur0 %08X ux0 %08X\ntheme found %d decoded %d\n%s %08X",
-                        (unsigned)g_log_rc[0], (unsigned)g_log_rc[1], g_theme_found, g_theme_decoded,
-                        g_theme_err_path, (unsigned)g_theme_err);
-        wchar_t w[200];
-        int i = 0;
-        for (; d[i] && i < 199; i++) w[i] = (wchar_t)(unsigned char)d[i];
-        w[i] = 0;
-        xs_stage("label text");
-        s_label->SetString(paf::wstring(w));
-        xs_stage("label done");
+    static float drawn = -1.0f; /* position last applied to the widgets */
+    s_scroll += (s_selected - s_scroll) * 0.25f;
+    if (fabs_(s_selected - s_scroll) < 0.002f) s_scroll = (float)s_selected;
+    if (s_scroll == drawn) return; /* nothing moved: leave the widgets alone */
+    drawn = s_scroll;
+    for (int i = 0; i < 6; i++) {
+        if (!s_cat[i]) continue;
+        float d = fabs_(i - s_scroll);
+        if (d > 1.0f) d = 1.0f;
+        float scale = 1.0f - 0.28f * d;
+        float x = SEL_X + (i - s_scroll) * STEP_X;
+        s_cat[i]->SetPos(x, BAR_Y, 0.0f);
+        s_cat[i]->SetScale(scale, scale, 1.0f);
+        s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, 1.0f - 0.45f * d);
     }
+    if (s_label) s_label->SetPos(SEL_X, BAR_Y - 78.0f, 0.0f);
+    if (s_label_shadow) s_label_shadow->SetPos(SEL_X + 2.0f, BAR_Y - 80.0f, 0.0f);
+}
+
+/* D-pad left/right, with key repeat when held. */
+static void handle_input(void) {
+    static unsigned held;
+    static int hold_frames;
+    SceCtrlData pad;
+    sce_paf_memset(&pad, 0, sizeof pad);
+    sceCtrlPeekBufferPositive(0, &pad, 1);
+    unsigned dir = pad.buttons & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT);
+    int move = 0;
+    if (dir && dir != held) {
+        move = 1;
+        hold_frames = 0;
+    } else if (dir && ++hold_frames > 18 && hold_frames % 5 == 0) {
+        move = 1;
+    }
+    held = dir;
+    if (!move) return;
+    int sel = s_selected + ((dir & SCE_CTRL_RIGHT) ? 1 : -1);
+    if (sel < 0 || sel > 5) return;
+    s_selected = sel;
+    set_label();
 }
 
 static void load_theme_icons(void);
@@ -162,9 +197,19 @@ static void frame(void *arg) {
     if (s_bubbles_hidden && !theme_done && ++frames >= 30) {
         theme_done = 1;
         load_theme_icons();
-        layout_bar();
         xs_stage("theme done");
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
+    }
+    if (s_page && s_home) {
+        /* test: does SceShell mark the home scene invisible under a LiveArea? */
+        static int last_vis = -1;
+        int vis = s_home->IsVisible();
+        if (vis != last_vis) {
+            xs_log("home visible %d", vis);
+            last_vis = vis;
+        }
+        handle_input();
+        layout_bar();
     }
 }
 
@@ -263,6 +308,8 @@ static void open_page(void) {
     static const char *const ids[6] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5"};
     for (int i = 0; i < 6; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
+    s_label_shadow = (ui::Text *)s_page->FindChild("xmb_cat_label_shadow");
+    set_label();
     xs_stage("layout");
     layout_bar();
     xs_stage("page ready");

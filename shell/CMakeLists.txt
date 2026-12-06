@@ -21,6 +21,7 @@ target_link_libraries(xmbshell
   SceLibKernel_stub
   SceKernelThreadMgr_stub
   SceIofilemgr_stub
+  SceCtrl_stub
   gcc)
 vita_create_self(xmbshell.suprx xmbshell UNSAFE CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/xmbshell.yml)
 
