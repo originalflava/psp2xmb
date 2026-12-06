@@ -558,8 +558,8 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
         int32_t err = 0;
         common::SharedPtr<LocalFile> file = LocalFile::Open(path, SCE_O_RDONLY, 0, &err);
         if (err < 0 || !file.get()) return surf;
-        graph::Surface::LoadOption opt;
-        surf = graph::Surface::Load(pools[i], *reinterpret_cast<common::SharedPtr<File> *>(&file), &opt);
+        /* never a LoadOption: with ours paf refuses every file (0x80AF5500) */
+        surf = graph::Surface::Load(pools[i], *reinterpret_cast<common::SharedPtr<File> *>(&file));
     }
     return surf;
 }
@@ -585,9 +585,8 @@ static void png_probe_dir(const char *dir) {
             xs_log("test %s: open 0x%08X", path, (unsigned)err);
             continue;
         }
-        graph::Surface::LoadOption opt;
-        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file), &opt);
-        xs_log("test %s (%d bytes): %s 0x%08X", path, (int)e.d_stat.st_size, surf.get() ? "OK" : "refused", (unsigned)opt.error);
+        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file));
+        xs_log("test %s (%d bytes): %s", path, (int)e.d_stat.st_size, surf.get() ? "OK" : "refused");
     }
     sceIoDclose(d);
 }
