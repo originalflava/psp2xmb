@@ -135,13 +135,18 @@ static float fabs_(float v) { return v < 0 ? -v : v; }
 #define ITEMS_ABOVE 2
 struct App {
     char id[10];
+    char cat;     /* XMB category it is listed under */
+    char system;  /* from vs0:app (system app) */
     char icon_failed, bg_failed; /* don't retry images that won't load */
     wchar_t stitle[64]; /* short title: the bubble's label */
     wchar_t title[64];
 };
 static App *s_apps;
 static int s_app_count;
-static int s_item; /* selected app */
+static int s_item; /* selected position in the current category's list */
+static short *s_list[6];    /* per category: app indices, sorted by title */
+static int s_list_n[6];
+static int s_item_cat[6];   /* remembered selection per category */
 static ui::Text *s_items[ITEM_SLOTS];
 static ui::Widget *s_item_icons[ITEM_SLOTS];
 static float s_item_scroll;
@@ -198,40 +203,90 @@ static int wless(const wchar_t *a, const wchar_t *b) {
     }
 }
 
-static void scan_apps(void) {
-    if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
-    if (!s_apps) return;
-    s_app_count = 0;
-    SceUID d = sceIoDopen("ux0:app");
+/* case-insensitive "contains" on a title */
+static int wcontains(const wchar_t *s, const char *needle) {
+    for (; *s; s++) {
+        int i = 0;
+        while (needle[i]) {
+            wchar_t c = s[i];
+            if (c >= 'A' && c <= 'Z') c += 32;
+            if (c != (wchar_t)needle[i]) break;
+            i++;
+        }
+        if (!needle[i]) return 1;
+    }
+    return 0;
+}
+
+/* XMB category of a system app, from its (English) name */
+static int system_cat(const wchar_t *t) {
+    if (wcontains(t, "settings") || wcontains(t, "content manager") || wcontains(t, "parental")) return 0;
+    if (wcontains(t, "photo") || wcontains(t, "camera")) return 1;
+    if (wcontains(t, "music")) return 2;
+    if (wcontains(t, "video") || wcontains(t, "tv") || wcontains(t, "movie")) return 3;
+    return 5; /* store, browser, friends, messages...: Network, as on the PS3 */
+}
+
+static void scan_dir(const char *base, int system) {
+    SceUID d = sceIoDopen(base);
     if (d < 0) {
-        xs_log("apps: cannot open ux0:app 0x%08X", d);
+        xs_log("apps: cannot open %s 0x%08X", base, d);
         return;
     }
     SceIoDirent e;
+    int added = 0;
     while (s_app_count < MAX_APPS) {
         sce_paf_memset(&e, 0, sizeof e);
         if (sceIoDread(d, &e) <= 0) break;
         if (!SCE_S_ISDIR(e.d_stat.st_mode) || sceClibStrnlen(e.d_name, 256) != 9) continue;
         App *a = &s_apps[s_app_count];
-        a->icon_failed = a->bg_failed = 0;
+        sce_paf_memset(a, 0, sizeof *a);
         sceClibMemcpy(a->id, e.d_name, 9);
-        a->id[9] = 0;
         char path[64];
-        sceClibSnprintf(path, sizeof path, "ux0:app/%s/sce_sys/param.sfo", a->id);
-        a->stitle[0] = 0;
-        if (!sfo_title(path, a->title, 64, a->stitle)) utf8_to_w(a->id, 9, a->title, 64);
-        /* sorted insert by title */
-        int j = s_app_count;
-        App tmp = *a;
-        while (j > 0 && wless(tmp.title, s_apps[j - 1].title)) {
-            s_apps[j] = s_apps[j - 1];
-            j--;
+        sceClibSnprintf(path, sizeof path, "%s/%s/sce_sys/param.sfo", base, a->id);
+        if (!sfo_title(path, a->title, 64, a->stitle)) {
+            if (system) continue; /* background services have no title: not apps */
+            utf8_to_w(a->id, 9, a->title, 64);
         }
-        s_apps[j] = tmp;
+        a->system = (char)system;
+        a->cat = (char)(system ? system_cat(a->title) : 4);
         s_app_count++;
+        added++;
     }
     sceIoDclose(d);
-    xs_log("apps: %d in ux0:app", s_app_count);
+    xs_log("apps: %d in %s", added, base);
+}
+
+static void scan_apps(void) {
+    if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
+    if (!s_apps) return;
+    s_app_count = 0;
+    scan_dir("ux0:app", 0);
+    scan_dir("vs0:app", 1);
+    /* per-category lists, sorted by title */
+    for (int c = 0; c < 6; c++) {
+        if (!s_list[c]) s_list[c] = (short *)sce_paf_malloc(sizeof(short) * MAX_APPS);
+        s_list_n[c] = 0;
+    }
+    for (int i = 0; i < s_app_count; i++) {
+        int c = s_apps[i].cat;
+        if (!s_list[c]) continue;
+        int j = s_list_n[c]++;
+        while (j > 0 && wless(s_apps[i].title, s_apps[s_list[c][j - 1]].title)) {
+            s_list[c][j] = s_list[c][j - 1];
+            j--;
+        }
+        s_list[c][j] = (short)i;
+    }
+    xs_log("lists: settings %d photo %d music %d video %d game %d network %d", s_list_n[0], s_list_n[1], s_list_n[2], s_list_n[3],
+           s_list_n[4], s_list_n[5]);
+}
+
+/* app shown at position pos of the current category, or -1 */
+static int cur_app(int pos) { return pos >= 0 && pos < s_list_n[s_selected] && s_list[s_selected] ? s_list[s_selected][pos] : -1; }
+
+static void icon_src_path(int app, char *out, int size) {
+    sceClibSnprintf(out, size, "%s/%s/sce_sys/icon0.png", s_apps[app].system ? "vs0:app" : "ux0:app", s_apps[app].id);
 }
 
 #define CAT_GAME 4
@@ -379,7 +434,7 @@ static graph::Surface *app_icon(int app) {
             far = 1 << 30;
             break;
         }
-        int d = s_icon_app[i] < 0 ? 1 << 30 : s_icon_app[i] - s_item;
+        int d = s_icon_app[i] < 0 ? 1 << 30 : s_icon_app[i] - cur_app(s_item);
         if (d < 0) d = -d;
         if (d > far) far = d, victim = i;
     }
@@ -406,12 +461,15 @@ static void layout_items(void) {
     float target = (float)s_item;
     s_item_scroll += (target - s_item_scroll) * 0.3f;
     if (fabs_(target - s_item_scroll) < 0.002f) s_item_scroll = target;
-    int show = s_selected == CAT_GAME;
+    int show = s_list_n[s_selected] > 0;
     static int seen_gen = -1;
     if (seen_gen != s_cache_gen) {
         seen_gen = s_cache_gen;
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2; /* pick up newly converted icons */
         drawn = -1.0f;
+    }
+    if (drawn_cat != s_selected) {
+        for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
     }
     if (drawn == s_item_scroll && drawn_cat == s_selected) return;
     drawn = s_item_scroll;
@@ -420,8 +478,9 @@ static void layout_items(void) {
     for (int k = 0; k < ITEM_SLOTS; k++) {
         ui::Text *t = s_items[k];
         ui::Widget *ic = s_item_icons[k];
-        int i = s_item - ITEMS_ABOVE + k;
-        int valid = show && i >= 0 && i < s_app_count;
+        int pos = s_item - ITEMS_ABOVE + k;
+        int i = show ? cur_app(pos) : -1;
+        int valid = i >= 0;
         if (!valid) {
             if (bound[k] != -1) {
                 if (t) t->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
@@ -440,7 +499,7 @@ static void layout_items(void) {
             bound[k] = i;
         }
         /* r: position relative to the selection, animated */
-        float r = i - s_item_scroll;
+        float r = pos - s_item_scroll;
         float y;
         if (r >= 0.0f)
             y = ITEM_SEL_Y - r * ITEM_STEP - (r > 1.0f ? 1.0f : r) * 14.0f;
@@ -468,9 +527,10 @@ static void layout_items(void) {
 static int s_launch_frames; /* >0 while a launch is under way */
 
 static void launch_selected(void) {
-    if (s_selected != CAT_GAME || s_item >= s_app_count) return;
+    int app = cur_app(s_item);
+    if (app < 0) return;
     char uri[64];
-    sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[s_item].id);
+    sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[app].id);
     /* off at once, not only when SceShell leaves home (after the splash) */
     if (s_page) s_page->Hide();
     s_launch_frames = 1;
@@ -480,6 +540,11 @@ static void launch_selected(void) {
         r = sceAppMgrLaunchAppByUri(0xFFFFF, uri);
         xs_log("launch %s (0xFFFFF): 0x%08X", uri, r);
     }
+    if (r < 0) {
+        r = sceAppMgrLaunchAppByUri(0x40000, uri); /* system apps */
+        xs_log("launch %s (0x40000): 0x%08X", uri, r);
+    }
+    if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
 }
 
 static ui::Text *s_label_shadow;
@@ -525,7 +590,8 @@ static int s_bg_wait_gen = -1, s_bg_wait_app = -1;
 
 static void update_background(void) {
     if (!s_bg) return;
-    int want = s_selected == CAT_GAME && s_item < s_app_count && s_rest_frames > 40 && !s_apps[s_item].bg_failed ? s_item : -1;
+    /* backgrounds parked for now (480x272 didn't show; 240x136 too blurry) */
+    int want = -1;
     float target = want >= 0 && want == s_bg_app ? 0.85f : 0.0f;
     /* new picture only once the old one has faded out; one try per app */
     if (want >= 0 && want != s_bg_app && s_bg_alpha < 0.02f && (s_bg_wait_gen != s_cache_gen || s_bg_wait_app != want)) {
@@ -585,11 +651,14 @@ static void handle_input(void) {
     if (dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) {
         int sel = s_selected + ((dir & SCE_CTRL_RIGHT) ? 1 : -1);
         if (sel < 0 || sel > 5) return;
+        s_item_cat[s_selected] = s_item;
         s_selected = sel;
+        s_item = s_item_cat[sel];
+        s_item_scroll = (float)s_item;
         set_label();
-    } else if (s_selected == CAT_GAME) {
+    } else {
         int it = s_item + ((dir & SCE_CTRL_DOWN) ? 1 : -1);
-        if (it < 0 || it >= s_app_count) return;
+        if (it < 0 || it >= s_list_n[s_selected]) return;
         s_item = it;
     }
 }
@@ -778,10 +847,10 @@ static int cache_thread(SceSize, void *) {
     char path[64], name[32];
     int made = 0;
     /* icons first (small, needed for the list), then backgrounds */
-    for (int pass = 0; pass < 2; pass++)
+    for (int pass = 0; pass < 1; pass++) /* pass 1 (backgrounds) parked */
         for (int i = 0; i < s_app_count; i++) {
             if (pass == 0) {
-                sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/icon0.png", s_apps[i].id);
+                icon_src_path(i, path, sizeof path);
                 icon_cache_name(i, name, sizeof name);
                 if (!convert_to_cache(path, name, 2)) s_apps[i].icon_failed = 1; /* 128 -> 64 */
             } else {
