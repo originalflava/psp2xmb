@@ -439,22 +439,40 @@ static volatile int g_stop;
 /* Import hooks: only SceShell's call entries are redirected; PAF's own code
  * stays untouched. (Export hooks rewrite the start of each PAF function, and
  * crashed SceShell ~1-2 s after the first plugin load.) */
-static SceUID hook(int slot, tai_hook_ref_t *ref, uint32_t nid, const void *fn, const char *what) {
-    SceUID r = taiHookFunctionImport(ref, "SceShell", LIB_TOPLEVEL, nid, fn);
-    u_hooks[slot] = r;
-    lg("hook %s -> 0x%08X\n", what, (unsigned)r);
-    return r;
-}
+static const struct {
+    tai_hook_ref_t *ref;
+    uint32_t nid;
+    const void *fn;
+    const char *what;
+} k_hooks[NHOOKS] = {
+    {&h_loadsync, NID_LOADSYNC, loadsync_hook, "Plugin::LoadSync"},
+    {&h_loadasync, NID_LOADASYNC, loadasync_hook, "Plugin::LoadAsync"},
+    {&h_open_id, NID_PAGEOPEN_ID, open_id_hook, "Plugin::PageOpen(id)"},
+    {&h_open_el, NID_PAGEOPEN_EL, open_el_hook, "Plugin::PageOpen(element)"},
+    {&h_close_id, NID_PAGECLOSE_ID, close_id_hook, "Plugin::PageClose(id)"},
+    {&h_close_el, NID_PAGECLOSE_EL, close_el_hook, "Plugin::PageClose(element)"},
+    {&h_closeall, NID_PAGECLOSEALL, closeall_hook, "Plugin::PageCloseAll"},
+};
 
-static void install(void) {
-    hook(0, &h_loadsync, NID_LOADSYNC, loadsync_hook, "Plugin::LoadSync");
-    hook(1, &h_loadasync, NID_LOADASYNC, loadasync_hook, "Plugin::LoadAsync");
-    hook(2, &h_open_id, NID_PAGEOPEN_ID, open_id_hook, "Plugin::PageOpen(id)");
-    hook(3, &h_open_el, NID_PAGEOPEN_EL, open_el_hook, "Plugin::PageOpen(element)");
-    hook(4, &h_close_id, NID_PAGECLOSE_ID, close_id_hook, "Plugin::PageClose(id)");
-    hook(5, &h_close_el, NID_PAGECLOSE_EL, close_el_hook, "Plugin::PageClose(element)");
-    hook(6, &h_closeall, NID_PAGECLOSEALL, closeall_hook, "Plugin::PageCloseAll");
-    lg_flush();
+/* Tries every hook not in yet. Returns how many are still missing. Hooks that
+ * fail for another reason than "not linked yet" are given up (logged once). */
+static int install(int final) {
+    int missing = 0;
+    for (int i = 0; i < NHOOKS; i++) {
+        if (u_hooks[i] >= 0 || u_hooks[i] == -2) continue;
+        SceUID r = taiHookFunctionImport(k_hooks[i].ref, "SceShell", LIB_TOPLEVEL, k_hooks[i].nid, k_hooks[i].fn);
+        if (r >= 0) {
+            u_hooks[i] = r;
+            lg("%6u ms hook %s -> 0x%08X\n", (unsigned)((sceKernelGetProcessTimeWide() - g_t0) / 1000),
+               k_hooks[i].what, (unsigned)r);
+        } else if ((unsigned)r != 0x9001000Au || final) {
+            u_hooks[i] = -2; /* given up */
+            lg("hook %s failed 0x%08X\n", k_hooks[i].what, (unsigned)r);
+        } else {
+            missing++;
+        }
+    }
+    return missing;
 }
 
 static void resolve_types(void) {
@@ -494,7 +512,11 @@ static int probe_thread(SceSize args, void *argp) {
         info.size = sizeof info;
         if (taiGetModuleInfo(PAF_MOD, &info) >= 0) {
             lg("ScePaf loaded after %u ms\n", (unsigned)((sceKernelGetProcessTimeWide() - g_t0) / 1000));
-            install();
+            /* SceShell's imports get linked shortly after: retry until in. */
+            while (!g_stop && install(0) > 0 && sceKernelGetProcessTimeWide() - g_t0 < 60000000ull)
+                sceKernelDelayThread(2000);
+            install(1);
+            lg_flush();
             hooked = 1;
             break;
         }
