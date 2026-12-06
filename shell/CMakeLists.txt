@@ -1,11 +1,34 @@
-cmake_minimum_required(VERSION 3.15)
+# xmbshell: SceShell plugin + its RCO. Needs the ScePaf C++ headers/stubs and
+# psp2cxml-tool (tools/setup_paf.sh). Build setup follows Vita JP Overlay.
+cmake_minimum_required(VERSION 3.16)
 if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK toolchain")
 endif()
-project(xmbshell LANGUAGES C)
+project(xmbshell C CXX)
+# taihen's TAI_CONTINUE needs K&R-style casts, which C23 rejects.
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_C_EXTENSIONS ON)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
-add_compile_options(-std=gnu11 -Wall -Wextra -O2 -fno-builtin)
-add_executable(xmbshell xmbshell.c)
-set_target_properties(xmbshell PROPERTIES LINK_FLAGS "-nostdlib -Wl,-q")
-target_link_libraries(xmbshell taihen_stub SceLibKernel_stub SceIofilemgr_stub SceKernelThreadMgr_stub gcc)
-vita_create_self(xmbshell.suprx xmbshell CONFIG "${CMAKE_CURRENT_SOURCE_DIR}/xmbshell.yml" UNSAFE)
+
+add_executable(xmbshell main.cpp libc_shim.c)
+target_compile_options(xmbshell PRIVATE -O2 -Wall -Wno-unused-parameter -fno-builtin -fshort-wchar
+  "$<$<COMPILE_LANGUAGE:CXX>:-fno-rtti;-fno-exceptions;-Wno-sign-compare;-Wno-unused-function>"
+  "-D__declspec(x)=")
+target_link_options(xmbshell PRIVATE -nostdlib -nostartfiles -Wl,-q -Wl,--no-wchar-size-warning)
+target_link_libraries(xmbshell
+  taihen_stub
+  ScePaf_stub_weak  # bound once SceShell loads paf (after *main plugins start)
+  SceLibKernel_stub
+  SceKernelThreadMgr_stub
+  SceIofilemgr_stub
+  gcc)
+vita_create_self(xmbshell.suprx xmbshell UNSAFE CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/xmbshell.yml)
+
+find_program(PSP2CXML psp2cxml-tool REQUIRED)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/xmbshell.rco
+  COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/rco/xmbshell.xml ${CMAKE_CURRENT_BINARY_DIR}/xmbshell.xml
+  COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/rco/texture ${CMAKE_CURRENT_BINARY_DIR}/texture
+  COMMAND ${PSP2CXML} ${CMAKE_CURRENT_BINARY_DIR}/xmbshell.xml
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rco/xmbshell.xml
+  WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+add_custom_target(xmbshell_rco ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/xmbshell.rco)
