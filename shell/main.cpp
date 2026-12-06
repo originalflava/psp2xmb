@@ -142,6 +142,8 @@ static void layout_bar(void) {
     }
 }
 
+static void load_theme_icons(void);
+
 static void frame(void *arg) {
     (void)arg;
     if (!s_bubbles_hidden && s_home) {
@@ -153,8 +155,16 @@ static void frame(void *arg) {
             if (dots) dots->Hide();
             s_bubbles_hidden = 1;
             xs_log("bubbles hidden (dots %p)", dots);
-            sceIoRemove(GUARD_PATH); /* home screen up and changed: clear the boot guard */
         }
+    }
+    /* theme icons a moment after the home screen is up */
+    static int frames, theme_done;
+    if (s_bubbles_hidden && !theme_done && ++frames >= 30) {
+        theme_done = 1;
+        load_theme_icons();
+        layout_bar();
+        xs_stage("theme done");
+        sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
     }
 }
 
@@ -162,22 +172,6 @@ static void frame(void *arg) {
 
 static const char *const k_theme_icons[6] = {"tex_system", "tex_photo", "tex_music",
                                              "tex_video", "tex_game", "tex_network"};
-
-/* Reads a whole file into paf's heap; NULL if missing. */
-static void *read_file(const char *path, int *size_out) {
-    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
-    if (fd < 0) return NULL;
-    int size = (int)sceIoLseek(fd, 0, SCE_SEEK_END);
-    sceIoLseek(fd, 0, SCE_SEEK_SET);
-    void *buf = size > 0 && size < 4 * 1024 * 1024 ? sce_paf_malloc(size) : NULL;
-    if (buf && sceIoRead(fd, buf, size) != size) {
-        sce_paf_free(buf);
-        buf = NULL;
-    }
-    sceIoClose(fd);
-    *size_out = size;
-    return buf;
-}
 
 /* Texture pool: our plugin has none of its own (NULL, which crashed the
  * decoder), so use paf's shared pool, as SceShell's own plugins do. */
@@ -187,61 +181,63 @@ static graph::SurfacePool *surface_pool(void) {
     return pool;
 }
 
-static void *read_theme_file(const char *name, int *size) {
+/* First existing theme file for an icon; 0 if none. */
+static int find_theme_file(const char *name, char *path, int size) {
     static const char *const dirs[2] = {THEME_DIR_UR0, THEME_DIR};
     static const char *const exts[2] = {".32bit.png", ".png"};
     for (int d = 0; d < 2; d++)
         for (int e = 0; e < 2; e++) {
-            char path[128];
-            sceClibSnprintf(path, sizeof path, "%s%s%s", dirs[d], name, exts[e]);
+            sceClibSnprintf(path, size, "%s%s%s", dirs[d], name, exts[e]);
             SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
-            if (fd < 0) {
-                if (!g_theme_err) {
-                    g_theme_err = fd;
-                    sceClibStrncpy(g_theme_err_path, path, sizeof g_theme_err_path - 1);
-                }
-                continue;
+            if (fd >= 0) {
+                sceIoClose(fd);
+                g_theme_found++;
+                return 1;
             }
-            sceIoClose(fd);
-            g_theme_found++;
-            void *buf = read_file(path, size);
-            xs_log("theme %s: %s, %d bytes%s", name, path, *size, buf ? "" : " (read failed)");
-            if (buf) return buf;
+            if (!g_theme_err) {
+                g_theme_err = fd;
+                sceClibStrncpy(g_theme_err_path, path, sizeof g_theme_err_path - 1);
+            }
         }
-    xs_log("theme %s: not found", name);
-    return NULL;
+    return 0;
 }
 
+/* Decoding from a paf file, as QuickMenuReborn loads its textures (decoding
+ * from a memory buffer crashed). Runs on paf's main thread once the home
+ * screen is up, not during plugin start. */
 static void load_theme_icons(void) {
     int loaded = 0;
+    char st[96], path[96];
     for (int i = 0; i < 6; i++) {
         if (!s_cat[i]) continue;
-        int size = 0;
-        char st[48];
-        sceClibSnprintf(st, sizeof st, "theme %d read", i);
-        xs_stage(st);
-        void *buf = read_theme_file(k_theme_icons[i], &size);
-        if (!buf) continue;
-        if (!surface_pool()) {
+        if (!find_theme_file(k_theme_icons[i], path, sizeof path)) continue;
+        graph::SurfacePool *pool = surface_pool();
+        if (!pool) {
             xs_log("theme: no surface pool, icons skipped");
-            sce_paf_free(buf);
             break;
         }
-        sceClibSnprintf(st, sizeof st, "theme %d decode (%d bytes, pool %p)", i, size, surface_pool());
+        sceClibSnprintf(st, sizeof st, "theme %d open %s", i, path);
+        xs_stage(st);
+        int32_t err = 0;
+        common::SharedPtr<LocalFile> file = LocalFile::Open(path, SCE_O_RDONLY, 0, &err);
+        if (err < 0 || !file.get()) {
+            xs_log("theme %s: open failed 0x%08X", path, (unsigned)err);
+            continue;
+        }
+        sceClibSnprintf(st, sizeof st, "theme %d decode (pool %p)", i, pool);
         xs_stage(st);
         graph::Surface::LoadOption opt;
-        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(surface_pool(), buf, size, &opt);
-        sce_paf_free(buf);
-        if (surf.get()) {
-            sceClibSnprintf(st, sizeof st, "theme %d set texture", i);
-            xs_stage(st);
-            int r = s_cat[i]->SetTexture(surf);
-            g_theme_decoded++;
-            xs_log("theme %s: decoded, SetTexture %d", k_theme_icons[i], r);
-            loaded++;
-        } else {
-            xs_log("theme %s: decode failed (error 0x%08X)", k_theme_icons[i], (unsigned)opt.error);
+        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(pool, common::SharedPtr<File>(file), &opt);
+        if (!surf.get()) {
+            xs_log("theme %s: decode failed (error 0x%08X)", path, (unsigned)opt.error);
+            continue;
         }
+        sceClibSnprintf(st, sizeof st, "theme %d set texture", i);
+        xs_stage(st);
+        int r = s_cat[i]->SetTexture(surf);
+        g_theme_decoded++;
+        loaded++;
+        xs_log("theme %s: decoded, SetTexture %d", path, r);
     }
     xs_log("theme icons loaded: %d/6", loaded);
 }
@@ -257,8 +253,6 @@ static void open_page(void) {
     static const char *const ids[6] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5"};
     for (int i = 0; i < 6; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
-    xs_stage("theme icons");
-    load_theme_icons();
     xs_stage("layout");
     layout_bar();
     xs_stage("page ready");
