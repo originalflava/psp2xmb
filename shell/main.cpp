@@ -69,6 +69,19 @@ extern "C" void xs_log(const char *fmt, ...) {
     }
 }
 
+/* Boot trail: each step is appended to the boot guard file. If the Vita
+ * crashes, the next boot renames it to ux0:data/xmbshell.crash.txt, and its
+ * last line is the step that crashed. */
+extern "C" void xs_stage(const char *step) {
+    SceUID fd = sceIoOpen(GUARD_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+    if (fd < 0) return;
+    int n = 0;
+    while (step[n]) n++;
+    sceIoWrite(fd, step, n);
+    sceIoWrite(fd, "\n", 1);
+    sceIoClose(fd);
+}
+
 /* ---------- state ---------- */
 
 static Plugin *s_plugin;
@@ -105,7 +118,9 @@ static void layout_bar(void) {
     for (int i = 0; i < 6; i++)
         if (s_cat[i]) s_cat[i]->SetPos(SEL_X + (i - s_selected) * STEP_X, BAR_Y, 0.0f);
     if (s_label) {
+        xs_stage("label pos");
         s_label->SetPos(SEL_X + 200.0f, BAR_Y - 110.0f, 0.0f);
+        xs_stage("label size");
         s_label->SetSize(700.0f, 120.0f, 0.0f);
         /* test build: status on screen */
         char d[200];
@@ -116,7 +131,9 @@ static void layout_bar(void) {
         int i = 0;
         for (; d[i] && i < 199; i++) w[i] = (wchar_t)(unsigned char)d[i];
         w[i] = 0;
+        xs_stage("label text");
         s_label->SetString(paf::wstring(w));
+        xs_stage("label done");
     }
 }
 
@@ -125,6 +142,7 @@ static void frame(void *arg) {
     if (!s_bubbles_hidden && s_home) {
         ui::Widget *bubbles = find_hash(s_home, HASH_BUBBLES, 0);
         if (bubbles) {
+            xs_stage("hide bubbles");
             bubbles->Hide();
             ui::Widget *dots = find_hash(s_home, HASH_PAGE_DOTS, 0);
             if (dots) dots->Hide();
@@ -192,12 +210,19 @@ static void load_theme_icons(void) {
     for (int i = 0; i < 6; i++) {
         if (!s_cat[i]) continue;
         int size = 0;
+        char st[48];
+        sceClibSnprintf(st, sizeof st, "theme %d read", i);
+        xs_stage(st);
         void *buf = read_theme_file(k_theme_icons[i], &size);
         if (!buf) continue;
+        sceClibSnprintf(st, sizeof st, "theme %d decode (%d bytes, pool %p)", i, size, plugin_surface_pool());
+        xs_stage(st);
         graph::Surface::LoadOption opt;
         intrusive_ptr<graph::Surface> surf = graph::Surface::Load(plugin_surface_pool(), buf, size, &opt);
         sce_paf_free(buf);
         if (surf.get()) {
+            sceClibSnprintf(st, sizeof st, "theme %d set texture", i);
+            xs_stage(st);
             int r = s_cat[i]->SetTexture(surf);
             g_theme_decoded++;
             xs_log("theme %s: decoded, SetTexture %d", k_theme_icons[i], r);
@@ -211,6 +236,7 @@ static void load_theme_icons(void) {
 
 static void open_page(void) {
     Plugin::PageOpenParam param;
+    xs_stage("page open");
     s_page = s_plugin->PageOpen("xmb_page", param);
     if (!s_page) {
         xs_log("xmb_page failed to open");
@@ -219,8 +245,11 @@ static void open_page(void) {
     static const char *const ids[6] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5"};
     for (int i = 0; i < 6; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
+    xs_stage("theme icons");
     load_theme_icons();
+    xs_stage("layout");
     layout_bar();
+    xs_stage("page ready");
     xs_log("xmb_page open: cats %p..%p label %p", s_cat[0], s_cat[5], s_label);
 }
 
@@ -229,8 +258,10 @@ static void plugin_start_cb(Plugin *plugin) {
         xs_log("plugin start: no plugin");
         return;
     }
+    xs_stage("plugin started");
     s_plugin = plugin;
     open_page();
+    xs_stage("register frame");
     common::MainThreadCallList::Register(frame, NULL);
 }
 
@@ -240,7 +271,9 @@ static void plugin_load(void) {
     param.resource_file = RCO_PATH;
     param.caller_name = "__main__";
     param.start_func = plugin_start_cb;
+    xs_stage("plugin load");
     Plugin::LoadSync(param);
+    xs_stage("plugin load returned");
 }
 
 /* ---------- called from boot.c (hooks live in C: TAI_CONTINUE is C-only) ---------- */

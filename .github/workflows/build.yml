@@ -47,6 +47,7 @@ jobs:
           path: |
             build/shell/xmbshell.suprx
             build/shell/xmbshell.rco
+            build/shell/xmbshell
 
       - uses: actions/upload-artifact@v4
         with:

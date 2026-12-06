@@ -14,6 +14,8 @@
 #define HASH_HOME_PAGE 0x5E9535B3u
 
 void xs_log(const char *fmt, ...);
+void xs_stage(const char *step);
+#define CRASH_PATH "ux0:data/xmbshell.crash.txt"
 void xs_plugin_load(void);
 void xs_set_home(void *scene);
 
@@ -24,11 +26,15 @@ static SceUID s_av_hook = -1, s_open_hook = -1;
  * IDParam: paf::string (12 bytes) then the id hash. */
 static void *page_open_patched(void *plugin, const void *id, const void *param) {
     void *scene = TAI_CONTINUE(void *, s_open_ref, plugin, id, param);
-    if (scene && id && *(const uint32_t *)((const char *)id + 12) == HASH_HOME_PAGE) xs_set_home(scene);
+    if (scene && id && *(const uint32_t *)((const char *)id + 12) == HASH_HOME_PAGE) {
+        xs_stage("home page opened");
+        xs_set_home(scene);
+    }
     return scene;
 }
 
 static SceInt32 av_register_patched(SceUID cbid, SceInt32 a2) {
+    xs_stage("shell ready");
     s_open_hook = taiHookFunctionImport(&s_open_ref, "SceShell", 0x4D9A9DD0, 0x30B442D9, page_open_patched);
     xs_log("hook PageOpen 0x%08X", s_open_hook);
     xs_plugin_load();
@@ -47,7 +53,9 @@ int module_start(SceSize args, const void *argp) {
     SceUID g = sceIoOpen(GUARD_PATH, SCE_O_RDONLY, 0);
     if (g >= 0) {
         sceIoClose(g);
-        sceIoRemove(GUARD_PATH);
+        /* keep the trail of the crashed boot for the user */
+        sceIoRemove(CRASH_PATH);
+        if (sceIoRename(GUARD_PATH, CRASH_PATH) < 0) sceIoRemove(GUARD_PATH);
         xs_log("previous boot did not finish: staying off this boot");
         return SCE_KERNEL_START_NO_RESIDENT;
     }
@@ -59,6 +67,7 @@ int module_start(SceSize args, const void *argp) {
     sceIoClose(fd);
     g = sceIoOpen(GUARD_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (g >= 0) sceIoClose(g);
+    xs_stage("module start");
     /* SceShell import of SceAVConfig: sceAVConfigRegisterCallback */
     s_av_hook = taiHookFunctionImport(&s_av_ref, "SceShell", 0x79E0F03F, 0xFB5E3E74, av_register_patched);
     xs_log("hook sceAVConfigRegisterCallback 0x%08X", s_av_hook);
