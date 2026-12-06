@@ -28,6 +28,8 @@
 #include <psp2/kernel/clib.h>
 #include <stdarg.h>
 
+#include "png.h"
+
 using namespace paf;
 
 #define RCO_PATH "ur0:data/xmbshell/xmbshell.rco"
@@ -232,7 +234,7 @@ static void scan_apps(void) {
 #define ITEM_STEP 68.0f
 #define ITEM_ABOVE_Y (BAR_Y + 115.0f) /* first item above the bar */
 
-static intrusive_ptr<graph::Surface> load_surface(const char *path);
+static intrusive_ptr<graph::Surface> load_surface(const char *path, const char *cache_name, int shrink);
 
 /* App icons (ur0:appmeta/<id>/icon0.png), decoded on demand: a small cache
  * keeps the ones around the selection. Zeroed memory is a valid empty
@@ -255,9 +257,10 @@ static graph::Surface *app_icon(int app) {
         if (d < 0) d = -d;
         if (d > far) far = d, victim = i;
     }
-    char path[64];
+    char path[64], cache[32];
     sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/icon0.png", s_apps[app].id);
-    s_icon_surf[victim] = load_surface(path);
+    sceClibSnprintf(cache, sizeof cache, "%s_icon0.png", s_apps[app].id);
+    s_icon_surf[victim] = load_surface(path, cache, 0);
     s_icon_app[victim] = app;
     return s_icon_surf[victim].get();
 }
@@ -373,6 +376,42 @@ static void layout_bar(void) {
     if (s_label_shadow) s_label_shadow->SetPos(SEL_X + 2.0f, BAR_Y - 76.0f, 0.0f);
 }
 
+/* ---------- PS3-style background: the selected game's pic0 ---------- */
+
+static ui::Widget *s_bg;
+static intrusive_ptr<graph::Surface> *s_bg_surf;
+static int s_bg_app = -1;     /* app whose picture is on s_bg */
+static float s_bg_alpha, s_bg_drawn = -1.0f;
+static int s_rest_frames;     /* frames the selection has not moved */
+
+static void update_background(void) {
+    if (!s_bg) return;
+    int want = s_selected == CAT_GAME && s_item < s_app_count && s_rest_frames > 40 ? s_item : -1;
+    float target = want >= 0 && want == s_bg_app ? 0.85f : 0.0f;
+    /* new picture only once the old one has faded out */
+    if (want >= 0 && want != s_bg_app && s_bg_alpha < 0.02f) {
+        if (!s_bg_surf) {
+            s_bg_surf = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof *s_bg_surf);
+            if (s_bg_surf) sce_paf_memset(s_bg_surf, 0, sizeof *s_bg_surf);
+        }
+        if (s_bg_surf) {
+            char path[64], cache[32];
+            sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/pic0.png", s_apps[want].id);
+            sceClibSnprintf(cache, sizeof cache, "%s_pic0.png", s_apps[want].id);
+            *s_bg_surf = load_surface(path, cache, 1);
+            if (s_bg_surf->get()) s_bg->SetTexture(*s_bg_surf);
+        }
+        s_bg_app = want;
+        if (!s_bg_surf || !s_bg_surf->get()) s_bg_app = -2 - want; /* none: don't retry while resting here */
+    }
+    s_bg_alpha += (target - s_bg_alpha) * 0.12f;
+    if (fabs_(target - s_bg_alpha) < 0.005f) s_bg_alpha = target;
+    if (s_bg_alpha != s_bg_drawn) {
+        s_bg->SetColor(1.0f, 1.0f, 1.0f, s_bg_alpha);
+        s_bg_drawn = s_bg_alpha;
+    }
+}
+
 /* D-pad with key repeat when held; X launches. */
 static void handle_input(void) {
     static unsigned held, old_buttons;
@@ -393,7 +432,11 @@ static void handle_input(void) {
         move = 1;
     }
     held = dir;
-    if (!move) return;
+    if (!move) {
+        s_rest_frames++;
+        return;
+    }
+    s_rest_frames = 0;
     if (dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) {
         int sel = s_selected + ((dir & SCE_CTRL_RIGHT) ? 1 : -1);
         if (sel < 0 || sel > 5) return;
@@ -447,6 +490,7 @@ static void frame(void *arg) {
         if (vis && ++vis_frames > 30) handle_input();
         layout_bar();
         layout_items();
+        update_background();
     }
 }
 
@@ -484,12 +528,9 @@ static int find_theme_file(const char *name, char *path, int size) {
     return 0;
 }
 
-/* A PNG into a texture: paf's shared pool (SceShell's, room for many), then
- * our plugin's. Logs paf's error code once per failing file. */
-static intrusive_ptr<graph::Surface> load_surface(const char *path) {
+static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
     intrusive_ptr<graph::Surface> surf;
     graph::SurfacePool *pools[2] = {Framework::Instance() ? Framework::Instance()->surface_pool : NULL, surface_pool()};
-    unsigned errs[2] = {0, 0};
     for (int i = 0; i < 2 && !surf.get(); i++) {
         if (!pools[i] || (i == 1 && pools[1] == pools[0])) continue;
         int32_t err = 0;
@@ -497,9 +538,53 @@ static intrusive_ptr<graph::Surface> load_surface(const char *path) {
         if (err < 0 || !file.get()) return surf;
         graph::Surface::LoadOption opt;
         surf = graph::Surface::Load(pools[i], *reinterpret_cast<common::SharedPtr<File> *>(&file), &opt);
-        errs[i] = (unsigned)opt.error;
     }
-    if (!surf.get()) xs_log("icon %s: decode failed (shared 0x%08X, own 0x%08X)", path, errs[0], errs[1]);
+    return surf;
+}
+
+#define CACHE_DIR "ux0:data/xmbshell/cache/"
+
+/* A PNG into a texture. paf only takes plain (non-palette, non-interlaced)
+ * PNGs, and the system's icons are palette PNGs: those are converted once
+ * by png.cpp into CACHE_DIR/<cache_name> and loaded from there. shrink
+ * halves the image (backgrounds: 960x544 -> 480x272, stretched back). */
+static intrusive_ptr<graph::Surface> load_surface(const char *path, const char *cache_name, int shrink) {
+    char cache[96];
+    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s", cache_name);
+    intrusive_ptr<graph::Surface> surf = load_png_file(cache);
+    if (surf.get()) return surf;
+    if (!shrink) {
+        surf = load_png_file(path);
+        if (surf.get()) return surf;
+    }
+    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (fd < 0) return surf;
+    int size = (int)sceIoLseek(fd, 0, SCE_SEEK_END);
+    sceIoLseek(fd, 0, SCE_SEEK_SET);
+    uint8_t *data = size > 0 && size < 8 * 1024 * 1024 ? (uint8_t *)sce_paf_malloc(size) : NULL;
+    int ok = data && sceIoRead(fd, data, size) == size;
+    sceIoClose(fd);
+    if (!ok) {
+        if (data) sce_paf_free(data);
+        return surf;
+    }
+    int w = 0, h = 0;
+    uint8_t *px = png_decode_rgba(data, size, &w, &h, shrink);
+    sce_paf_free(data);
+    if (!px) {
+        xs_log("png %s: cannot decode", path);
+        return surf;
+    }
+    sceIoMkdir("ux0:data/xmbshell", 0777);
+    sceIoMkdir(CACHE_DIR, 0777);
+    int r = png_write_rgba(cache, px, w, h);
+    sce_paf_free(px);
+    if (r < 0) {
+        xs_log("png %s: cannot write %s", path, cache);
+        return surf;
+    }
+    surf = load_png_file(cache);
+    if (!surf.get()) xs_log("png %s: converted, but paf still refuses it", path);
     return surf;
 }
 
@@ -565,6 +650,11 @@ static void open_page(void) {
     for (int i = 0; i < 6; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
     s_label_shadow = (ui::Text *)s_page->FindChild("xmb_cat_label_shadow");
+    s_bg = s_page->FindChild("xmb_bg");
+    if (s_bg) {
+        s_bg->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+        s_bg->SetPos(0.0f, 0.0f, 0.0f);
+    }
     for (int k = 0; k < ITEM_SLOTS; k++) {
         char id[16];
         sceClibSnprintf(id, sizeof id, "xmb_item_%d", k);

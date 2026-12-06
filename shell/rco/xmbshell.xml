@@ -6,6 +6,10 @@
     <page id="xmb_page">
       <plane style="xmb_style_clear" id="xmb_root">
         <layout_hint size="960, 544" />
+        <!-- selected game's background (pic0), behind everything -->
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_bg">
+          <layout_hint size="960, 544" />
+        </plane>
         <!-- category bar; code places the icons around the selected one -->
         <plane style="xmb_style_icon" texture="tex_cat_settings" id="xmb_cat_0">
           <layout_hint size="96, 96" />
