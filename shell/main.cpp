@@ -964,6 +964,7 @@ static void handle_input(void) {
     }
 }
 
+static int s_overlays; /* pages open over the home screen */
 static void load_theme_icons(void);
 static void start_cache_thread(void);
 static void png_probe_dir(const char *dir);
@@ -1012,7 +1013,7 @@ static void frame(void *arg) {
         /* test: does SceShell mark the home scene invisible under a LiveArea? */
         static int last_vis = -1, vis_frames;
         /* home scene shown, and its strip on the bubble page (not a LiveArea) */
-        int vis = s_home->IsVisible() && on_home_page();
+        int vis = s_home->IsVisible() && on_home_page() && !s_overlays;
         /* a launch that never left home (failed): show the XMB again */
         if (s_launch_frames && vis && ++s_launch_frames > 240) {
             s_launch_frames = 0;
@@ -1358,8 +1359,28 @@ extern "C" void xs_plugin_load(void) { plugin_load(); }
 
 extern "C" void xs_set_home(void *scene) { s_home = (ui::Widget *)scene; }
 
-/* test: every page SceShell opens/closes, to find the LiveArea's */
+/* Pages SceShell opens over the home screen (Quick Menu, dialogs...): while
+ * one is open, the buttons are its own. The home screen's own pages and
+ * SceShell's boot pages don't count. */
+#define MAX_OVERLAYS 8
+static uint32_t s_overlay[MAX_OVERLAYS];
+
+static int is_base_page(uint32_t h) {
+    return h == 0xFFD7E3F0u /* status bar */ || h == HASH_HOME_PAGE || h == 0x9F7C030Du /* background */ ||
+           h == 0x9910C239u;
+}
+
 extern "C" void xs_page_event(uint32_t hash, int open) {
     static int count;
-    if (count++ < 400) xs_log("page %s %08X", open ? "open " : "close", hash);
+    if (count++ < 200) xs_log("page %s %08X", open ? "open " : "close", hash);
+    if (is_base_page(hash)) return;
+    if (open) {
+        if (s_overlays < MAX_OVERLAYS) s_overlay[s_overlays++] = hash;
+    } else {
+        for (int i = s_overlays - 1; i >= 0; i--)
+            if (s_overlay[i] == hash) {
+                s_overlay[i] = s_overlay[--s_overlays];
+                break;
+            }
+    }
 }
