@@ -16,7 +16,7 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/work" -w /work vitasdk/vitasdk:latest sh -c '
             command -v cmake >/dev/null || (apt-get update && apt-get install -y cmake make) || apk add --no-cache cmake make
-            cmake -S probe -B build/probe && cmake --build build/probe'
+            cmake -S probe -B build/probe && cmake --build build/probe && cmake -S shell -B build/shell && cmake --build build/shell'
 
       - uses: actions/upload-artifact@v4
         with:
@@ -24,3 +24,8 @@ jobs:
           path: |
             build/probe/xmbprobe.suprx
             build/probe/xmbprobe.skprx
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xmbshell
+          path: build/shell/xmbshell.suprx
