@@ -13,10 +13,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Cache toolchain
+        uses: actions/cache@v4
+        with:
+          path: |
+            .toolchain/psp2cxml-tool/mbuild/psp2cxml-tool
+            .toolchain/paf-install
+          key: paf-toolchain-${{ hashFiles('tools/setup_paf.sh') }}
+
       - name: Toolchain (ScePaf headers, RCO compiler)
         run: |
           apt-get update && apt-get install -y --no-install-recommends g++ patch cmake make git ca-certificates
+          if [ -d .toolchain/paf-install ]; then
+            cp -r .toolchain/paf-install/include/* "$VITASDK/arm-vita-eabi/include/"
+            cp .toolchain/paf-install/lib/*.a "$VITASDK/arm-vita-eabi/lib/"
+          fi
           WORK=$PWD/.toolchain bash tools/setup_paf.sh
+          if [ ! -d .toolchain/paf-install ]; then
+            mkdir -p .toolchain/paf-install/include .toolchain/paf-install/lib
+            cp -r "$VITASDK/arm-vita-eabi/include/paf" "$VITASDK/arm-vita-eabi/include/paf.h" .toolchain/paf-install/include/ 2>/dev/null || true
+            cp "$VITASDK"/arm-vita-eabi/lib/libScePaf*.a .toolchain/paf-install/lib/ 2>/dev/null || true
+          fi
 
       - name: Build
         run: |

@@ -33,6 +33,11 @@ if [ ! -x "$WORK/psp2cxml-tool/mbuild/psp2cxml-tool" ]; then
   [ -d psp2cxml-tool ] || git clone -q https://github.com/Princess-of-Sleeping/psp2cxml-tool
   git -C psp2cxml-tool checkout -q d971a9a9892c122b4edef15d335326b2a551fec4
   cmake -S psp2cxml-tool -B psp2cxml-tool/mbuild -DCMAKE_POLICY_VERSION_MINIMUM=3.5 >/dev/null
-  cmake --build psp2cxml-tool/mbuild -j"$ncpu" >/dev/null
+  # its build downloads zlib, which sometimes fails: retry
+  for i in 1 2 3; do
+    cmake --build psp2cxml-tool/mbuild -j"$ncpu" >/dev/null && break
+    [ $i = 3 ] && exit 1
+    echo "psp2cxml-tool build failed, retrying ($i)"; sleep 15
+  done
 fi
 echo "paf toolchain ready (psp2cxml-tool in $WORK/psp2cxml-tool/mbuild)"
