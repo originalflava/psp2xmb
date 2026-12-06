@@ -552,7 +552,7 @@ static int find_theme_file(const char *name, char *path, int size) {
 
 static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
     intrusive_ptr<graph::Surface> surf;
-    graph::SurfacePool *pools[2] = {Framework::Instance() ? Framework::Instance()->surface_pool : NULL, surface_pool()};
+    graph::SurfacePool *pools[2] = {surface_pool(), Framework::Instance() ? Framework::Instance()->surface_pool : NULL};
     for (int i = 0; i < 2 && !surf.get(); i++) {
         if (!pools[i] || (i == 1 && pools[1] == pools[0])) continue;
         int32_t err = 0;
@@ -571,7 +571,7 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
 static void png_probe_dir(const char *dir) {
     SceUID d = sceIoDopen(dir);
     if (d < 0) return;
-    graph::SurfacePool *pool = Framework::Instance() ? Framework::Instance()->surface_pool : NULL;
+    graph::SurfacePool *pool = surface_pool();
     SceIoDirent e;
     for (;;) {
         sce_paf_memset(&e, 0, sizeof e);
@@ -720,9 +720,21 @@ static void plugin_start_cb(Plugin *plugin) {
     }
     xs_stage("plugin started");
     s_plugin = plugin;
+    xs_log("plugin started: own surface pool %p", surface_pool());
     open_page();
     xs_stage("register frame");
     common::MainThreadCallList::Register(frame, NULL);
+}
+
+/* paf gives a plugin small default memory: textures ran out after 4 theme
+ * icons and every PNG after that was refused. Ask for room for the icons,
+ * a background and the theme, and a decode heap for the PNG decoder. */
+#define XS_SURFACE_POOL (3 * 1024 * 1024)
+#define XS_DECODE_HEAP (1 * 1024 * 1024)
+
+static void plugin_set_param(Plugin::InitParam2 *p) {
+    xs_log("plugin defaults: surface pool %u, draw priority %d", (unsigned)p->surface_pool_size, (int)p->draw_priority);
+    p->surface_pool_size = XS_SURFACE_POOL;
 }
 
 static void plugin_load(void) {
@@ -731,6 +743,8 @@ static void plugin_load(void) {
     param.resource_file = RCO_PATH;
     param.caller_name = "__main__";
     param.start_func = plugin_start_cb;
+    param.set_param_func = plugin_set_param;
+    param.decode_heap_size = XS_DECODE_HEAP;
     xs_stage("plugin load");
     Plugin::LoadSync(param);
     xs_stage("plugin load returned");
