@@ -484,17 +484,22 @@ static int find_theme_file(const char *name, char *path, int size) {
     return 0;
 }
 
-/* A PNG into a texture, in paf's shared pool (SceShell's: room for many). */
+/* A PNG into a texture: paf's shared pool (SceShell's, room for many), then
+ * our plugin's. Logs paf's error code once per failing file. */
 static intrusive_ptr<graph::Surface> load_surface(const char *path) {
     intrusive_ptr<graph::Surface> surf;
-    graph::SurfacePool *pool = Framework::Instance() ? Framework::Instance()->surface_pool : NULL;
-    if (!pool) pool = surface_pool();
-    if (!pool) return surf;
-    int32_t err = 0;
-    common::SharedPtr<LocalFile> file = LocalFile::Open(path, SCE_O_RDONLY, 0, &err);
-    if (err < 0 || !file.get()) return surf;
-    surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file));
-    if (!surf.get()) xs_log("icon %s: decode failed", path);
+    graph::SurfacePool *pools[2] = {Framework::Instance() ? Framework::Instance()->surface_pool : NULL, surface_pool()};
+    unsigned errs[2] = {0, 0};
+    for (int i = 0; i < 2 && !surf.get(); i++) {
+        if (!pools[i] || (i == 1 && pools[1] == pools[0])) continue;
+        int32_t err = 0;
+        common::SharedPtr<LocalFile> file = LocalFile::Open(path, SCE_O_RDONLY, 0, &err);
+        if (err < 0 || !file.get()) return surf;
+        graph::Surface::LoadOption opt;
+        surf = graph::Surface::Load(pools[i], *reinterpret_cast<common::SharedPtr<File> *>(&file), &opt);
+        errs[i] = (unsigned)opt.error;
+    }
+    if (!surf.get()) xs_log("icon %s: decode failed (shared 0x%08X, own 0x%08X)", path, errs[0], errs[1]);
     return surf;
 }
 
