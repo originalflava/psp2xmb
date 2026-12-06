@@ -15,7 +15,12 @@
  *     └ Group 39BDA15F  page dots       <- hidden
  */
 #include <limits> /* before paf.h: its vector uses numeric_limits */
+/* paf keeps the surface pools private; we only read them. */
+#define private public
+#define protected public
 #include <paf.h>
+#undef private
+#undef protected
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/clib.h>
 #include <stdarg.h>
@@ -174,10 +179,12 @@ static void *read_file(const char *path, int *size_out) {
     return buf;
 }
 
-/* Plugin::surface_pool is private in the headers; ScePaf-RE documents it at
- * offset 0xd4 of paf::Plugin. */
-static graph::SurfacePool *plugin_surface_pool(void) {
-    return *(graph::SurfacePool **)((char *)s_plugin + 0xd4);
+/* Texture pool: our plugin has none of its own (NULL, which crashed the
+ * decoder), so use paf's shared pool, as SceShell's own plugins do. */
+static graph::SurfacePool *surface_pool(void) {
+    graph::SurfacePool *pool = s_plugin ? s_plugin->surface_pool : NULL;
+    if (!pool && Framework::Instance()) pool = Framework::Instance()->m_surface_pool;
+    return pool;
 }
 
 static void *read_theme_file(const char *name, int *size) {
@@ -215,10 +222,15 @@ static void load_theme_icons(void) {
         xs_stage(st);
         void *buf = read_theme_file(k_theme_icons[i], &size);
         if (!buf) continue;
-        sceClibSnprintf(st, sizeof st, "theme %d decode (%d bytes, pool %p)", i, size, plugin_surface_pool());
+        if (!surface_pool()) {
+            xs_log("theme: no surface pool, icons skipped");
+            sce_paf_free(buf);
+            break;
+        }
+        sceClibSnprintf(st, sizeof st, "theme %d decode (%d bytes, pool %p)", i, size, surface_pool());
         xs_stage(st);
         graph::Surface::LoadOption opt;
-        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(plugin_surface_pool(), buf, size, &opt);
+        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(surface_pool(), buf, size, &opt);
         sce_paf_free(buf);
         if (surf.get()) {
             sceClibSnprintf(st, sizeof st, "theme %d set texture", i);
