@@ -285,8 +285,28 @@ static void scan_apps(void) {
 /* app shown at position pos of the current category, or -1 */
 static int cur_app(int pos) { return pos >= 0 && pos < s_list_n[s_selected] && s_list[s_selected] ? s_list[s_selected][pos] : -1; }
 
+/* Retail games' own sce_sys files are encrypted: LiveArea's plain copy in
+ * ur0:appmeta comes first (as VitaXMB does), then the app's own folder. */
 static void icon_src_path(int app, char *out, int size) {
+    sceClibSnprintf(out, size, "ur0:appmeta/%s/icon0.png", s_apps[app].id);
+    SceIoStat st;
+    if (sceIoGetstat(out, &st) >= 0) return;
     sceClibSnprintf(out, size, "%s/%s/sce_sys/icon0.png", s_apps[app].system ? "vs0:app" : "ux0:app", s_apps[app].id);
+}
+
+/* System apps refuse a launch by title ID (C2-12570-5); they open through
+ * their own URI schemes (list from VitaXMB / vita-uriCaller). */
+static const char *system_uri(const wchar_t *t) {
+    if (wcontains(t, "settings")) return "settings_dlg:";
+    if (wcontains(t, "browser")) return "wbapp0:";
+    if (wcontains(t, "store")) return "psns:";
+    if (wcontains(t, "party")) return "pspy:";
+    if (wcontains(t, "message")) return "psnmsg:";
+    if (wcontains(t, "near")) return "near:";
+    if (wcontains(t, "photo")) return "photo:";
+    if (wcontains(t, "music")) return "music:";
+    if (wcontains(t, "video")) return "video:";
+    return NULL;
 }
 
 #define CAT_GAME 4
@@ -530,7 +550,9 @@ static void launch_selected(void) {
     int app = cur_app(s_item);
     if (app < 0) return;
     char uri[64];
-    sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[app].id);
+    const char *sys = s_apps[app].system ? system_uri(s_apps[app].title) : NULL;
+    if (sys) sceClibStrncpy(uri, sys, sizeof uri - 1), uri[sizeof uri - 1] = 0;
+    else sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[app].id);
     /* off at once, not only when SceShell leaves home (after the splash) */
     if (s_page) s_page->Hide();
     s_launch_frames = 1;
