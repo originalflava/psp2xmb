@@ -211,43 +211,133 @@ static void code(BitOut &o, uint32_t c, int n) {
     bits(o, r, n);
 }
 
-static void literal(BitOut &o, int v) {
-    if (v < 144) code(o, 0x30 + v, 8);
-    else code(o, 0x190 + v - 144, 9);
-}
 
 #define IDAT_CHUNK 8192
 
+static const uint16_t k_len_base[29] = {3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258};
+static const uint8_t k_len_extra[29] = {0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0};
+static const uint16_t k_dist_base[30] = {1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577};
+static const uint8_t k_dist_extra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
+
+static void litlen(BitOut &o, int v) {
+    if (v < 144) code(o, 0x30 + v, 8);
+    else if (v < 256) code(o, 0x190 + v - 144, 9);
+    else if (v < 280) code(o, v - 256, 7);
+    else code(o, 0xC0 + v - 280, 8);
+}
+
+static void match(BitOut &o, int len, int dist) {
+    int i = 28;
+    while (k_len_base[i] > len) i--;
+    litlen(o, 257 + i);
+    bits(o, (uint32_t)(len - k_len_base[i]), k_len_extra[i]);
+    int d = 29;
+    while (k_dist_base[d] > dist) d--;
+    code(o, (uint32_t)d, 5);
+    bits(o, (uint32_t)(dist - k_dist_base[d]), k_dist_extra[d]);
+}
+
+#define HASH_BITS 15
+#define WINDOW 32768
+
+/* zlib stream of buf: LZ77 (greedy, hash chains) + fixed Huffman.
+ * Returns the length, or -1. */
+static int deflate_fixed(const uint8_t *buf, int len, uint8_t *z, int zmax) {
+    int32_t *head = (int32_t *)sce_paf_malloc(sizeof(int32_t) << HASH_BITS);
+    int32_t *prev = (int32_t *)sce_paf_malloc(sizeof(int32_t) * WINDOW);
+    if (!head || !prev) {
+        if (head) sce_paf_free(head);
+        if (prev) sce_paf_free(prev);
+        return -1;
+    }
+    for (int i = 0; i < 1 << HASH_BITS; i++) head[i] = -1;
+    z[0] = 0x78, z[1] = 0x01;
+    BitOut o = {z + 2, 0, 0};
+    bits(o, 1, 1);
+    bits(o, 1, 2);
+    uint32_t s1 = 1, s2 = 0;
+    for (int i = 0; i < len; i++) {
+        s1 = (s1 + buf[i]) % 65521;
+        s2 = (s2 + s1) % 65521;
+    }
+    int i = 0;
+    while (i < len) {
+        if (o.p - z > zmax - 16) {
+            sce_paf_free(head);
+            sce_paf_free(prev);
+            return -1;
+        }
+        int best = 0, best_d = 0;
+        if (i + 3 <= len) {
+            uint32_t h = ((uint32_t)buf[i] << 10 ^ (uint32_t)buf[i + 1] << 5 ^ buf[i + 2]) & ((1 << HASH_BITS) - 1);
+            int c = head[h], chain = 32;
+            int maxl = len - i < 258 ? len - i : 258;
+            while (c >= 0 && i - c <= WINDOW && chain--) {
+                if (buf[c + best] == buf[i + best]) {
+                    int l = 0;
+                    while (l < maxl && buf[c + l] == buf[i + l]) l++;
+                    if (l > best) {
+                        best = l, best_d = i - c;
+                        if (l == maxl) break;
+                    }
+                }
+                c = prev[c & (WINDOW - 1)];
+            }
+            prev[i & (WINDOW - 1)] = head[h];
+            head[h] = i;
+        }
+        if (best >= 3) {
+            match(o, best, best_d);
+            /* index the skipped positions */
+            for (int k = 1; k < best && i + k + 3 <= len; k++) {
+                int j = i + k;
+                uint32_t h = ((uint32_t)buf[j] << 10 ^ (uint32_t)buf[j + 1] << 5 ^ buf[j + 2]) & ((1 << HASH_BITS) - 1);
+                prev[j & (WINDOW - 1)] = head[h];
+                head[h] = j;
+            }
+            i += best;
+        } else {
+            litlen(o, buf[i]);
+            i++;
+        }
+    }
+    litlen(o, 256);
+    if (o.n) bits(o, 0, 8 - o.n);
+    put32(o.p, s2 << 16 | s1);
+    sce_paf_free(head);
+    sce_paf_free(prev);
+    return (int)(o.p + 4 - z);
+}
+
 int png_write_rgba(const char *path, const uint8_t *rgba, int w, int h) {
-    int raw = h * (1 + w * 4);
-    int zmax = 2 + 1 + raw * 9 / 8 + 2 + 4 + 8;
+    /* filtered image data: Sub filter on every row */
+    int stride = 1 + w * 4;
+    int raw_len = h * stride;
+    uint8_t *raw = (uint8_t *)sce_paf_malloc(raw_len);
+    int zmax = raw_len + raw_len / 8 + 64;
+    uint8_t *z = (uint8_t *)sce_paf_malloc(zmax);
     int chunks = (zmax + IDAT_CHUNK - 1) / IDAT_CHUNK;
     int total = 8 + 25 + zmax + chunks * 12 + 12;
-    uint8_t *z = (uint8_t *)sce_paf_malloc(zmax);
     uint8_t *f = (uint8_t *)sce_paf_malloc(total);
-    if (!z || !f) {
+    if (!raw || !z || !f) {
+        if (raw) sce_paf_free(raw);
         if (z) sce_paf_free(z);
         if (f) sce_paf_free(f);
         return -1;
     }
-    /* zlib stream */
-    z[0] = 0x78, z[1] = 0x01;
-    BitOut o = {z + 2, 0, 0};
-    bits(o, 1, 1); /* final block */
-    bits(o, 1, 2); /* fixed Huffman */
-    uint32_t s1 = 1, s2 = 0;
     for (int y = 0; y < h; y++) {
-        for (int x = -1; x < w * 4; x++) {
-            int b = x < 0 ? 0 : rgba[y * w * 4 + x];
-            literal(o, b);
-            s1 = (s1 + (uint32_t)b) % 65521;
-            s2 = (s2 + s1) % 65521;
-        }
+        uint8_t *r = raw + y * stride;
+        const uint8_t *src = rgba + y * w * 4;
+        r[0] = 1;
+        for (int x = 0; x < w * 4; x++) r[1 + x] = (uint8_t)(src[x] - (x >= 4 ? src[x - 4] : 0));
     }
-    code(o, 0, 7); /* end of block */
-    if (o.n) bits(o, 0, 8 - o.n);
-    put32(o.p, s2 << 16 | s1);
-    int zlen = (int)(o.p + 4 - z);
+    int zlen = deflate_fixed(raw, raw_len, z, zmax);
+    sce_paf_free(raw);
+    if (zlen < 0) {
+        sce_paf_free(z);
+        sce_paf_free(f);
+        return -1;
+    }
 
     static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     sceClibMemcpy(f, sig, 8);

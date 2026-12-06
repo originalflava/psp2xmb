@@ -336,10 +336,15 @@ static void layout_items(void) {
     }
 }
 
+static int s_launch_frames; /* >0 while a launch is under way */
+
 static void launch_selected(void) {
     if (s_selected != CAT_GAME || s_item >= s_app_count) return;
     char uri[64];
     sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[s_item].id);
+    /* off at once, not only when SceShell leaves home (after the splash) */
+    if (s_page) s_page->Hide();
+    s_launch_frames = 1;
     int r = sceAppMgrLaunchAppByUri(0x20000, uri);
     xs_log("launch %s: 0x%08X", uri, r);
     if (r < 0) {
@@ -486,7 +491,13 @@ static void frame(void *arg) {
         /* test: does SceShell mark the home scene invisible under a LiveArea? */
         static int last_vis = -1, vis_frames;
         int vis = s_home->IsVisible();
+        /* a launch that never left home (failed): show the XMB again */
+        if (s_launch_frames && vis && ++s_launch_frames > 240) {
+            s_launch_frames = 0;
+            s_page->Show();
+        }
         if (vis != last_vis) {
+            if (!vis) s_launch_frames = 0;
             xs_log("home visible %d", vis);
             /* the XMB belongs to the home screen only: off over apps and LiveAreas */
             if (vis) s_page->Show();
@@ -551,6 +562,35 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
 }
 
 #define CACHE_DIR "ux0:data/xmbshell/cache/"
+#define DIRECT_TRY "ux0:data/xmbshell/direct.try"
+
+/* Fallback for images paf's loader refuses (large ones): a texture made
+ * directly from our decoded pixels. Guarded: the first try leaves a marker;
+ * if the shell dies during it, the next boot finds the marker and this path
+ * stays off. */
+static int s_direct_ok = 1, s_direct_proven;
+
+static intrusive_ptr<graph::Surface> make_surface(const uint8_t *rgba, int w, int h) {
+    intrusive_ptr<graph::Surface> surf;
+    graph::SurfacePool *pool = Framework::Instance() ? Framework::Instance()->surface_pool : NULL;
+    if (!s_direct_ok || !pool) return surf;
+    if (!s_direct_proven) {
+        SceUID fd = sceIoOpen(DIRECT_TRY, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+        if (fd >= 0) sceIoClose(fd);
+    }
+    graph::Surface *sf = new graph::Surface(pool, w, h, ImageMode_RGBA8888, ImageOrder_Linear, 1, 1, false);
+    if (sf) {
+        int refs = sf->m_ref_count;
+        int r = sf->Copy(0, rgba, ImageOrder_Linear, w * 4, 0);
+        surf = intrusive_ptr<graph::Surface>(sf, refs == 0);
+        if (!s_direct_proven) xs_log("direct texture %dx%d: refs %d, copy 0x%08X", w, h, refs, (unsigned)r);
+    }
+    if (!s_direct_proven) {
+        sceIoRemove(DIRECT_TRY);
+        s_direct_proven = 1;
+    }
+    return surf;
+}
 
 /* A PNG into a texture. paf only takes plain (non-palette, non-interlaced)
  * PNGs, and the system's icons are palette PNGs: those are converted once
@@ -585,14 +625,12 @@ static intrusive_ptr<graph::Surface> load_surface(const char *path, const char *
     }
     sceIoMkdir("ux0:data/xmbshell", 0777);
     sceIoMkdir(CACHE_DIR, 0777);
-    int r = png_write_rgba(cache, px, w, h);
-    sce_paf_free(px);
-    if (r < 0) {
-        xs_log("png %s: cannot write %s", path, cache);
-        return surf;
+    if (png_write_rgba(cache, px, w, h) == 0) surf = load_png_file(cache);
+    if (!surf.get()) {
+        surf = make_surface(px, w, h);
+        if (!surf.get()) xs_log("png %s: paf refuses it, no fallback", path);
     }
-    surf = load_png_file(cache);
-    if (!surf.get()) xs_log("png %s: converted, but paf still refuses it", path);
+    sce_paf_free(px);
     return surf;
 }
 
@@ -658,6 +696,12 @@ static void open_page(void) {
     for (int i = 0; i < 6; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
     s_label_shadow = (ui::Text *)s_page->FindChild("xmb_cat_label_shadow");
+    SceUID dt = sceIoOpen(DIRECT_TRY, SCE_O_RDONLY, 0);
+    if (dt >= 0) {
+        sceIoClose(dt);
+        s_direct_ok = 0;
+        xs_log("direct textures off: the shell stopped during the last try");
+    }
     s_bg = s_page->FindChild("xmb_bg");
     if (s_bg) {
         s_bg->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
