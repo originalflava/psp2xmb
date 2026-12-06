@@ -29,6 +29,9 @@
         <plane style="xmb_style_icon" texture="tex_cat_network" id="xmb_cat_5">
           <layout_hint size="96, 96" />
         </plane>
+        <plane style="xmb_style_icon" texture="tex_cat_utilities" id="xmb_cat_6">
+          <layout_hint size="96, 96" />
+        </plane>
         <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_0">
           <layout_hint size="80, 80" />
         </plane>
@@ -89,6 +92,37 @@
         <text style="xmb_style_label" id="xmb_cat_label">
           <layout_hint size="300, 40" />
         </text>
+        <!-- Options panel (Triangle) -->
+        <plane style="xmb_style_panel" id="xmb_opt_bg">
+          <layout_hint size="380, 544" />
+        </plane>
+        <text style="xmb_style_item" id="xmb_opt_title">
+          <layout_hint size="340, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_opt_0">
+          <layout_hint size="340, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_opt_1">
+          <layout_hint size="340, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_opt_2">
+          <layout_hint size="340, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_opt_3">
+          <layout_hint size="340, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_opt_4">
+          <layout_hint size="340, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_opt_5">
+          <layout_hint size="340, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_opt_6">
+          <layout_hint size="340, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_opt_7">
+          <layout_hint size="340, 44" />
+        </text>
       </plane>
     </page>
   </pagetable>
@@ -98,6 +132,9 @@
       <planeobj id="xmb_clear_obj" />
     </style_plane>
     <!-- icons in their own colours: white modulation, no theme tint -->
+    <style_plane color="0, 0, 0, 0.75" planeobj="xmb_panel_obj" id="xmb_style_panel">
+      <planeobj id="xmb_panel_obj" />
+    </style_plane>
     <style_plane color="1, 1, 1, 1" planeobj="xmb_icon_obj" id="xmb_style_icon">
       <planeobj id="xmb_icon_obj" />
     </style_plane>
@@ -120,6 +157,7 @@
     <texture src="texture/cat_video.png" type="texture/png" id="tex_cat_video" />
     <texture src="texture/cat_game.png" type="texture/png" id="tex_cat_game" />
     <texture src="texture/cat_network.png" type="texture/png" id="tex_cat_network" />
+    <texture src="texture/cat_utilities.png" type="texture/png" id="tex_cat_utilities" />
   </texturetable>
   <filetable />
 </resource>

@@ -61,10 +61,16 @@ def network(d):  # globe
     d.line([(c - r * 0.86, c - r * 0.5), (c + r * 0.86, c - r * 0.5)], fill=W, width=3 * S)
     d.line([(c - r * 0.86, c + r * 0.5), (c + r * 0.86, c + r * 0.5)], fill=W, width=3 * S)
 
+def utilities(d):  # toolbox with a handle
+    d.rounded_rectangle([34 * S, 16 * S, 62 * S, 34 * S], radius=5 * S, outline=W, width=6 * S)
+    d.rounded_rectangle([12 * S, 30 * S, 84 * S, 78 * S], radius=6 * S, fill=W)
+    d.rectangle([12 * S, 48 * S, 84 * S, 53 * S], fill=(0, 0, 0, 0))
+    d.rounded_rectangle([42 * S, 44 * S, 54 * S, 58 * S], radius=2 * S, fill=W)
+
 out = sys.argv[1] if len(sys.argv) > 1 else "shell/rco/texture"
 os.makedirs(out, exist_ok=True)
 for name, fn in [("settings", settings), ("photo", photo), ("music", music), ("video", video),
-                 ("game", game), ("network", network)]:
+                 ("game", game), ("network", network), ("utilities", utilities)]:
     im, d = canvas()
     fn(d)
     save(im, os.path.join(out, f"cat_{name}.png"))
