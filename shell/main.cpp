@@ -16,10 +16,8 @@
  */
 #include <limits> /* before paf.h: its vector uses numeric_limits */
 #include <paf.h>
-#include <taihen.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/clib.h>
-#include <psp2/kernel/modulemgr.h>
 #include <stdarg.h>
 
 using namespace paf;
@@ -91,7 +89,7 @@ static void layout_bar(void) {
         if (s_cat[i]) s_cat[i]->SetPos(SEL_X + (i - s_selected) * STEP_X, BAR_Y, 0.0f);
     if (s_label) {
         s_label->SetPos(SEL_X, BAR_Y - 64.0f, 0.0f);
-        s_label->SetString(wstring(k_cat_names[s_selected]));
+        s_label->SetString(paf::wstring(k_cat_names[s_selected]));
     }
 }
 
@@ -143,67 +141,8 @@ static void plugin_load(void) {
     Plugin::LoadSync(param);
 }
 
-/* ---------- hooks ---------- */
+/* ---------- called from boot.c (hooks live in C: TAI_CONTINUE is C-only) ---------- */
 
-static tai_hook_ref_t s_av_ref, s_open_ref;
-static SceUID s_av_hook = -1, s_open_hook = -1;
+extern "C" void xs_plugin_load(void) { plugin_load(); }
 
-/* SceShell's Plugin::PageOpen(IDParam): note the home scene. */
-static ui::Scene *page_open_patched(Plugin *plugin, const IDParam &id, const Plugin::PageOpenParam &param) {
-    ui::Scene *scene = TAI_CONTINUE(ui::Scene *, s_open_ref, plugin, id, param);
-    if (scene && id.GetIDHash() == HASH_HOME_PAGE) s_home = scene;
-    return scene;
-}
-
-/* Late in SceShell's startup: paf runs, so load our plugin and hook PageOpen
- * (the home page opens after this). */
-static SceInt32 av_register_patched(SceUID cbid, SceInt32 a2) {
-    s_open_hook = taiHookFunctionImport(&s_open_ref, "SceShell", 0x4D9A9DD0, 0x30B442D9, (const void *)page_open_patched);
-    xs_log("hook PageOpen 0x%08X", s_open_hook);
-    plugin_load();
-    SceInt32 ret = TAI_CONTINUE(SceInt32, s_av_ref, cbid, a2);
-    taiHookRelease(s_av_hook, s_av_ref); /* one-shot */
-    s_av_hook = -1;
-    return ret;
-}
-
-extern "C" {
-void _start() __attribute__((weak, alias("module_start")));
-
-int module_start(SceSize args, const void *argp) {
-    (void)args;
-    (void)argp;
-    xs_log("######## xmbshell 0.2 start ########");
-    SceUID g = sceIoOpen(GUARD_PATH, SCE_O_RDONLY, 0);
-    if (g >= 0) {
-        sceIoClose(g);
-        sceIoRemove(GUARD_PATH);
-        xs_log("previous boot did not finish: staying off this boot");
-        return SCE_KERNEL_START_NO_RESIDENT;
-    }
-    SceUID fd = sceIoOpen(RCO_PATH, SCE_O_RDONLY, 0);
-    if (fd < 0) {
-        xs_log("RCO missing at " RCO_PATH " (0x%08X): not starting", fd);
-        return SCE_KERNEL_START_NO_RESIDENT;
-    }
-    sceIoClose(fd);
-    g = sceIoOpen(GUARD_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (g >= 0) sceIoClose(g);
-    /* SceShell import of SceAVConfig: sceAVConfigRegisterCallback */
-    s_av_hook = taiHookFunctionImport(&s_av_ref, "SceShell", 0x79E0F03F, 0xFB5E3E74, (const void *)av_register_patched);
-    xs_log("hook sceAVConfigRegisterCallback 0x%08X", s_av_hook);
-    if (s_av_hook < 0) {
-        sceIoRemove(GUARD_PATH);
-        return SCE_KERNEL_START_NO_RESIDENT;
-    }
-    return SCE_KERNEL_START_SUCCESS;
-}
-
-int module_stop(SceSize args, const void *argp) {
-    (void)args;
-    (void)argp;
-    if (s_av_hook >= 0) taiHookRelease(s_av_hook, s_av_ref);
-    if (s_open_hook >= 0) taiHookRelease(s_open_hook, s_open_ref);
-    return SCE_KERNEL_STOP_SUCCESS;
-}
-}
+extern "C" void xs_set_home(void *scene) { s_home = (ui::Widget *)scene; }
