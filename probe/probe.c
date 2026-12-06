@@ -231,169 +231,239 @@ static void walk(const void *w, int depth) {
     }
 }
 
-/* ---------------- open pages ---------------- */
+/* ---------------- events recorded by the hooks ----------------
+ * The hooks only fill this table: no I/O, no locks, no kernel calls. The
+ * probe thread logs it. Single writer (SceShell's UI thread) in practice;
+ * the thread only reads entries below g_nev. */
 
-#define MAX_PAGES 96
-static struct page {
+enum { EV_OPEN_ID = 1, EV_OPEN_EL, EV_CLOSE_ID, EV_CLOSE_EL, EV_CLOSE_ALL, EV_LOAD };
+#define MAX_EV 512
+static struct ev {
+    int kind;
     void *plugin;
-    const void *elem; /* cxml::Element* when opened from an element */
-    uint32_t hash;    /* IDParam hash when opened by id */
+    const void *elem;
+    uint32_t hash;
     void *scene;
-    int open;
-} g_pages[MAX_PAGES];
-static int g_npages;
+    SceUInt32 ms;
+    char name[40]; /* load: plugin name; open by id: page id */
+} g_ev[MAX_EV];
+static volatile int g_nev;
+static SceUInt64 g_t0;
 
-static void page_add(void *plugin, const void *elem, uint32_t hash, void *scene) {
-    if (!scene) return;
-    for (int i = 0; i < g_npages; i++)
-        if (g_pages[i].scene == scene) {
-            g_pages[i].open = 1;
-            return;
-        }
-    if (g_npages >= MAX_PAGES) return;
-    g_pages[g_npages++] = (struct page){plugin, elem, hash, scene, 1};
+static void copy_pafstr(const void *str, char *out, int size) {
+    /* str is a live paf::string handed to the hook: direct reads are safe */
+    out[0] = 0;
+    const char *p = *(const char *const *)str;
+    unsigned n = *(const unsigned *)((const char *)str + 4);
+    if (!p || n == 0) return;
+    if (n > (unsigned)size - 1) n = size - 1;
+    for (unsigned i = 0; i < n; i++) out[i] = (p[i] >= 32 && p[i] < 127) ? p[i] : '?';
+    out[n] = 0;
 }
 
-/* ---------------- plugin names ---------------- */
-
-#define MAX_NAMES 96
-static struct {
-    char name[48];
-    void *plugin;
-} g_names[MAX_NAMES];
-static int g_nnames;
-
-static const char *plugin_name(const void *plugin) {
-    for (int i = 0; i < g_nnames; i++)
-        if (g_names[i].plugin == plugin) return g_names[i].name;
-    return "?";
+static struct ev *ev_new(int kind) {
+    int i = g_nev;
+    if (i >= MAX_EV) return 0;
+    struct ev *e = &g_ev[i];
+    e->kind = kind;
+    e->plugin = 0;
+    e->elem = 0;
+    e->hash = 0;
+    e->scene = 0;
+    e->name[0] = 0;
+    e->ms = (SceUInt32)((sceKernelGetProcessTimeWide() - g_t0) / 1000);
+    return e;
 }
+static void ev_commit(void) { g_nev++; }
 
 /* ---------------- hooks ---------------- */
 
-static tai_hook_ref_t h_find, h_loadsync, h_loadasync, h_open_id, h_open_el, h_close_id, h_close_el,
-    h_closeall;
-static SceUID u_hooks[8];
-
-static void *find_hook(const char *name) {
-    void *r = TAI_CONTINUE(void *, h_find, name);
-    if (name && g_nnames < MAX_NAMES) {
-        int seen = 0;
-        for (int i = 0; i < g_nnames; i++)
-            if (!sceClibStrncmp(g_names[i].name, name, sizeof g_names[i].name)) {
-                seen = 1;
-                if (r) g_names[i].plugin = r;
-            }
-        if (!seen) {
-            sceClibStrncpy(g_names[g_nnames].name, name, sizeof g_names[g_nnames].name - 1);
-            g_names[g_nnames].plugin = r;
-            g_nnames++;
-            lg("find '%s' -> %p\n", name, r);
-        }
-    }
-    return r;
-}
-
-static void log_load(const char *kind, const void *ip) {
-    if (!ip) return;
-    char name[64], caller[64], res[96];
-    rd_str(ip, IP_NAME, name, sizeof name);
-    rd_str(ip, IP_CALLER, caller, sizeof caller);
-    rd_str(ip, IP_RESOURCE, res, sizeof res);
-    lg("%s plugin='%s' caller='%s' resource='%s'\n", kind, name, caller, res);
-}
+static tai_hook_ref_t h_loadsync, h_loadasync, h_open_id, h_open_el, h_close_id, h_close_el, h_closeall;
+#define NHOOKS 7
+static SceUID u_hooks[NHOOKS];
 
 static void loadsync_hook(const void *ip, void *cb, int opt) {
-    log_load("load_sync", ip);
+    struct ev *e = ip ? ev_new(EV_LOAD) : 0;
+    if (e) {
+        copy_pafstr((const char *)ip + IP_NAME, e->name, sizeof e->name);
+        ev_commit();
+    }
     TAI_CONTINUE(void, h_loadsync, ip, cb, opt);
 }
 
 static void loadasync_hook(const void *ip, void *cb, int opt) {
-    log_load("load_async", ip);
+    struct ev *e = ip ? ev_new(EV_LOAD) : 0;
+    if (e) {
+        copy_pafstr((const char *)ip + IP_NAME, e->name, sizeof e->name);
+        e->hash = 1; /* async */
+        ev_commit();
+    }
     TAI_CONTINUE(void, h_loadasync, ip, cb, opt);
 }
 
 static void *open_id_hook(void *plugin, const void *id, const void *param) {
     void *scene = TAI_CONTINUE(void *, h_open_id, plugin, id, param);
-    char name[64] = "";
-    uint32_t hash = 0;
-    if (id) {
-        rd_str(id, 0, name, sizeof name);
-        hash = rd32(id, 12);
+    struct ev *e = ev_new(EV_OPEN_ID);
+    if (e) {
+        e->plugin = plugin;
+        e->scene = scene;
+        if (id) {
+            copy_pafstr(id, e->name, sizeof e->name);
+            e->hash = *(const uint32_t *)((const char *)id + 12);
+        }
+        ev_commit();
     }
-    lg("page_open plugin=%p(%s) id='%s' hash=%08X -> scene %p\n", plugin, plugin_name(plugin), name,
-       (unsigned)hash, scene);
-    if (scene) page_add(plugin, 0, hash, scene); /* tree read later, from our thread */
     return scene;
 }
 
 static void *open_el_hook(void *plugin, const void *elem, const void *param) {
     void *scene = TAI_CONTINUE(void *, h_open_el, plugin, elem, param);
-    lg("page_open plugin=%p(%s) element=%p -> scene %p\n", plugin, plugin_name(plugin), elem, scene);
-    if (scene) page_add(plugin, elem, 0, scene);
+    struct ev *e = ev_new(EV_OPEN_EL);
+    if (e) {
+        e->plugin = plugin;
+        e->elem = elem;
+        e->scene = scene;
+        ev_commit();
+    }
     return scene;
 }
 
 static void close_id_hook(void *plugin, const void *id, const void *param) {
-    uint32_t hash = id ? rd32(id, 12) : 0;
-    lg("page_close plugin=%p(%s) hash=%08X\n", plugin, plugin_name(plugin), (unsigned)hash);
-    for (int i = 0; i < g_npages; i++)
-        if (g_pages[i].plugin == plugin && g_pages[i].hash == hash && hash) g_pages[i].open = 0;
+    struct ev *e = ev_new(EV_CLOSE_ID);
+    if (e) {
+        e->plugin = plugin;
+        if (id) e->hash = *(const uint32_t *)((const char *)id + 12);
+        ev_commit();
+    }
     TAI_CONTINUE(void, h_close_id, plugin, id, param);
 }
 
 static void close_el_hook(void *plugin, const void *elem, const void *param) {
-    lg("page_close plugin=%p(%s) element=%p\n", plugin, plugin_name(plugin), elem);
-    for (int i = 0; i < g_npages; i++)
-        if (g_pages[i].plugin == plugin && g_pages[i].elem == elem && elem) g_pages[i].open = 0;
+    struct ev *e = ev_new(EV_CLOSE_EL);
+    if (e) {
+        e->plugin = plugin;
+        e->elem = elem;
+        ev_commit();
+    }
     TAI_CONTINUE(void, h_close_el, plugin, elem, param);
 }
 
 static void closeall_hook(void *plugin) {
-    lg("page_close_all plugin=%p(%s)\n", plugin, plugin_name(plugin));
-    for (int i = 0; i < g_npages; i++)
-        if (g_pages[i].plugin == plugin) g_pages[i].open = 0;
+    struct ev *e = ev_new(EV_CLOSE_ALL);
+    if (e) {
+        e->plugin = plugin;
+        ev_commit();
+    }
     TAI_CONTINUE(void, h_closeall, plugin);
 }
 
-/* ---------------- later dumps ---------------- */
+/* ---------------- probe thread ---------------- */
 
-static void dump_open_pages(const char *when) {
-    lg("==== %s: %d pages seen ====\n", when, g_npages);
-    for (int i = 0; i < g_npages; i++) {
-        struct page *p = &g_pages[i];
-        lg("-- page %d plugin=%p(%s) hash=%08X element=%p scene=%p %s\n", i, p->plugin,
-           plugin_name(p->plugin), (unsigned)p->hash, p->elem, p->scene, p->open ? "OPEN" : "closed");
-        if (!p->open) continue;
+static void *(*paf_find)(const char *name);
+
+static const char *plugin_of(const void *plugin, int upto) {
+    /* name a plugin pointer: loaded names, looked up with Plugin::Find */
+    static char out[40];
+    if (!paf_find) return "?";
+    for (int i = 0; i < upto; i++)
+        if (g_ev[i].kind == EV_LOAD && g_ev[i].name[0] && paf_find(g_ev[i].name) == plugin) {
+            sceClibStrncpy(out, g_ev[i].name, sizeof out - 1);
+            out[sizeof out - 1] = 0;
+            return out;
+        }
+    return "?";
+}
+
+static int g_logged;
+
+static void log_events(void) {
+    int n = g_nev;
+    for (; g_logged < n; g_logged++) {
+        struct ev *e = &g_ev[g_logged];
+        switch (e->kind) {
+        case EV_LOAD:
+            lg("%6u ms load%s plugin='%s'\n", (unsigned)e->ms, e->hash ? "_async" : "", e->name);
+            break;
+        case EV_OPEN_ID:
+            lg("%6u ms page_open plugin=%p id='%s' hash=%08X -> scene %p\n", (unsigned)e->ms, e->plugin,
+               e->name, (unsigned)e->hash, e->scene);
+            break;
+        case EV_OPEN_EL:
+            lg("%6u ms page_open plugin=%p element=%p -> scene %p\n", (unsigned)e->ms, e->plugin, e->elem,
+               e->scene);
+            break;
+        case EV_CLOSE_ID:
+            lg("%6u ms page_close plugin=%p hash=%08X\n", (unsigned)e->ms, e->plugin, (unsigned)e->hash);
+            break;
+        case EV_CLOSE_EL:
+            lg("%6u ms page_close plugin=%p element=%p\n", (unsigned)e->ms, e->plugin, e->elem);
+            break;
+        case EV_CLOSE_ALL:
+            lg("%6u ms page_close_all plugin=%p\n", (unsigned)e->ms, e->plugin);
+            break;
+        }
+    }
+    lg_flush();
+}
+
+static void dump_pages(const char *when) {
+    log_events();
+    int n = g_nev;
+    lg("==== %s ====\n", when);
+    /* plugin pointers -> names */
+    for (int i = 0; i < n; i++) {
+        struct ev *e = &g_ev[i];
+        if ((e->kind != EV_OPEN_ID && e->kind != EV_OPEN_EL) || !e->scene) continue;
+        /* still open? no later close of the same page */
+        int open = 1;
+        for (int j = i + 1; j < n; j++) {
+            struct ev *c = &g_ev[j];
+            if (c->plugin != e->plugin) continue;
+            if (c->kind == EV_CLOSE_ALL || (c->kind == EV_CLOSE_ID && e->kind == EV_OPEN_ID && c->hash == e->hash) ||
+                (c->kind == EV_CLOSE_EL && e->kind == EV_OPEN_EL && c->elem == e->elem))
+                open = 0;
+            if ((c->kind == EV_OPEN_ID || c->kind == EV_OPEN_EL) && c->scene == e->scene) open = 0; /* reopened later */
+        }
+        lg("-- page plugin=%p(%s) id='%s' hash=%08X scene=%p %s\n", e->plugin, plugin_of(e->plugin, n), e->name,
+           (unsigned)e->hash, e->scene, open ? "OPEN" : "closed");
+        if (!open) continue;
         g_nodes = 0;
-        walk(p->scene, 1);
+        walk(e->scene, 1);
         lg_flush();
     }
-    lg("==== plugin names ====\n");
-    for (int i = 0; i < g_nnames; i++) lg("  '%s' -> %p\n", g_names[i].name, g_names[i].plugin);
     lg_flush();
 }
 
 static volatile int g_stop;
-static SceUID hook(int slot, tai_hook_ref_t *ref, uint32_t lib, uint32_t nid, const void *fn, const char *what);
+
+static SceUID hook(int slot, tai_hook_ref_t *ref, uint32_t nid, const void *fn, const char *what) {
+    SceUID r = taiHookFunctionExport(ref, PAF_MOD, LIB_TOPLEVEL, nid, fn);
+    u_hooks[slot] = r;
+    lg("hook %s -> 0x%08X\n", what, (unsigned)r);
+    return r;
+}
 
 static void install(void) {
+    hook(0, &h_loadsync, NID_LOADSYNC, loadsync_hook, "Plugin::LoadSync");
+    hook(1, &h_loadasync, NID_LOADASYNC, loadasync_hook, "Plugin::LoadAsync");
+    hook(2, &h_open_id, NID_PAGEOPEN_ID, open_id_hook, "Plugin::PageOpen(id)");
+    hook(3, &h_open_el, NID_PAGEOPEN_EL, open_el_hook, "Plugin::PageOpen(element)");
+    hook(4, &h_close_id, NID_PAGECLOSE_ID, close_id_hook, "Plugin::PageClose(id)");
+    hook(5, &h_close_el, NID_PAGECLOSE_EL, close_el_hook, "Plugin::PageClose(element)");
+    hook(6, &h_closeall, NID_PAGECLOSEALL, closeall_hook, "Plugin::PageCloseAll");
+    lg_flush();
+}
+
+static void resolve_types(void) {
     for (unsigned t = 0; t < NTYPES; t++) {
         uintptr_t a = 0;
         if (taiGetModuleExportFunc(PAF_MOD, LIB_WIDGET, k_types[t].nid, &a) >= 0) g_type_addr[t] = a;
     }
     int found = 0;
     for (unsigned t = 0; t < NTYPES; t++) found += g_type_addr[t] != 0;
-    lg("type names resolved: %d/%d\n", found, (int)NTYPES);
-    hook(0, &h_find, LIB_TOPLEVEL, NID_FIND, find_hook, "Plugin::Find");
-    hook(1, &h_loadsync, LIB_TOPLEVEL, NID_LOADSYNC, loadsync_hook, "Plugin::LoadSync");
-    hook(2, &h_loadasync, LIB_TOPLEVEL, NID_LOADASYNC, loadasync_hook, "Plugin::LoadAsync");
-    hook(3, &h_open_id, LIB_TOPLEVEL, NID_PAGEOPEN_ID, open_id_hook, "Plugin::PageOpen(id)");
-    hook(4, &h_open_el, LIB_TOPLEVEL, NID_PAGEOPEN_EL, open_el_hook, "Plugin::PageOpen(element)");
-    hook(5, &h_close_id, LIB_TOPLEVEL, NID_PAGECLOSE_ID, close_id_hook, "Plugin::PageClose(id)");
-    hook(6, &h_close_el, LIB_TOPLEVEL, NID_PAGECLOSE_EL, close_el_hook, "Plugin::PageClose(element)");
-    hook(7, &h_closeall, LIB_TOPLEVEL, NID_PAGECLOSEALL, closeall_hook, "Plugin::PageCloseAll");
-    lg_flush();
+    uintptr_t f = 0;
+    if (taiGetModuleExportFunc(PAF_MOD, LIB_TOPLEVEL, NID_FIND, &f) >= 0) paf_find = (void *(*)(const char *))f;
+    lg("type names resolved: %d/%d, Plugin::Find %s\n", found, (int)NTYPES, paf_find ? "found" : "missing");
 }
 
 static void list_modules(void) {
@@ -413,16 +483,14 @@ static void list_modules(void) {
 static int probe_thread(SceSize args, void *argp) {
     (void)args;
     (void)argp;
-    /* At module_start ScePaf isn't loaded in SceShell yet: wait for it and
-     * hook the moment it appears, before SceShell builds its pages. */
-    SceUInt64 t0 = sceKernelGetProcessTimeWide();
+    /* Wait for ScePaf to load in SceShell, then hook it. */
     int hooked = 0;
-    while (!g_stop && sceKernelGetProcessTimeWide() - t0 < 60000000ull) {
+    while (!g_stop && sceKernelGetProcessTimeWide() - g_t0 < 60000000ull) {
         tai_module_info_t info;
         sceClibMemset(&info, 0, sizeof info);
         info.size = sizeof info;
         if (taiGetModuleInfo(PAF_MOD, &info) >= 0) {
-            lg("ScePaf loaded after %d ms\n", (int)((sceKernelGetProcessTimeWide() - t0) / 1000));
+            lg("ScePaf loaded after %u ms\n", (unsigned)((sceKernelGetProcessTimeWide() - g_t0) / 1000));
             install();
             hooked = 1;
             break;
@@ -430,22 +498,29 @@ static int probe_thread(SceSize args, void *argp) {
         sceKernelDelayThread(2000);
     }
     if (!hooked) lg("ScePaf not found within 60 s\n");
+    lg_flush();
+    for (int s = 0; s < 10 && !g_stop; s++) {
+        sceKernelDelayThread(1000000);
+        log_events();
+    }
+    resolve_types();
     list_modules();
-    for (int s = 0; s < 30 && !g_stop; s++) sceKernelDelayThread(1000000);
-    if (!g_stop) dump_open_pages("30 s after boot");
+    for (int s = 10; s < 30 && !g_stop; s++) {
+        sceKernelDelayThread(1000000);
+        log_events();
+    }
+    if (!g_stop) dump_pages("30 s after boot");
     sceIoRemove(GUARD_PATH); /* this boot made it: clear the boot-loop guard */
     lg("boot guard cleared\n");
     lg_flush();
-    for (int s = 0; s < 60 && !g_stop; s++) sceKernelDelayThread(1000000);
-    if (!g_stop) dump_open_pages("90 s after boot");
+    for (int s = 30; s < 90 && !g_stop; s++) {
+        sceKernelDelayThread(1000000);
+        log_events();
+    }
+    if (!g_stop) dump_pages("90 s after boot");
+    lg("probe done\n");
+    lg_flush();
     return 0;
-}
-
-static SceUID hook(int slot, tai_hook_ref_t *ref, uint32_t lib, uint32_t nid, const void *fn, const char *what) {
-    SceUID r = taiHookFunctionExport(ref, PAF_MOD, lib, nid, fn);
-    u_hooks[slot] = r;
-    lg("hook %s -> 0x%08X\n", what, (unsigned)r);
-    return r;
 }
 
 void _start() __attribute__((weak, alias("module_start")));
@@ -453,17 +528,24 @@ void _start() __attribute__((weak, alias("module_start")));
 int module_start(SceSize argc, const void *args) {
     (void)argc;
     (void)args;
-    for (int i = 0; i < 8; i++) u_hooks[i] = -1;
-    sceIoRemove(LOG_PATH);
-    { /* first line straight to the file, before anything that could fail */
-        SceUID fd = sceIoOpen(LOG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    g_t0 = sceKernelGetProcessTimeWide();
+    for (int i = 0; i < NHOOKS; i++) u_hooks[i] = -1;
+    {
+        /* The log is kept across boots (a crashed boot must leave its lines);
+         * only an oversized one is started over. */
+        SceUID fd = sceIoOpen(LOG_PATH, SCE_O_RDONLY, 0);
         if (fd >= 0) {
-            sceIoWrite(fd, "xmbprobe start\n", 15);
+            SceOff size = sceIoLseek(fd, 0, SCE_SEEK_END);
+            sceIoClose(fd);
+            if (size > 1024 * 1024) sceIoRemove(LOG_PATH);
+        }
+        fd = sceIoOpen(LOG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+        if (fd >= 0) {
+            sceIoWrite(fd, "\n######## xmbprobe start ########\n", 34);
             sceIoClose(fd);
         }
     }
     g_lock = sceKernelCreateMutex("xmbprobe_log", 0, 0, NULL);
-    lg("mutex 0x%08X\n", (unsigned)g_lock);
 
     /* Boot-loop guard: the marker is still here if the last boot crashed. */
     {
@@ -480,11 +562,11 @@ int module_start(SceSize argc, const void *args) {
     }
     {
         uint32_t test = 0x12345678, out = 0;
-        lg("kernel read test: %d %08X\n", xmbpRead(&test, &out, 4), (unsigned)out);
+        int r = xmbpRead(&test, &out, 4);
+        lg("kernel read test: %d %08X\n", r, (unsigned)out);
     }
     lg_flush();
 
-    /* High priority so it notices ScePaf right away. */
     SceUID th = sceKernelCreateThread("xmbprobe", probe_thread, 64, 0x4000, 0, 0, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
     return SCE_KERNEL_START_SUCCESS;
@@ -494,9 +576,9 @@ int module_stop(SceSize argc, const void *args) {
     (void)argc;
     (void)args;
     g_stop = 1;
-    tai_hook_ref_t *refs[8] = {&h_find, &h_loadsync, &h_loadasync, &h_open_id,
-                               &h_open_el, &h_close_id, &h_close_el, &h_closeall};
-    for (int i = 0; i < 8; i++)
+    tai_hook_ref_t *refs[NHOOKS] = {&h_loadsync, &h_loadasync, &h_open_id, &h_open_el,
+                                    &h_close_id, &h_close_el, &h_closeall};
+    for (int i = 0; i < NHOOKS; i++)
         if (u_hooks[i] >= 0) taiHookRelease(u_hooks[i], *refs[i]);
     lg_flush();
     return SCE_KERNEL_STOP_SUCCESS;
