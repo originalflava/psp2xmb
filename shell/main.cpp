@@ -27,6 +27,8 @@ using namespace paf;
  * own extracted textures, e.g. tex_game.32bit.png). Never shipped with
  * xmbshell: the user's own files. */
 #define THEME_DIR "ux0:data/xmbshell/theme/"
+#define THEME_DIR_UR0 "ur0:data/xmbshell/theme/"
+#define LOG_PATH_UR0 "ur0:data/xmbshell/xmbshell.log"
 #define LOG_PATH "ux0:data/xmbshell.log"
 #define GUARD_PATH "ux0:data/xmbshell.boot"
 
@@ -49,10 +51,14 @@ extern "C" void xs_log(const char *fmt, ...) {
     if (n <= 0) return;
     if (n > (int)sizeof line - 2) n = sizeof line - 2;
     line[n++] = '\n';
-    SceUID fd = sceIoOpen(LOG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
-    if (fd >= 0) {
-        sceIoWrite(fd, line, n);
-        sceIoClose(fd);
+    /* both: next to the RCO (ur0, known readable) and on the memory card */
+    static const char *const paths[2] = {LOG_PATH_UR0, LOG_PATH};
+    for (int i = 0; i < 2; i++) {
+        SceUID fd = sceIoOpen(paths[i], SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+        if (fd >= 0) {
+            sceIoWrite(fd, line, n);
+            sceIoClose(fd);
+        }
     }
 }
 
@@ -139,27 +145,40 @@ static graph::SurfacePool *plugin_surface_pool(void) {
     return *(graph::SurfacePool **)((char *)s_plugin + 0xd4);
 }
 
+static void *read_theme_file(const char *name, int *size) {
+    static const char *const dirs[2] = {THEME_DIR_UR0, THEME_DIR};
+    static const char *const exts[2] = {".32bit.png", ".png"};
+    for (int d = 0; d < 2; d++)
+        for (int e = 0; e < 2; e++) {
+            char path[128];
+            sceClibSnprintf(path, sizeof path, "%s%s%s", dirs[d], name, exts[e]);
+            SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+            if (fd < 0) continue;
+            sceIoClose(fd);
+            void *buf = read_file(path, size);
+            xs_log("theme %s: %s, %d bytes%s", name, path, *size, buf ? "" : " (read failed)");
+            if (buf) return buf;
+        }
+    xs_log("theme %s: not found", name);
+    return NULL;
+}
+
 static void load_theme_icons(void) {
     int loaded = 0;
     for (int i = 0; i < 6; i++) {
         if (!s_cat[i]) continue;
-        char path[128];
-        sceClibSnprintf(path, sizeof path, THEME_DIR "%s.32bit.png", k_theme_icons[i]);
         int size = 0;
-        void *buf = read_file(path, &size);
-        if (!buf) {
-            sceClibSnprintf(path, sizeof path, THEME_DIR "%s.png", k_theme_icons[i]);
-            buf = read_file(path, &size);
-        }
+        void *buf = read_theme_file(k_theme_icons[i], &size);
         if (!buf) continue;
         graph::Surface::LoadOption opt;
         intrusive_ptr<graph::Surface> surf = graph::Surface::Load(plugin_surface_pool(), buf, size, &opt);
         sce_paf_free(buf);
         if (surf.get()) {
-            s_cat[i]->SetTexture(surf);
+            int r = s_cat[i]->SetTexture(surf);
+            xs_log("theme %s: decoded, SetTexture %d", k_theme_icons[i], r);
             loaded++;
         } else {
-            xs_log("theme icon %s: decode failed", k_theme_icons[i]);
+            xs_log("theme %s: decode failed (error 0x%08X)", k_theme_icons[i], (unsigned)opt.error);
         }
     }
     xs_log("theme icons loaded: %d/6", loaded);
