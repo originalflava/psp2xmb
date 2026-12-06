@@ -7,6 +7,7 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/modulemgr.h>
 #include <taihen.h>
+#include <psp2/ctrl.h>
 #include <stdint.h>
 
 #define RCO_PATH "ur0:data/xmbshell/xmbshell.rco"
@@ -19,6 +20,52 @@ void xs_stage(const char *step);
 void xs_plugin_load(void);
 void xs_set_home(void *scene);
 void xs_page_event(uint32_t hash, int open);
+
+/* ---------- buttons: while the XMB is in front, SceShell/paf don't get them ----------
+ * Otherwise the D-pad also moves SceShell's own focus under the XMB (the
+ * notification corner gets selected). Import hooks on the SceCtrl reads of
+ * SceShell and ScePaf: our own reads (xmbshell's imports) are untouched. */
+volatile int xs_input_owned;
+#define XS_MASKED (SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | \
+                   SCE_CTRL_TRIANGLE | SCE_CTRL_SQUARE | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER | SCE_CTRL_L1 | SCE_CTRL_R1)
+
+#define CTRL_FUNCS 8
+static const uint32_t k_ctrl_nids[CTRL_FUNCS] = {0xA9C3CED6, 0x15F81E8C, 0xA59454D3, 0x860BF292,  /* Peek, Peek2, PeekExt, PeekExt2 */
+                                                 0x67E7AB83, 0xC4226A3E, 0xE2D99296, 0xA7178860}; /* Read... */
+static tai_hook_ref_t s_ctrl_ref[2][CTRL_FUNCS];
+static SceUID s_ctrl_hook[2][CTRL_FUNCS];
+static int s_ctrl_used[2][CTRL_FUNCS];
+
+static int ctrl_filter(int m, int f, int port, SceCtrlData *d, int count) {
+    int r = TAI_CONTINUE(int, s_ctrl_ref[m][f], port, d, count);
+    if (!s_ctrl_used[m][f]) {
+        s_ctrl_used[m][f] = 1;
+        xs_log("ctrl hook %s #%d in use", m ? "ScePaf" : "SceShell", f);
+    }
+    if (xs_input_owned && r > 0 && d)
+        for (int i = 0; i < r && i < count; i++) d[i].buttons &= ~XS_MASKED;
+    return r;
+}
+
+#define CTRL_HOOK(m, f) \
+    static int ctrl_##m##_##f(int port, SceCtrlData *d, int count) { return ctrl_filter(m, f, port, d, count); }
+CTRL_HOOK(0, 0) CTRL_HOOK(0, 1) CTRL_HOOK(0, 2) CTRL_HOOK(0, 3) CTRL_HOOK(0, 4) CTRL_HOOK(0, 5) CTRL_HOOK(0, 6) CTRL_HOOK(0, 7)
+CTRL_HOOK(1, 0) CTRL_HOOK(1, 1) CTRL_HOOK(1, 2) CTRL_HOOK(1, 3) CTRL_HOOK(1, 4) CTRL_HOOK(1, 5) CTRL_HOOK(1, 6) CTRL_HOOK(1, 7)
+static void *const k_ctrl_patch[2][CTRL_FUNCS] = {
+    {ctrl_0_0, ctrl_0_1, ctrl_0_2, ctrl_0_3, ctrl_0_4, ctrl_0_5, ctrl_0_6, ctrl_0_7},
+    {ctrl_1_0, ctrl_1_1, ctrl_1_2, ctrl_1_3, ctrl_1_4, ctrl_1_5, ctrl_1_6, ctrl_1_7}};
+
+static void hook_ctrl(void) {
+    static const char *const mods[2] = {"SceShell", "ScePaf"};
+    for (int m = 0; m < 2; m++) {
+        int ok = 0;
+        for (int f = 0; f < CTRL_FUNCS; f++) {
+            s_ctrl_hook[m][f] = taiHookFunctionImport(&s_ctrl_ref[m][f], mods[m], 0xD197E3C7, k_ctrl_nids[f], k_ctrl_patch[m][f]);
+            if (s_ctrl_hook[m][f] >= 0) ok++;
+        }
+        xs_log("ctrl hooks %s: %d of %d imports", mods[m], ok, CTRL_FUNCS);
+    }
+}
 
 static tai_hook_ref_t s_av_ref, s_open_ref, s_close_ref;
 static SceUID s_av_hook = -1, s_open_hook = -1, s_close_hook = -1;
@@ -47,6 +94,7 @@ static SceInt32 av_register_patched(SceUID cbid, SceInt32 a2) {
     xs_log("hook PageOpen 0x%08X", s_open_hook);
     s_close_hook = taiHookFunctionImport(&s_close_ref, "SceShell", 0x4D9A9DD0, 0x3FE812F6, page_close_patched);
     xs_log("hook PageClose 0x%08X", s_close_hook);
+    hook_ctrl();
     xs_plugin_load();
     SceInt32 ret = TAI_CONTINUE(SceInt32, s_av_ref, cbid, a2);
     taiHookRelease(s_av_hook, s_av_ref); /* one-shot */
@@ -94,5 +142,8 @@ int module_stop(SceSize args, const void *argp) {
     if (s_av_hook >= 0) taiHookRelease(s_av_hook, s_av_ref);
     if (s_open_hook >= 0) taiHookRelease(s_open_hook, s_open_ref);
     if (s_close_hook >= 0) taiHookRelease(s_close_hook, s_close_ref);
+    for (int m = 0; m < 2; m++)
+        for (int f = 0; f < CTRL_FUNCS; f++)
+            if (s_ctrl_hook[m][f] >= 0) taiHookRelease(s_ctrl_hook[m][f], s_ctrl_ref[m][f]);
     return SCE_KERNEL_STOP_SUCCESS;
 }

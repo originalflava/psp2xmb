@@ -59,6 +59,8 @@ static int g_theme_found, g_theme_decoded;
 static int g_theme_err;
 static char g_theme_err_path[64];
 
+extern "C" volatile int xs_input_owned; /* boot.c: SceShell/paf don't get the buttons */
+
 extern "C" void xs_log(const char *fmt, ...) {
     char line[256];
     va_list ap;
@@ -436,7 +438,7 @@ static void icon_src_path(int app, char *out, int size) {
 static const char *system_uri(const wchar_t *t) {
     /* not "settings_dlg:": that is SceShell's built-in settings window, where
      * Settings plugins (vitaflux's page) don't load; the real app first */
-    if (wcontains(t, "settings")) return "psgm:play?titleid=NPXS10015";
+    if (wcontains(t, "settings")) return "psgm:open?titleid=NPXS10015";
     if (wcontains(t, "browser")) return "wbapp0:";
     if (wcontains(t, "store")) return "psns:";
     if (wcontains(t, "party")) return "pspy:";
@@ -722,7 +724,10 @@ static void launch_app(int app, int direct) {
     int r = -1;
     if (sys) {
         r = try_uri(sys);
-        if (r < 0 && sceClibStrcmp(sys, "psgm:play?titleid=NPXS10015") == 0) r = try_uri("settings_dlg:");
+        if (r < 0 && sceClibStrcmp(sys, "psgm:open?titleid=NPXS10015") == 0) {
+            r = try_uri("psgm:play?titleid=NPXS10015");
+            if (r < 0) r = try_uri("settings_dlg:");
+        }
     } else {
         if (!direct) {
             sceClibSnprintf(uri, sizeof uri, "psgm:open?titleid=%s", s_apps[app].id);
@@ -825,7 +830,7 @@ static void opt_draw(void) {
     float a = s_opt_open ? 1.0f : 0.0f;
     if (s_opt_bg) {
         s_opt_bg->SetPos(480.0f - 190.0f, 0.0f, 0.0f);
-        s_opt_bg->SetColor(1.0f, 1.0f, 1.0f, a);
+        s_opt_bg->SetColor(0.0f, 0.0f, 0.0f, 0.75f * a); /* SetColor replaces the style colour */
     }
     if (s_opt_title) {
         s_opt_title->SetPos(480.0f - 190.0f, 200.0f, 0.0f);
@@ -1024,6 +1029,8 @@ static void frame(void *arg) {
         }
         /* input only on the home screen, never under a LiveArea or a game */
         if (vis && ++vis_frames > 30) handle_input();
+        /* the buttons are the XMB's while it is in front and nothing else is starting */
+        xs_input_owned = vis && !s_launch_frames;
         layout_bar();
         layout_items();
         update_background();
