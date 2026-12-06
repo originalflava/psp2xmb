@@ -229,6 +229,15 @@ static void load_theme_icons(void) {
         /* No LoadOption, as QuickMenuReborn: ours made paf reject every file
          * with 0x80AF5500. */
         intrusive_ptr<graph::Surface> surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file));
+        /* our plugin's own pool only fits a few textures: then use paf's
+         * shared pool (SceShell's) */
+        graph::SurfacePool *shared = Framework::Instance() ? Framework::Instance()->surface_pool : NULL;
+        if (!surf.get() && shared && shared != pool) {
+            file = LocalFile::Open(path, SCE_O_RDONLY, 0, &err);
+            if (err >= 0 && file.get())
+                surf = graph::Surface::Load(shared, *reinterpret_cast<common::SharedPtr<File> *>(&file));
+            xs_log("theme %s: own pool full, shared pool %s", path, surf.get() ? "ok" : "failed too");
+        }
         if (!surf.get()) {
             xs_log("theme %s: decode failed", path);
             continue;
