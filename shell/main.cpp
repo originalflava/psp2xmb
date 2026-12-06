@@ -462,7 +462,7 @@ static volatile int s_cache_done; /* all apps processed */
 /* App icons (ur0:appmeta/<id>/icon0.png), decoded on demand: a small cache
  * keeps the ones around the selection. Zeroed memory is a valid empty
  * intrusive_ptr, so no constructors are needed. */
-#define ICON_CACHE 12
+#define ICON_CACHE 40 /* 64x64 icons, 16 KB each: 640 KB */
 static int s_icon_app[ICON_CACHE];
 static int s_icon_gen[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
@@ -877,6 +877,14 @@ static void handle_input(void) {
     }
     if (pressed & SCE_CTRL_CROSS) launch_selected();
 
+    if (pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) {
+        int n = s_list_n[s_selected];
+        int it = s_item + ((pressed & SCE_CTRL_RTRIGGER) ? 5 : -5);
+        if (it < 0) it = 0;
+        if (it > n - 1) it = n > 0 ? n - 1 : 0;
+        if (it != s_item) s_item = it, s_rest_frames = 0;
+        return;
+    }
     unsigned dir = pad.buttons & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN);
     int move = 0;
     if (dir && dir != held) {
@@ -910,8 +918,40 @@ static void load_theme_icons(void);
 static void start_cache_thread(void);
 static void png_probe_dir(const char *dir);
 
+/* test: SceShell's home strip (bubbles page and LiveAreas side by side in
+ * ScrollView 9CC405A3). Logs child positions whenever they change, to see
+ * what moves when a LiveArea comes up. */
+#define HASH_HOME_SCROLL 0x9CC405A3u
+static void log_strip(void) {
+    static ui::Widget *strip;
+    static char last[512];
+    static int logs, tick;
+    if (!s_home || logs > 80 || ++tick % 10) return;
+    if (!strip) strip = find_hash(s_home, HASH_HOME_SCROLL, 0);
+    if (!strip) return;
+    char sig[512];
+    int n = 0;
+    n += sceClibSnprintf(sig + n, sizeof sig - n, "strip x%d:", (int)strip->m_pos.x());
+    int c = strip->GetChildrenNum();
+    for (int i = 0; i < c && n < 460; i++) {
+        ui::Widget *ch = strip->GetChild(i);
+        n += sceClibSnprintf(sig + n, sizeof sig - n, " %08X@%d", (unsigned)ch->GetName().GetIDHash(), (int)ch->m_pos.x());
+        int g = ch->GetChildrenNum();
+        for (int j = 0; j < g && j < 6 && n < 460; j++) {
+            ui::Widget *gc = ch->GetChild(j);
+            n += sceClibSnprintf(sig + n, sizeof sig - n, "[%08X@%d]", (unsigned)gc->GetName().GetIDHash(), (int)gc->m_pos.x());
+        }
+    }
+    if (sceClibStrcmp(sig, last) != 0) {
+        sceClibStrncpy(last, sig, sizeof last - 1);
+        xs_log("%s", sig);
+        logs++;
+    }
+}
+
 static void frame(void *arg) {
     (void)arg;
+    log_strip();
     if (!s_bubbles_hidden && s_home) {
         ui::Widget *bubbles = find_hash(s_home, HASH_BUBBLES, 0);
         if (bubbles) {
