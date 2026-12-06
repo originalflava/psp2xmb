@@ -135,6 +135,7 @@ static float fabs_(float v) { return v < 0 ? -v : v; }
 #define ITEMS_ABOVE 2
 struct App {
     char id[10];
+    char icon_failed, bg_failed; /* don't retry images that won't load */
     wchar_t title[64];
 };
 static App *s_apps;
@@ -208,6 +209,7 @@ static void scan_apps(void) {
         if (sceIoDread(d, &e) <= 0) break;
         if (!SCE_S_ISDIR(e.d_stat.st_mode) || sceClibStrnlen(e.d_name, 256) != 9) continue;
         App *a = &s_apps[s_app_count];
+        a->icon_failed = a->bg_failed = 0;
         sceClibMemcpy(a->id, e.d_name, 9);
         a->id[9] = 0;
         char path[64];
@@ -260,7 +262,9 @@ static graph::Surface *app_icon(int app) {
     char path[64], cache[32];
     sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/icon0.png", s_apps[app].id);
     sceClibSnprintf(cache, sizeof cache, "%s_icon0.png", s_apps[app].id);
-    s_icon_surf[victim] = load_surface(path, cache, 0);
+    if (s_apps[app].icon_failed) s_icon_surf[victim] = intrusive_ptr<graph::Surface>();
+    else s_icon_surf[victim] = load_surface(path, cache, 0);
+    if (!s_icon_surf[victim].get()) s_apps[app].icon_failed = 1;
     s_icon_app[victim] = app;
     return s_icon_surf[victim].get();
 }
@@ -386,9 +390,9 @@ static int s_rest_frames;     /* frames the selection has not moved */
 
 static void update_background(void) {
     if (!s_bg) return;
-    int want = s_selected == CAT_GAME && s_item < s_app_count && s_rest_frames > 40 ? s_item : -1;
+    int want = s_selected == CAT_GAME && s_item < s_app_count && s_rest_frames > 40 && !s_apps[s_item].bg_failed ? s_item : -1;
     float target = want >= 0 && want == s_bg_app ? 0.85f : 0.0f;
-    /* new picture only once the old one has faded out */
+    /* new picture only once the old one has faded out; one try per app */
     if (want >= 0 && want != s_bg_app && s_bg_alpha < 0.02f) {
         if (!s_bg_surf) {
             s_bg_surf = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof *s_bg_surf);
@@ -399,10 +403,14 @@ static void update_background(void) {
             sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/pic0.png", s_apps[want].id);
             sceClibSnprintf(cache, sizeof cache, "%s_pic0.png", s_apps[want].id);
             *s_bg_surf = load_surface(path, cache, 1);
-            if (s_bg_surf->get()) s_bg->SetTexture(*s_bg_surf);
         }
-        s_bg_app = want;
-        if (!s_bg_surf || !s_bg_surf->get()) s_bg_app = -2 - want; /* none: don't retry while resting here */
+        if (s_bg_surf && s_bg_surf->get()) {
+            s_bg->SetTexture(*s_bg_surf);
+            s_bg_app = want;
+        } else {
+            s_apps[want].bg_failed = 1;
+            s_bg_app = -1;
+        }
     }
     s_bg_alpha += (target - s_bg_alpha) * 0.12f;
     if (fabs_(target - s_bg_alpha) < 0.005f) s_bg_alpha = target;

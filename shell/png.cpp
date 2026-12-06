@@ -186,13 +186,69 @@ static uint32_t crc(uint32_t c, const uint8_t *p, int n) {
 
 static void put32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)(v >> 24), p[1] = (uint8_t)(v >> 16), p[2] = (uint8_t)(v >> 8), p[3] = (uint8_t)v; }
 
+/* Deflate with the fixed Huffman code, literals only: a real compressed
+ * stream (paf refused files made of stored blocks), and simple to write. */
+struct BitOut {
+    uint8_t *p;
+    uint32_t acc;
+    int n;
+};
+
+static void bits(BitOut &o, uint32_t v, int n) {
+    o.acc |= v << o.n;
+    o.n += n;
+    while (o.n >= 8) {
+        *o.p++ = (uint8_t)o.acc;
+        o.acc >>= 8;
+        o.n -= 8;
+    }
+}
+
+/* Huffman codes go most significant bit first */
+static void code(BitOut &o, uint32_t c, int n) {
+    uint32_t r = 0;
+    for (int i = 0; i < n; i++) r |= ((c >> i) & 1) << (n - 1 - i);
+    bits(o, r, n);
+}
+
+static void literal(BitOut &o, int v) {
+    if (v < 144) code(o, 0x30 + v, 8);
+    else code(o, 0x190 + v - 144, 9);
+}
+
+#define IDAT_CHUNK 8192
+
 int png_write_rgba(const char *path, const uint8_t *rgba, int w, int h) {
     int raw = h * (1 + w * 4);
-    int blocks = (raw + 65534) / 65535;
-    int zlen = 2 + raw + blocks * 5 + 4;
-    int total = 8 + 25 + 12 + zlen + 12;
+    int zmax = 2 + 1 + raw * 9 / 8 + 2 + 4 + 8;
+    int chunks = (zmax + IDAT_CHUNK - 1) / IDAT_CHUNK;
+    int total = 8 + 25 + zmax + chunks * 12 + 12;
+    uint8_t *z = (uint8_t *)sce_paf_malloc(zmax);
     uint8_t *f = (uint8_t *)sce_paf_malloc(total);
-    if (!f) return -1;
+    if (!z || !f) {
+        if (z) sce_paf_free(z);
+        if (f) sce_paf_free(f);
+        return -1;
+    }
+    /* zlib stream */
+    z[0] = 0x78, z[1] = 0x01;
+    BitOut o = {z + 2, 0, 0};
+    bits(o, 1, 1); /* final block */
+    bits(o, 1, 2); /* fixed Huffman */
+    uint32_t s1 = 1, s2 = 0;
+    for (int y = 0; y < h; y++) {
+        for (int x = -1; x < w * 4; x++) {
+            int b = x < 0 ? 0 : rgba[y * w * 4 + x];
+            literal(o, b);
+            s1 = (s1 + (uint32_t)b) % 65521;
+            s2 = (s2 + s1) % 65521;
+        }
+    }
+    code(o, 0, 7); /* end of block */
+    if (o.n) bits(o, 0, 8 - o.n);
+    put32(o.p, s2 << 16 | s1);
+    int zlen = (int)(o.p + 4 - z);
+
     static const uint8_t sig[8] = {0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A};
     sceClibMemcpy(f, sig, 8);
     uint8_t *p = f + 8;
@@ -203,44 +259,26 @@ int png_write_rgba(const char *path, const uint8_t *rgba, int w, int h) {
     p[16] = 8, p[17] = 6, p[18] = 0, p[19] = 0, p[20] = 0;
     put32(p + 21, crc(0, p + 4, 17));
     p += 25;
-    put32(p, (uint32_t)zlen);
-    sceClibMemcpy(p + 4, "IDAT", 4);
-    uint8_t *z = p + 8;
-    z[0] = 0x78, z[1] = 0x01;
-    uint8_t *o = z + 2;
-    uint32_t s1 = 1, s2 = 0;
-    int left = raw, y = 0, x = -1; /* x = -1: the row's filter byte */
-    while (left > 0) {
-        int n = left > 65535 ? 65535 : left;
-        left -= n;
-        o[0] = left ? 0 : 1;
-        o[1] = (uint8_t)n, o[2] = (uint8_t)(n >> 8), o[3] = (uint8_t)~n, o[4] = (uint8_t)(~n >> 8);
-        o += 5;
-        for (int i = 0; i < n; i++) {
-            uint8_t b;
-            if (x < 0) b = 0;
-            else b = rgba[(y * w) * 4 + x];
-            if (++x == w * 4) x = -1, y++;
-            *o++ = b;
-            s1 = (s1 + b) % 65521;
-            s2 = (s2 + s1) % 65521;
-        }
+    for (int off = 0; off < zlen; off += IDAT_CHUNK) {
+        int n = zlen - off > IDAT_CHUNK ? IDAT_CHUNK : zlen - off;
+        put32(p, (uint32_t)n);
+        sceClibMemcpy(p + 4, "IDAT", 4);
+        sceClibMemcpy(p + 8, z + off, n);
+        put32(p + 8 + n, crc(0, p + 4, 4 + n));
+        p += 12 + n;
     }
-    put32(o, s2 << 16 | s1);
-    o += 4;
-    put32(o, crc(0, p + 4, 4 + zlen));
-    o += 4;
-    put32(o, 0);
-    sceClibMemcpy(o + 4, "IEND", 4);
-    put32(o + 8, crc(0, o + 4, 4));
-    o += 12;
+    put32(p, 0);
+    sceClibMemcpy(p + 4, "IEND", 4);
+    put32(p + 8, crc(0, p + 4, 4));
+    p += 12;
+    sce_paf_free(z);
 
     char tmp[160];
     sceClibSnprintf(tmp, sizeof tmp, "%s.tmp", path);
     SceUID fd = sceIoOpen(tmp, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     int r = -1;
     if (fd >= 0) {
-        r = sceIoWrite(fd, f, (int)(o - f)) == (int)(o - f) ? 0 : -1;
+        r = sceIoWrite(fd, f, (int)(p - f)) == (int)(p - f) ? 0 : -1;
         sceIoClose(fd);
         if (r == 0) {
             sceIoRemove(path);
