@@ -15,6 +15,7 @@
 #include <psp2/kernel/modulemgr.h>
 #include <psp2/kernel/threadmgr.h>
 #include <psp2/kernel/clib.h>
+#include <psp2/kernel/processmgr.h>
 #include <psp2/io/fcntl.h>
 #include <taihen.h>
 #include <stdarg.h>
@@ -360,10 +361,62 @@ static void dump_open_pages(const char *when) {
 }
 
 static volatile int g_stop;
+static SceUID hook(int slot, tai_hook_ref_t *ref, uint32_t lib, uint32_t nid, const void *fn, const char *what);
+
+static void install(void) {
+    for (unsigned t = 0; t < NTYPES; t++) {
+        uintptr_t a = 0;
+        if (taiGetModuleExportFunc(PAF_MOD, LIB_WIDGET, k_types[t].nid, &a) >= 0) g_type_addr[t] = a;
+    }
+    int found = 0;
+    for (unsigned t = 0; t < NTYPES; t++) found += g_type_addr[t] != 0;
+    lg("type names resolved: %d/%d\n", found, (int)NTYPES);
+    hook(0, &h_find, LIB_TOPLEVEL, NID_FIND, find_hook, "Plugin::Find");
+    hook(1, &h_loadsync, LIB_TOPLEVEL, NID_LOADSYNC, loadsync_hook, "Plugin::LoadSync");
+    hook(2, &h_loadasync, LIB_TOPLEVEL, NID_LOADASYNC, loadasync_hook, "Plugin::LoadAsync");
+    hook(3, &h_open_id, LIB_TOPLEVEL, NID_PAGEOPEN_ID, open_id_hook, "Plugin::PageOpen(id)");
+    hook(4, &h_open_el, LIB_TOPLEVEL, NID_PAGEOPEN_EL, open_el_hook, "Plugin::PageOpen(element)");
+    hook(5, &h_close_id, LIB_TOPLEVEL, NID_PAGECLOSE_ID, close_id_hook, "Plugin::PageClose(id)");
+    hook(6, &h_close_el, LIB_TOPLEVEL, NID_PAGECLOSE_EL, close_el_hook, "Plugin::PageClose(element)");
+    hook(7, &h_closeall, LIB_TOPLEVEL, NID_PAGECLOSEALL, closeall_hook, "Plugin::PageCloseAll");
+    lg_flush();
+}
+
+static void list_modules(void) {
+    static SceUID ids[128];
+    SceSize n = 128;
+    int r = sceKernelGetModuleList(0xFF, ids, &n);
+    lg("module list: 0x%08X, %d modules\n", (unsigned)r, (int)n);
+    for (SceSize i = 0; r >= 0 && i < n && i < 128; i++) {
+        static SceKernelModuleInfo mi;
+        sceClibMemset(&mi, 0, sizeof mi);
+        mi.size = sizeof mi;
+        if (sceKernelGetModuleInfo(ids[i], &mi) >= 0) lg("  %s  %s\n", mi.module_name, mi.path);
+    }
+    lg_flush();
+}
 
 static int probe_thread(SceSize args, void *argp) {
     (void)args;
     (void)argp;
+    /* At module_start ScePaf isn't loaded in SceShell yet: wait for it and
+     * hook the moment it appears, before SceShell builds its pages. */
+    SceUInt64 t0 = sceKernelGetProcessTimeWide();
+    int hooked = 0;
+    while (!g_stop && sceKernelGetProcessTimeWide() - t0 < 60000000ull) {
+        tai_module_info_t info;
+        sceClibMemset(&info, 0, sizeof info);
+        info.size = sizeof info;
+        if (taiGetModuleInfo(PAF_MOD, &info) >= 0) {
+            lg("ScePaf loaded after %d ms\n", (int)((sceKernelGetProcessTimeWide() - t0) / 1000));
+            install();
+            hooked = 1;
+            break;
+        }
+        sceKernelDelayThread(2000);
+    }
+    if (!hooked) lg("ScePaf not found within 60 s\n");
+    list_modules();
     for (int s = 0; s < 30 && !g_stop; s++) sceKernelDelayThread(1000000);
     if (!g_stop) dump_open_pages("30 s after boot");
     for (int s = 0; s < 60 && !g_stop; s++) sceKernelDelayThread(1000000);
@@ -396,27 +449,8 @@ int module_start(SceSize argc, const void *args) {
     lg("mutex 0x%08X\n", (unsigned)g_lock);
     lg_flush();
 
-    for (unsigned t = 0; t < NTYPES; t++) {
-        uintptr_t a = 0;
-        if (taiGetModuleExportFunc(PAF_MOD, LIB_WIDGET, k_types[t].nid, &a) >= 0) g_type_addr[t] = a;
-    }
-    {
-        int found = 0;
-        for (unsigned t = 0; t < NTYPES; t++) found += g_type_addr[t] != 0;
-        lg("type names resolved: %d/%d\n", found, (int)NTYPES);
-    }
-
-    hook(0, &h_find, LIB_TOPLEVEL, NID_FIND, find_hook, "Plugin::Find");
-    hook(1, &h_loadsync, LIB_TOPLEVEL, NID_LOADSYNC, loadsync_hook, "Plugin::LoadSync");
-    hook(2, &h_loadasync, LIB_TOPLEVEL, NID_LOADASYNC, loadasync_hook, "Plugin::LoadAsync");
-    hook(3, &h_open_id, LIB_TOPLEVEL, NID_PAGEOPEN_ID, open_id_hook, "Plugin::PageOpen(id)");
-    hook(4, &h_open_el, LIB_TOPLEVEL, NID_PAGEOPEN_EL, open_el_hook, "Plugin::PageOpen(element)");
-    hook(5, &h_close_id, LIB_TOPLEVEL, NID_PAGECLOSE_ID, close_id_hook, "Plugin::PageClose(id)");
-    hook(6, &h_close_el, LIB_TOPLEVEL, NID_PAGECLOSE_EL, close_el_hook, "Plugin::PageClose(element)");
-    hook(7, &h_closeall, LIB_TOPLEVEL, NID_PAGECLOSEALL, closeall_hook, "Plugin::PageCloseAll");
-    lg_flush();
-
-    SceUID th = sceKernelCreateThread("xmbprobe", probe_thread, 0x10000100, 0x4000, 0, 0, NULL);
+    /* High priority so it notices ScePaf right away. */
+    SceUID th = sceKernelCreateThread("xmbprobe", probe_thread, 64, 0x4000, 0, 0, NULL);
     if (th >= 0) sceKernelStartThread(th, 0, NULL);
     return SCE_KERNEL_START_SUCCESS;
 }
