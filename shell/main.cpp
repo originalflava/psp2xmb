@@ -45,6 +45,7 @@ using namespace paf;
 #define HASH_HOME_PAGE 0x5E9535B3u
 #define HASH_BUBBLES 0xCBD8EDA5u
 #define HASH_PAGE_DOTS 0x39BDA15Fu
+#define HASH_HOME_SCROLLER 0x9CC405A3u
 
 /* paf text info classes have virtual destructors whose deleting variants
  * reference sized delete; no C++ runtime is linked. */
@@ -123,6 +124,35 @@ static ui::Widget *find_hash(ui::Widget *w, uint32_t hash, int depth) {
         if (r) return r;
     }
     return NULL;
+}
+
+/* test: positions in SceShell's home/LiveArea scroller, logged when they
+ * change, to tell the home card from a game's LiveArea card */
+static void log_scroller(void) {
+    static ui::Widget *sc;
+    static int frames;
+    static char last[256];
+    if (!s_home || ++frames % 10) return;
+    if (!sc) sc = find_hash(s_home, HASH_HOME_SCROLLER, 0);
+    if (!sc) return;
+    char cur[256];
+    int n = sc->GetChildrenNum(), o = 0;
+    const float *sp = (const float *)&sc->m_pos;
+    o += sceClibSnprintf(cur + o, sizeof cur - o, "n=%d self %d,%d |", n, (int)sp[0], (int)sp[1]);
+    for (int i = 0; i < n && i < 6 && o < 220; i++) {
+        ui::Widget *c = sc->GetChild(i);
+        if (!c) continue;
+        const float *p = (const float *)&c->m_pos;
+        o += sceClibSnprintf(cur + o, sizeof cur - o, " %08X:%d,%d", c->GetName().GetIDHash(), (int)p[0], (int)p[1]);
+        if (c->GetChildrenNum() > 0 && c->GetChild(0)) {
+            const float *q = (const float *)&c->GetChild(0)->m_pos;
+            o += sceClibSnprintf(cur + o, sizeof cur - o, "[%d]>%d,%d", c->GetChildrenNum(), (int)q[0], (int)q[1]);
+        }
+    }
+    if (sceClibStrcmp(cur, last) != 0) {
+        sceClibStrncpy(last, cur, sizeof last - 1);
+        xs_log("scroller %s", cur);
+    }
 }
 
 /* ---------- per frame, on paf's main thread ---------- */
@@ -1013,6 +1043,27 @@ static void png_probe_dir(const char *dir) {
  * halves the image (backgrounds: 960x544 -> 480x272, stretched back). */
 /* Converts path into CACHE_DIR/cache_name (decode, shrink, re-encode).
  * Runs on the cache thread only. 1 = cache file ready, 0 = impossible. */
+/* the bubbles' round crop, with a 1.5 px soft edge */
+static void round_mask(uint8_t *px, int w, int h) {
+    float cx = (w - 1) * 0.5f, cy = (h - 1) * 0.5f, r = (w < h ? w : h) * 0.5f;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            float dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
+            float a;
+            if (d2 <= (r - 1.5f) * (r - 1.5f)) continue;
+            if (d2 >= r * r) a = 0.0f;
+            else {
+                /* distance from the edge, without sqrt: linear in d2 over the band */
+                float lo = (r - 1.5f) * (r - 1.5f), hi = r * r;
+                a = 1.0f - (d2 - lo) / (hi - lo);
+            }
+            uint8_t *p = px + (y * w + x) * 4;
+            p[3] = (uint8_t)(p[3] * a);
+        }
+}
+
+static int s_convert_round; /* set by the caller for icons */
+
 static int convert_to_cache(const char *path, const char *cache_name, int shrink) {
     char cache[96];
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s", cache_name);
@@ -1036,6 +1087,7 @@ static int convert_to_cache(const char *path, const char *cache_name, int shrink
         xs_log("png %s: cannot decode", path);
         return 0;
     }
+    if (s_convert_round) round_mask(px, w, h);
     int r = png_write_rgba(cache, px, w, h);
     sce_paf_free(px);
     return r == 0;
@@ -1051,7 +1103,7 @@ static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
 
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
-static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_icon64.png", s_apps[app].id); }
+static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_round64.png", s_apps[app].id); }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
 static int cache_thread(SceSize, void *) {
@@ -1065,7 +1117,9 @@ static int cache_thread(SceSize, void *) {
             if (pass == 0) {
                 icon_src_path(i, path, sizeof path);
                 icon_cache_name(i, name, sizeof name);
-                if (!convert_to_cache(path, name, 2)) s_apps[i].icon_failed = 1; /* 128 -> 64 */
+                s_convert_round = 1;
+                if (!convert_to_cache(path, name, 2)) s_apps[i].icon_failed = 1; /* 128 -> 64, round */
+                s_convert_round = 0;
             } else {
                 sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/pic0.png", s_apps[i].id);
                 bg_cache_name(i, name, sizeof name);
