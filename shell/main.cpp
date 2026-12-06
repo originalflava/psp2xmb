@@ -686,32 +686,57 @@ static void layout_items(void) {
 
 static int s_launch_frames; /* >0 while a launch is under way */
 
-static void launch_selected(void) {
-    int app = cur_app(s_item);
+/* an installed app must have something to run: without eboot.bin the Vita
+ * shows "could not find the application" */
+static int app_runnable(int app) {
+    if (s_apps[app].system) return 1;
+    char p[64];
+    SceIoStat st;
+    sceClibSnprintf(p, sizeof p, "ux0:app/%s/eboot.bin", s_apps[app].id);
+    return sceIoGetstat(p, &st) >= 0;
+}
+
+static int try_uri(const char *uri) {
+    static const int flags[3] = {0x20000, 0xFFFFF, 0x40000};
+    int r = -1;
+    for (int i = 0; i < 3 && r < 0; i++) {
+        r = sceAppMgrLaunchAppByUri(flags[i], uri);
+        xs_log("uri %s (0x%X): 0x%08X", uri, flags[i], r);
+    }
+    return r;
+}
+
+/* direct: start the app. Otherwise open its LiveArea, as tapping a bubble
+ * does (picture, Start, trophies, update), and the app starts from there. */
+static void launch_app(int app, int direct) {
     if (app < 0) return;
+    if (!app_runnable(app)) {
+        xs_log("launch %s: no eboot.bin, not launching", s_apps[app].id);
+        return;
+    }
     char uri[64];
     const char *sys = s_apps[app].system ? system_uri(s_apps[app].title) : NULL;
-    if (sys) sceClibStrncpy(uri, sys, sizeof uri - 1), uri[sizeof uri - 1] = 0;
-    else sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[app].id);
-    /* off at once, not only when SceShell leaves home (after the splash) */
+    /* off at once; input stays off until SceShell has left the home screen */
     if (s_page) s_page->Hide();
     s_launch_frames = 1;
-    int r = sceAppMgrLaunchAppByUri(0x20000, uri);
-    xs_log("launch %s: 0x%08X", uri, r);
-    if (r < 0) {
-        r = sceAppMgrLaunchAppByUri(0xFFFFF, uri);
-        xs_log("launch %s (0xFFFFF): 0x%08X", uri, r);
-    }
-    if (r < 0) {
-        r = sceAppMgrLaunchAppByUri(0x40000, uri); /* system apps */
-        xs_log("launch %s (0x40000): 0x%08X", uri, r);
-    }
-    if (r < 0 && sys && sceClibStrcmp(sys, "psgm:play?titleid=NPXS10015") == 0) {
-        r = sceAppMgrLaunchAppByUri(0x20000, "settings_dlg:");
-        xs_log("launch settings_dlg: (fallback): 0x%08X", r);
+    int r = -1;
+    if (sys) {
+        r = try_uri(sys);
+        if (r < 0 && sceClibStrcmp(sys, "psgm:play?titleid=NPXS10015") == 0) r = try_uri("settings_dlg:");
+    } else {
+        if (!direct) {
+            sceClibSnprintf(uri, sizeof uri, "psgm:open?titleid=%s", s_apps[app].id);
+            r = try_uri(uri);
+        }
+        if (r < 0) {
+            sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[app].id);
+            r = try_uri(uri);
+        }
     }
     if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
 }
+
+static void launch_selected(void) { launch_app(cur_app(s_item), 0); }
 
 static ui::Text *s_label_shadow;
 static float s_scroll = 4.0f; /* animated position of the bar, in icons */
@@ -804,24 +829,30 @@ static void opt_draw(void) {
     }
     if (s_opt_title) {
         s_opt_title->SetPos(480.0f - 190.0f, 200.0f, 0.0f);
-        s_opt_title->SetString(paf::wstring(L"Move to"));
+        s_opt_title->SetString(paf::wstring(L"Options"));
         s_opt_title->SetColor(1.0f, 1.0f, 1.0f, a * 0.7f);
     }
     for (int k = 0; k < OPT_ROWS; k++) {
         ui::Text *t = s_opt_rows[k];
         if (!t) continue;
-        if (k >= NCAT || !s_opt_open) {
+        if (k > NCAT || !s_opt_open) {
             t->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
             continue;
         }
         wchar_t line[48];
-        const wchar_t *name = k_cat_names[k];
         int n = 0;
-        /* the category it is in now is marked */
-        int here = s_opt_app >= 0 && s_apps[s_opt_app].cat == k;
-        line[n++] = here ? L'*' : L' ';
-        line[n++] = L' ';
-        for (int i = 0; name[i] && n < 46; i++) line[n++] = name[i];
+        if (k == 0) {
+            const wchar_t *st = L"Start";
+            for (int i = 0; st[i]; i++) line[n++] = st[i];
+        } else {
+            /* "Move to <category>"; the category it is in now is marked */
+            int c = k - 1;
+            const wchar_t *pre = L"Move to ", *name = k_cat_names[c];
+            int here = s_opt_app >= 0 && s_apps[s_opt_app].cat == c;
+            for (int i = 0; pre[i]; i++) line[n++] = pre[i];
+            for (int i = 0; name[i] && n < 44; i++) line[n++] = name[i];
+            if (here) line[n++] = L' ', line[n++] = L'*';
+        }
         line[n] = 0;
         t->SetString(paf::wstring(line));
         t->SetPos(480.0f - 190.0f + (k == s_opt_sel ? 12.0f : 0.0f), 140.0f - k * 46.0f, 0.0f);
@@ -833,7 +864,7 @@ static void opt_open(void) {
     s_opt_app = cur_app(s_item);
     if (s_opt_app < 0) return;
     s_opt_open = 1;
-    s_opt_sel = s_apps[s_opt_app].cat;
+    s_opt_sel = 0;
     opt_draw();
 }
 
@@ -844,7 +875,13 @@ static void opt_close(void) {
 
 /* moves the app, keeps the cursor on it in its old list's neighbourhood */
 static void opt_apply(void) {
-    int app = s_opt_app, to = s_opt_sel;
+    if (s_opt_sel == 0) { /* Start */
+        int app = s_opt_app;
+        opt_close();
+        launch_app(app, 1);
+        return;
+    }
+    int app = s_opt_app, to = s_opt_sel - 1;
     if (app < 0 || to < 0 || to >= NCAT || s_apps[app].cat == to) {
         opt_close();
         return;
@@ -870,11 +907,13 @@ static void handle_input(void) {
     sceCtrlPeekBufferPositive(0, &pad, 1);
     unsigned pressed = pad.buttons & ~old_buttons;
     old_buttons = pad.buttons;
+    /* a launch is under way (or its error dialog is up): the buttons belong to it */
+    if (s_launch_frames) return;
     if (s_opt_open) {
         if (pressed & SCE_CTRL_CROSS) opt_apply();
         else if (pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) opt_close();
         else if (pressed & SCE_CTRL_UP && s_opt_sel > 0) s_opt_sel--, opt_draw();
-        else if (pressed & SCE_CTRL_DOWN && s_opt_sel < NCAT - 1) s_opt_sel++, opt_draw();
+        else if (pressed & SCE_CTRL_DOWN && s_opt_sel < NCAT) s_opt_sel++, opt_draw();
         return;
     }
     if (pressed & SCE_CTRL_TRIANGLE) {
