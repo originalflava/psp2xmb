@@ -7,8 +7,16 @@
  *   - every plugin name SceShell looks up
  *   - every page SceShell opens or closes, with the full widget tree of the
  *     page as it is built (class, name, hash, position, size, children)
- *   - 30 s and 90 s after boot, the widget trees of all pages still open,
- *     including what was added after they opened (the bubbles)
+ *   - 30 s and 90 s after boot, the widget trees of all pages still open
+ *
+ * Every read of SceShell's memory goes through xmbprobe.skprx, which copies
+ * it in the kernel and returns an error for a bad address instead of
+ * crashing SceShell. The hooks themselves read nothing: they only note
+ * pointers, and the trees are read later from the probe's own thread.
+ *
+ * Boot-loop guard: ux0:data/xmbprobe.boot exists from start until the first
+ * dump. If it's still there at the next start, that boot crashed: the probe
+ * then stays off and only logs that.
  *
  * Widget layout (offsets) and NIDs: from the ScePaf-RE project headers.
  */
@@ -22,6 +30,7 @@
 #include <stdint.h>
 
 #define LOG_PATH "ux0:data/xmbprobe.log"
+#define GUARD_PATH "ux0:data/xmbprobe.boot"
 
 /* No C runtime in a plugin: the compiler may still emit these for array and
  * struct initialisation. */
@@ -131,16 +140,25 @@ static void lg_flush(void) {
     if (g_lock >= 0) sceKernelUnlockMutex(g_lock, 1);
 }
 
-/* ---------------- safe reads ---------------- */
+/* ---------------- safe reads (through xmbprobe.skprx) ---------------- */
 
-/* User heap / data on the Vita lives here; anything else is not followed. */
-static int ok_ptr(const void *p) {
-    uintptr_t a = (uintptr_t)p;
-    return a >= 0x81000000u && a < 0xA0000000u && !(a & 3);
+int xmbpRead(const void *src, void *dst, unsigned len);
+
+static int sread(const void *src, void *dst, unsigned len) {
+    if (!src || len == 0) return -1;
+    return xmbpRead(src, dst, len);
 }
 
+/* 0 if unreadable */
 static uint32_t rd32(const void *base, uint32_t off) {
-    return *(const volatile uint32_t *)((const char *)base + off);
+    uint32_t v = 0;
+    if (!base || sread((const char *)base + off, &v, 4) < 0) return 0;
+    return v;
+}
+
+static int ok_ptr(const void *p) {
+    uintptr_t a = (uintptr_t)p;
+    return a >= 0x10000u && !(a & 3);
 }
 
 /* Copies a paf::string at base+off into out (printable ASCII only). */
@@ -149,32 +167,38 @@ static void rd_str(const void *base, uint32_t off, char *out, int size) {
     const char *p = (const char *)rd32(base, off);
     uint32_t n = rd32(base, off + 4);
     if (!p || n == 0) return;
-    if ((uintptr_t)p < 0x81000000u || (uintptr_t)p >= 0xF0000000u || n > 200) {
+    if (n > 200) {
         sceClibSnprintf(out, size, "<str %p/%u>", p, (unsigned)n);
         return;
     }
-    int i = 0;
-    for (; i < size - 1 && i < (int)n; i++) {
-        char c = p[i];
-        out[i] = (c >= 32 && c < 127) ? c : '?';
+    unsigned len = n < (unsigned)size - 1 ? n : (unsigned)size - 1;
+    if (sread(p, out, len) < 0) {
+        sceClibSnprintf(out, size, "<bad %p>", p);
+        return;
     }
-    out[i] = 0;
+    for (unsigned i = 0; i < len; i++)
+        if (out[i] < 32 || out[i] >= 127) out[i] = '?';
+    out[len] = 0;
 }
 
 static int fl(const void *w, uint32_t off) { /* float field as int */
-    float f = *(const volatile float *)((const char *)w + off);
+    float f = 0;
+    if (sread((const char *)w + off, &f, 4) < 0) return -99998;
     if (!(f > -100000.0f && f < 100000.0f)) return -99999;
     return (int)f;
 }
 
 /* Class of a widget: find its GetTypeName implementation in its vtable. */
 static const char *type_of(const void *w, uint32_t *vt_out) {
-    const uintptr_t *vt = (const uintptr_t *)rd32(w, 0);
+    const void *vt = (const void *)rd32(w, 0);
     *vt_out = (uint32_t)(uintptr_t)vt;
-    /* vtables live in module data: the app's (0x81..) or system modules' (0xE0..) */
-    if (!vt || (uintptr_t)vt < 0x81000000u || (uintptr_t)vt >= 0xF0000000u || ((uintptr_t)vt & 3)) return "?";
+    if (!ok_ptr(vt)) return "?";
+    static uintptr_t slots[64];
+    for (int chunk = 0; chunk < 64; chunk += 16)
+        if (sread((const char *)vt + chunk * 4, &slots[chunk], 64) < 0)
+            for (int k = 0; k < 16; k++) slots[chunk + k] = 0;
     for (int s = 0; s < 64; s++) {
-        uintptr_t f = vt[s] & ~(uintptr_t)1;
+        uintptr_t f = slots[s] & ~(uintptr_t)1;
         if (!f) continue;
         for (unsigned t = 0; t < NTYPES; t++)
             if (g_type_addr[t] && f == (g_type_addr[t] & ~(uintptr_t)1)) return k_types[t].name;
@@ -271,7 +295,7 @@ static void *find_hook(const char *name) {
 }
 
 static void log_load(const char *kind, const void *ip) {
-    if (!ok_ptr(ip)) return;
+    if (!ip) return;
     char name[64], caller[64], res[96];
     rd_str(ip, IP_NAME, name, sizeof name);
     rd_str(ip, IP_CALLER, caller, sizeof caller);
@@ -293,35 +317,25 @@ static void *open_id_hook(void *plugin, const void *id, const void *param) {
     void *scene = TAI_CONTINUE(void *, h_open_id, plugin, id, param);
     char name[64] = "";
     uint32_t hash = 0;
-    if (ok_ptr(id)) {
+    if (id) {
         rd_str(id, 0, name, sizeof name);
         hash = rd32(id, 12);
     }
     lg("page_open plugin=%p(%s) id='%s' hash=%08X -> scene %p\n", plugin, plugin_name(plugin), name,
        (unsigned)hash, scene);
-    if (ok_ptr(scene)) {
-        g_nodes = 0;
-        walk(scene, 1);
-        page_add(plugin, 0, hash, scene);
-    }
-    lg_flush();
+    if (scene) page_add(plugin, 0, hash, scene); /* tree read later, from our thread */
     return scene;
 }
 
 static void *open_el_hook(void *plugin, const void *elem, const void *param) {
     void *scene = TAI_CONTINUE(void *, h_open_el, plugin, elem, param);
     lg("page_open plugin=%p(%s) element=%p -> scene %p\n", plugin, plugin_name(plugin), elem, scene);
-    if (ok_ptr(scene)) {
-        g_nodes = 0;
-        walk(scene, 1);
-        page_add(plugin, elem, 0, scene);
-    }
-    lg_flush();
+    if (scene) page_add(plugin, elem, 0, scene);
     return scene;
 }
 
 static void close_id_hook(void *plugin, const void *id, const void *param) {
-    uint32_t hash = ok_ptr(id) ? rd32(id, 12) : 0;
+    uint32_t hash = id ? rd32(id, 12) : 0;
     lg("page_close plugin=%p(%s) hash=%08X\n", plugin, plugin_name(plugin), (unsigned)hash);
     for (int i = 0; i < g_npages; i++)
         if (g_pages[i].plugin == plugin && g_pages[i].hash == hash && hash) g_pages[i].open = 0;
@@ -419,6 +433,9 @@ static int probe_thread(SceSize args, void *argp) {
     list_modules();
     for (int s = 0; s < 30 && !g_stop; s++) sceKernelDelayThread(1000000);
     if (!g_stop) dump_open_pages("30 s after boot");
+    sceIoRemove(GUARD_PATH); /* this boot made it: clear the boot-loop guard */
+    lg("boot guard cleared\n");
+    lg_flush();
     for (int s = 0; s < 60 && !g_stop; s++) sceKernelDelayThread(1000000);
     if (!g_stop) dump_open_pages("90 s after boot");
     return 0;
@@ -447,6 +464,24 @@ int module_start(SceSize argc, const void *args) {
     }
     g_lock = sceKernelCreateMutex("xmbprobe_log", 0, 0, NULL);
     lg("mutex 0x%08X\n", (unsigned)g_lock);
+
+    /* Boot-loop guard: the marker is still here if the last boot crashed. */
+    {
+        SceUID g = sceIoOpen(GUARD_PATH, SCE_O_RDONLY, 0);
+        if (g >= 0) {
+            sceIoClose(g);
+            sceIoRemove(GUARD_PATH);
+            lg("previous boot did not finish: probe stays off this boot\n");
+            lg_flush();
+            return SCE_KERNEL_START_SUCCESS;
+        }
+        g = sceIoOpen(GUARD_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+        if (g >= 0) sceIoClose(g);
+    }
+    {
+        uint32_t test = 0x12345678, out = 0;
+        lg("kernel read test: %d %08X\n", xmbpRead(&test, &out, 4), (unsigned)out);
+    }
     lg_flush();
 
     /* High priority so it notices ScePaf right away. */

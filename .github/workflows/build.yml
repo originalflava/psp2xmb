@@ -21,4 +21,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: xmbprobe
-          path: build/probe/xmbprobe.suprx
+          path: |
+            build/probe/xmbprobe.suprx
+            build/probe/xmbprobe.skprx
