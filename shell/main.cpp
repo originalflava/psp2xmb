@@ -434,7 +434,9 @@ static void icon_src_path(int app, char *out, int size) {
 /* System apps refuse a launch by title ID (C2-12570-5); they open through
  * their own URI schemes (list from VitaXMB / vita-uriCaller). */
 static const char *system_uri(const wchar_t *t) {
-    if (wcontains(t, "settings")) return "settings_dlg:";
+    /* not "settings_dlg:": that is SceShell's built-in settings window, where
+     * Settings plugins (vitaflux's page) don't load; the real app first */
+    if (wcontains(t, "settings")) return "psgm:play?titleid=NPXS10015";
     if (wcontains(t, "browser")) return "wbapp0:";
     if (wcontains(t, "store")) return "psns:";
     if (wcontains(t, "party")) return "pspy:";
@@ -704,6 +706,10 @@ static void launch_selected(void) {
         r = sceAppMgrLaunchAppByUri(0x40000, uri); /* system apps */
         xs_log("launch %s (0x40000): 0x%08X", uri, r);
     }
+    if (r < 0 && sys && sceClibStrcmp(sys, "psgm:play?titleid=NPXS10015") == 0) {
+        r = sceAppMgrLaunchAppByUri(0x20000, "settings_dlg:");
+        xs_log("launch settings_dlg: (fallback): 0x%08X", r);
+    }
     if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
 }
 
@@ -918,42 +924,23 @@ static void load_theme_icons(void);
 static void start_cache_thread(void);
 static void png_probe_dir(const char *dir);
 
-/* test: SceShell's home strip (bubbles page and LiveAreas side by side in
- * ScrollView 9CC405A3). Logs child positions whenever they change, to see
- * what moves when a LiveArea comes up. */
+/* SceShell's home is a horizontal strip (ScrollView 9CC405A3): the bubble
+ * page at x 0, each open LiveArea one screen further right. Its first child
+ * holds them all and moves: x 0 = home page, -960 = a LiveArea. */
 #define HASH_HOME_SCROLL 0x9CC405A3u
 /* Widget::m_pos is at 0x28 (x first) */
 static float pos_x(ui::Widget *w) { return *(const float *)((const char *)w + 0x28); }
-static void log_strip(void) {
+
+static int on_home_page(void) {
     static ui::Widget *strip;
-    static char last[512];
-    static int logs, tick;
-    if (!s_home || logs > 80 || ++tick % 10) return;
+    if (!s_home) return 0;
     if (!strip) strip = find_hash(s_home, HASH_HOME_SCROLL, 0);
-    if (!strip) return;
-    char sig[512];
-    int n = 0;
-    n += sceClibSnprintf(sig + n, sizeof sig - n, "strip x%d:", (int)pos_x(strip));
-    int c = strip->GetChildrenNum();
-    for (int i = 0; i < c && n < 460; i++) {
-        ui::Widget *ch = strip->GetChild(i);
-        n += sceClibSnprintf(sig + n, sizeof sig - n, " %08X@%d", (unsigned)ch->GetName().GetIDHash(), (int)pos_x(ch));
-        int g = ch->GetChildrenNum();
-        for (int j = 0; j < g && j < 6 && n < 460; j++) {
-            ui::Widget *gc = ch->GetChild(j);
-            n += sceClibSnprintf(sig + n, sizeof sig - n, "[%08X@%d]", (unsigned)gc->GetName().GetIDHash(), (int)pos_x(gc));
-        }
-    }
-    if (sceClibStrcmp(sig, last) != 0) {
-        sceClibStrncpy(last, sig, sizeof last - 1);
-        xs_log("%s", sig);
-        logs++;
-    }
+    if (!strip || strip->GetChildrenNum() < 1) return 1;
+    return pos_x(strip->GetChild(0)) > -480.0f;
 }
 
 static void frame(void *arg) {
     (void)arg;
-    log_strip();
     if (!s_bubbles_hidden && s_home) {
         ui::Widget *bubbles = find_hash(s_home, HASH_BUBBLES, 0);
         if (bubbles) {
@@ -980,7 +967,8 @@ static void frame(void *arg) {
     if (s_page && s_home) {
         /* test: does SceShell mark the home scene invisible under a LiveArea? */
         static int last_vis = -1, vis_frames;
-        int vis = s_home->IsVisible();
+        /* home scene shown, and its strip on the bubble page (not a LiveArea) */
+        int vis = s_home->IsVisible() && on_home_page();
         /* a launch that never left home (failed): show the XMB again */
         if (s_launch_frames && vis && ++s_launch_frames > 240) {
             s_launch_frames = 0;
