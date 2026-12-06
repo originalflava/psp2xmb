@@ -133,6 +133,12 @@ static void *read_file(const char *path, int *size_out) {
     return buf;
 }
 
+/* Plugin::surface_pool is private in the headers; ScePaf-RE documents it at
+ * offset 0xd4 of paf::Plugin. */
+static graph::SurfacePool *plugin_surface_pool(void) {
+    return *(graph::SurfacePool **)((char *)s_plugin + 0xd4);
+}
+
 static void load_theme_icons(void) {
     int loaded = 0;
     for (int i = 0; i < 6; i++) {
@@ -147,7 +153,7 @@ static void load_theme_icons(void) {
         }
         if (!buf) continue;
         graph::Surface::LoadOption opt;
-        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(s_plugin->surface_pool, buf, size, &opt);
+        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(plugin_surface_pool(), buf, size, &opt);
         sce_paf_free(buf);
         if (surf.get()) {
             s_cat[i]->SetTexture(surf);
