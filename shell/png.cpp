@@ -117,7 +117,9 @@ uint8_t *png_decode_rgba(const uint8_t *data, int len, int *w_out, int *h_out, i
 
     uint8_t *z = (uint8_t *)sce_paf_malloc(idat_total);
     uint8_t *raw = (uint8_t *)sce_paf_malloc(raw_size);
-    int ow = shrink ? in.w / 2 : in.w, oh = shrink ? in.h / 2 : in.h;
+    int f = shrink > 1 ? shrink : 1; /* keep every f-th pixel */
+    int ow = in.w / f, oh = in.h / f;
+    if (ow < 1 || oh < 1) return NULL;
     uint8_t *out = (uint8_t *)sce_paf_malloc(ow * oh * 4);
     if (!z || !raw || !out) goto fail;
     {
@@ -146,8 +148,8 @@ uint8_t *png_decode_rgba(const uint8_t *data, int len, int *w_out, int *h_out, i
                 int iy = interlace ? ay[ps] + y * dy[ps] : y;
                 for (int x = 0; x < pw; x++) {
                     int ix = interlace ? ax[ps] + x * dx[ps] : x;
-                    if (shrink && ((ix | iy) & 1)) continue;
-                    int oxx = shrink ? ix / 2 : ix, oyy = shrink ? iy / 2 : iy;
+                    if (ix % f || iy % f) continue;
+                    int oxx = ix / f, oyy = iy / f;
                     if (oxx >= ow || oyy >= oh) continue;
                     to_rgba(in, row + 1, x, out + (oyy * ow + oxx) * 4);
                 }

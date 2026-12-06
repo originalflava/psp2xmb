@@ -241,7 +241,7 @@ static intrusive_ptr<graph::Surface> load_surface(const char *path, const char *
 /* App icons (ur0:appmeta/<id>/icon0.png), decoded on demand: a small cache
  * keeps the ones around the selection. Zeroed memory is a valid empty
  * intrusive_ptr, so no constructors are needed. */
-#define ICON_CACHE 16
+#define ICON_CACHE 12
 static int s_icon_app[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
 
@@ -261,9 +261,9 @@ static graph::Surface *app_icon(int app) {
     }
     char path[64], cache[32];
     sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/icon0.png", s_apps[app].id);
-    sceClibSnprintf(cache, sizeof cache, "%s_icon0.png", s_apps[app].id);
+    sceClibSnprintf(cache, sizeof cache, "%s_icon64.png", s_apps[app].id);
     if (s_apps[app].icon_failed) s_icon_surf[victim] = intrusive_ptr<graph::Surface>();
-    else s_icon_surf[victim] = load_surface(path, cache, 0);
+    else s_icon_surf[victim] = load_surface(path, cache, 2); /* 128 -> 64 */
     if (!s_icon_surf[victim].get()) s_apps[app].icon_failed = 1;
     s_icon_app[victim] = app;
     return s_icon_surf[victim].get();
@@ -406,8 +406,8 @@ static void update_background(void) {
         if (s_bg_surf) {
             char path[64], cache[32];
             sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/pic0.png", s_apps[want].id);
-            sceClibSnprintf(cache, sizeof cache, "%s_pic0.png", s_apps[want].id);
-            *s_bg_surf = load_surface(path, cache, 1);
+            sceClibSnprintf(cache, sizeof cache, "%s_pic240.png", s_apps[want].id);
+            *s_bg_surf = load_surface(path, cache, 4); /* 960x544 -> 240x136 */
         }
         if (s_bg_surf && s_bg_surf->get()) {
             s_bg->SetTexture(*s_bg_surf);
@@ -484,8 +484,6 @@ static void frame(void *arg) {
     if (s_bubbles_hidden && !theme_done && ++frames >= 30) {
         theme_done = 1;
         load_theme_icons();
-        png_probe_dir("ur0:data/xmbshell/test/");
-        png_probe_dir("ux0:data/xmbshell/test/");
         scan_apps();
         xs_stage("theme done");
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
@@ -601,7 +599,7 @@ static intrusive_ptr<graph::Surface> load_surface(const char *path, const char *
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s", cache_name);
     intrusive_ptr<graph::Surface> surf = load_png_file(cache);
     if (surf.get()) return surf;
-    if (!shrink) {
+    if (shrink <= 1) {
         surf = load_png_file(path);
         if (surf.get()) return surf;
     }
@@ -729,8 +727,10 @@ static void plugin_start_cb(Plugin *plugin) {
 /* paf gives a plugin small default memory: textures ran out after 4 theme
  * icons and every PNG after that was refused. Ask for room for the icons,
  * a background and the theme, and a decode heap for the PNG decoder. */
-#define XS_SURFACE_POOL (3 * 1024 * 1024)
-#define XS_DECODE_HEAP (1 * 1024 * 1024)
+/* 3 MB froze SceShell (no room next to its own graphics); 1 MB with
+ * small images: theme ~100 KB, 64x64 icons 16 KB each, 240x136 background
+ * 130 KB. */
+#define XS_SURFACE_POOL (1024 * 1024)
 
 /* Plugin::InitParam2's members are private in the headers; same layout */
 struct InitParam2Raw {
@@ -753,7 +753,6 @@ static void plugin_load(void) {
     param.caller_name = "__main__";
     param.start_func = plugin_start_cb;
     param.set_param_func = plugin_set_param;
-    param.decode_heap_size = XS_DECODE_HEAP;
     xs_stage("plugin load");
     Plugin::LoadSync(param);
     xs_stage("plugin load returned");
