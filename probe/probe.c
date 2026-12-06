@@ -384,9 +384,17 @@ int module_start(SceSize argc, const void *args) {
     (void)argc;
     (void)args;
     for (int i = 0; i < 8; i++) u_hooks[i] = -1;
-    g_lock = sceKernelCreateMutex("xmbprobe_log", 0, 0, NULL);
     sceIoRemove(LOG_PATH);
-    lg("xmbprobe start\n");
+    { /* first line straight to the file, before anything that could fail */
+        SceUID fd = sceIoOpen(LOG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+        if (fd >= 0) {
+            sceIoWrite(fd, "xmbprobe start\n", 15);
+            sceIoClose(fd);
+        }
+    }
+    g_lock = sceKernelCreateMutex("xmbprobe_log", 0, 0, NULL);
+    lg("mutex 0x%08X\n", (unsigned)g_lock);
+    lg_flush();
 
     for (unsigned t = 0; t < NTYPES; t++) {
         uintptr_t a = 0;
