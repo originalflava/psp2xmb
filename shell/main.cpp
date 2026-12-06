@@ -23,6 +23,10 @@
 using namespace paf;
 
 #define RCO_PATH "ur0:data/xmbshell/xmbshell.rco"
+/* Icons of a PSP theme, if the user put them here (file names as the theme's
+ * own extracted textures, e.g. tex_game.32bit.png). Never shipped with
+ * xmbshell: the user's own files. */
+#define THEME_DIR "ux0:data/xmbshell/theme/"
 #define LOG_PATH "ux0:data/xmbshell.log"
 #define GUARD_PATH "ux0:data/xmbshell.boot"
 
@@ -108,6 +112,53 @@ static void frame(void *arg) {
     }
 }
 
+/* ---------- user theme icons ---------- */
+
+static const char *const k_theme_icons[6] = {"tex_system", "tex_photo", "tex_music",
+                                             "tex_video", "tex_game", "tex_network"};
+
+/* Reads a whole file into paf's heap; NULL if missing. */
+static void *read_file(const char *path, int *size_out) {
+    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (fd < 0) return NULL;
+    int size = (int)sceIoLseek(fd, 0, SCE_SEEK_END);
+    sceIoLseek(fd, 0, SCE_SEEK_SET);
+    void *buf = size > 0 && size < 4 * 1024 * 1024 ? sce_paf_malloc(size) : NULL;
+    if (buf && sceIoRead(fd, buf, size) != size) {
+        sce_paf_free(buf);
+        buf = NULL;
+    }
+    sceIoClose(fd);
+    *size_out = size;
+    return buf;
+}
+
+static void load_theme_icons(void) {
+    int loaded = 0;
+    for (int i = 0; i < 6; i++) {
+        if (!s_cat[i]) continue;
+        char path[128];
+        sceClibSnprintf(path, sizeof path, THEME_DIR "%s.32bit.png", k_theme_icons[i]);
+        int size = 0;
+        void *buf = read_file(path, &size);
+        if (!buf) {
+            sceClibSnprintf(path, sizeof path, THEME_DIR "%s.png", k_theme_icons[i]);
+            buf = read_file(path, &size);
+        }
+        if (!buf) continue;
+        graph::Surface::LoadOption opt;
+        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(s_plugin->surface_pool, buf, size, &opt);
+        sce_paf_free(buf);
+        if (surf.get()) {
+            s_cat[i]->SetTexture(surf);
+            loaded++;
+        } else {
+            xs_log("theme icon %s: decode failed", k_theme_icons[i]);
+        }
+    }
+    xs_log("theme icons loaded: %d/6", loaded);
+}
+
 static void open_page(void) {
     Plugin::PageOpenParam param;
     s_page = s_plugin->PageOpen("xmb_page", param);
@@ -118,6 +169,7 @@ static void open_page(void) {
     static const char *const ids[6] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5"};
     for (int i = 0; i < 6; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
+    load_theme_icons();
     layout_bar();
     xs_log("xmb_page open: cats %p..%p label %p", s_cat[0], s_cat[5], s_label);
 }

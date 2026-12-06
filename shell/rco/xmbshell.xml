@@ -8,22 +8,22 @@
         <layout_hint size="960, 544" />
         <!-- category bar; code places the icons around the selected one -->
         <plane style="_common_default_style_plane" texture="tex_cat_settings" id="xmb_cat_0">
-          <layout_hint size="72, 72" />
+          <layout_hint size="96, 96" />
         </plane>
         <plane style="_common_default_style_plane" texture="tex_cat_photo" id="xmb_cat_1">
-          <layout_hint size="72, 72" />
+          <layout_hint size="96, 96" />
         </plane>
         <plane style="_common_default_style_plane" texture="tex_cat_music" id="xmb_cat_2">
-          <layout_hint size="72, 72" />
+          <layout_hint size="96, 96" />
         </plane>
         <plane style="_common_default_style_plane" texture="tex_cat_video" id="xmb_cat_3">
-          <layout_hint size="72, 72" />
+          <layout_hint size="96, 96" />
         </plane>
         <plane style="_common_default_style_plane" texture="tex_cat_game" id="xmb_cat_4">
-          <layout_hint size="72, 72" />
+          <layout_hint size="96, 96" />
         </plane>
         <plane style="_common_default_style_plane" texture="tex_cat_network" id="xmb_cat_5">
-          <layout_hint size="72, 72" />
+          <layout_hint size="96, 96" />
         </plane>
         <text style="xmb_style_label" id="xmb_cat_label">
           <layout_hint size="260, 36" />

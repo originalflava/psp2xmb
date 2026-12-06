@@ -36,3 +36,27 @@ still crashes, the next boot starts with the probe switched off
 booting skips all plugins.
 
 Widget layout offsets and ScePaf NIDs come from the ScePaf-RE project.
+
+## xmbshell (in progress)
+
+`xmbshell.suprx` (under `*main`) with its resources at
+`ur0:data/xmbshell/xmbshell.rco`: hides SceShell's bubbles and draws the XMB
+in their place, inside SceShell. Log: `ux0:data/xmbshell.log`.
+
+### Your own PSP theme icons
+
+xmbshell ships only its own simple icons. If you have the textures of a PSP
+theme (your own copy), put them in `ux0:data/xmbshell/theme/` with their
+original names and xmbshell uses them instead:
+
+| Category | File |
+|---|---|
+| Settings | `tex_system.32bit.png` |
+| Photo | `tex_photo.32bit.png` |
+| Music | `tex_music.32bit.png` |
+| Video | `tex_video.32bit.png` |
+| Game | `tex_game.32bit.png` |
+| Network | `tex_network.32bit.png` |
+
+(`tex_*.png` without `.32bit` works too.) These files are never part of this
+repository or its downloads.
