@@ -136,6 +136,7 @@ static float fabs_(float v) { return v < 0 ? -v : v; }
 struct App {
     char id[10];
     char icon_failed, bg_failed; /* don't retry images that won't load */
+    wchar_t stitle[64]; /* short title: the bubble's label */
     wchar_t title[64];
 };
 static App *s_apps;
@@ -164,8 +165,8 @@ static void utf8_to_w(const char *in, int in_len, wchar_t *out, int out_size) {
     out[o] = 0;
 }
 
-/* TITLE from a param.sfo */
-static int sfo_title(const char *path, wchar_t *title, int size) {
+/* TITLE (and STITLE) from a param.sfo */
+static int sfo_title(const char *path, wchar_t *title, int size, wchar_t *stitle) {
     static char buf[8192];
     SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
     if (fd < 0) return 0;
@@ -173,17 +174,20 @@ static int sfo_title(const char *path, wchar_t *title, int size) {
     sceIoClose(fd);
     if (n < 20 || sceClibMemcmp(buf, "\0PSF", 4) != 0) return 0;
     uint32_t keys = *(uint32_t *)(buf + 8), data = *(uint32_t *)(buf + 12), count = *(uint32_t *)(buf + 16);
+    int found = 0;
     for (uint32_t i = 0; i < count && 20 + i * 16 + 16 <= (uint32_t)n; i++) {
         const char *e = buf + 20 + i * 16;
         uint16_t key_off = *(const uint16_t *)e;
         uint32_t len = *(const uint32_t *)(e + 4), data_off = *(const uint32_t *)(e + 12);
         if (keys + key_off + 6 > (uint32_t)n || data + data_off + len > (uint32_t)n) continue;
+        if (sceClibStrcmp(buf + keys + key_off, "STITLE") == 0 && stitle)
+            utf8_to_w(buf + data + data_off, (int)len, stitle, 64);
         if (sceClibStrcmp(buf + keys + key_off, "TITLE") == 0) {
             utf8_to_w(buf + data + data_off, (int)len, title, size);
-            return 1;
+            found = 1;
         }
     }
-    return 0;
+    return found;
 }
 
 static int wless(const wchar_t *a, const wchar_t *b) {
@@ -214,7 +218,8 @@ static void scan_apps(void) {
         a->id[9] = 0;
         char path[64];
         sceClibSnprintf(path, sizeof path, "ux0:app/%s/sce_sys/param.sfo", a->id);
-        if (!sfo_title(path, a->title, 64)) utf8_to_w(a->id, 9, a->title, 64);
+        a->stitle[0] = 0;
+        if (!sfo_title(path, a->title, 64, a->stitle)) utf8_to_w(a->id, 9, a->title, 64);
         /* sorted insert by title */
         int j = s_app_count;
         App tmp = *a;
@@ -245,7 +250,115 @@ static intrusive_ptr<graph::Surface> load_surface(const char *path, const char *
 static int s_icon_app[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
 
+/* ---------- icons borrowed from SceShell's (hidden) bubbles ---------- */
+
+#define MAX_BUBBLES 160
+struct Bubble {
+    wchar_t label[64];
+    graph::Surface *tex; /* held through s_bubble_ref */
+};
+static Bubble *s_bubbles_list;
+static intrusive_ptr<graph::Surface> *s_bubble_ref;
+static int s_bubble_count;
+static ui::Widget *s_bubble_root;
+
+static int contains(const char *s, const char *needle) {
+    for (; *s; s++) {
+        int i = 0;
+        while (needle[i] && s[i] == needle[i]) i++;
+        if (!needle[i]) return 1;
+    }
+    return 0;
+}
+
+static void w_to_ascii(const wchar_t *w, char *out, int size) {
+    int i = 0;
+    for (; w && w[i] && i < size - 1; i++) out[i] = w[i] < 128 ? (char)w[i] : '?';
+    out[i] = 0;
+}
+
+/* first non-empty string of a widget or its descendants */
+static void find_label(ui::Widget *w, wchar_t *out, int depth) {
+    if (!w || out[0] || depth > 4) return;
+    paf::wstring str;
+    if (w->GetString(str) >= 0 && !str.empty()) {
+        int n = 0;
+        const wchar_t *c = str.c_str();
+        for (; c[n] && n < 63; n++) out[n] = c[n];
+        out[n] = 0;
+        return;
+    }
+    int k = w->GetChildrenNum();
+    for (int i = 0; i < k && !out[0]; i++) find_label(w->GetChild(i), out, depth + 1);
+}
+
+static void collect_bubbles(ui::Widget *w, int depth) {
+    if (!w || depth > 20 || s_bubble_count >= MAX_BUBBLES) return;
+    const char *type = w->GetTypeName();
+    if (type && contains(type, "AppIcon")) {
+        Bubble *b = &s_bubbles_list[s_bubble_count];
+        b->label[0] = 0;
+        find_label(w, b->label, 0);
+        /* the label may sit next to the icon: try the parent too */
+        if (!b->label[0] && w->GetParent()) find_label(w->GetParent(), b->label, 0);
+        intrusive_ptr<graph::Surface> &ref = s_bubble_ref[s_bubble_count];
+        w->GetTexture(ref);
+        b->tex = ref.get();
+        if (s_bubble_count < 8) {
+            char a[64];
+            w_to_ascii(b->label, a, sizeof a);
+            xs_log("bubble %d: %s \"%s\" texture %p", s_bubble_count, type, a, b->tex);
+        }
+        s_bubble_count++;
+        return;
+    }
+    int n = w->GetChildrenNum();
+    for (int i = 0; i < n; i++) collect_bubbles(w->GetChild(i), depth + 1);
+}
+
+static int wlower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
+
+/* equal ignoring case, spaces and line breaks */
+static int label_eq(const wchar_t *a, const wchar_t *b) {
+    for (;;) {
+        while (*a == ' ' || *a == '\n' || *a == '\r') a++;
+        while (*b == ' ' || *b == '\n' || *b == '\r') b++;
+        if (wlower(*a) != wlower(*b)) return 0;
+        if (!*a) return 1;
+        a++, b++;
+    }
+}
+
+static void scan_bubbles(void) {
+    if (!s_bubble_root || s_bubbles_list) return;
+    s_bubbles_list = (Bubble *)sce_paf_malloc(sizeof(Bubble) * MAX_BUBBLES);
+    s_bubble_ref = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof(intrusive_ptr<graph::Surface>) * MAX_BUBBLES);
+    if (!s_bubbles_list || !s_bubble_ref) return;
+    sce_paf_memset(s_bubble_ref, 0, sizeof(intrusive_ptr<graph::Surface>) * MAX_BUBBLES);
+    collect_bubbles(s_bubble_root, 0);
+    int matched = 0;
+    for (int i = 0; i < s_app_count; i++)
+        for (int j = 0; j < s_bubble_count; j++)
+            if (s_bubbles_list[j].tex && ((s_apps[i].stitle[0] && label_eq(s_apps[i].stitle, s_bubbles_list[j].label)) ||
+                                          label_eq(s_apps[i].title, s_bubbles_list[j].label))) {
+                matched++;
+                break;
+            }
+    xs_log("bubbles: %d icons found, %d of %d apps matched", s_bubble_count, matched, s_app_count);
+}
+
+static graph::Surface *bubble_icon(int app) {
+    if (!s_bubbles_list) return NULL;
+    for (int j = 0; j < s_bubble_count; j++)
+        if (s_bubbles_list[j].tex && ((s_apps[app].stitle[0] && label_eq(s_apps[app].stitle, s_bubbles_list[j].label)) ||
+                                      label_eq(s_apps[app].title, s_bubbles_list[j].label)))
+            return s_bubbles_list[j].tex;
+    return NULL;
+}
+
 static graph::Surface *app_icon(int app) {
+    graph::Surface *borrowed = bubble_icon(app);
+    if (borrowed) return borrowed;
     if (!s_icon_surf) {
         s_icon_surf = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof(intrusive_ptr<graph::Surface>) * ICON_CACHE);
         if (!s_icon_surf) return NULL;
@@ -473,6 +586,7 @@ static void frame(void *arg) {
             xs_stage("hide bubbles");
             bubbles->Hide();
             bubbles->SetActivate(false); /* hidden bubbles must not take X or touch */
+            s_bubble_root = bubbles;
             ui::Widget *dots = find_hash(s_home, HASH_PAGE_DOTS, 0);
             if (dots) dots->Hide();
             s_bubbles_hidden = 1;
@@ -485,6 +599,7 @@ static void frame(void *arg) {
         theme_done = 1;
         load_theme_icons();
         scan_apps();
+        scan_bubbles();
         xs_stage("theme done");
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
     }
