@@ -227,7 +227,7 @@ static void load_theme_icons(void) {
         sceClibSnprintf(st, sizeof st, "theme %d decode (pool %p)", i, pool);
         xs_stage(st);
         graph::Surface::LoadOption opt;
-        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(pool, common::SharedPtr<File>(file), &opt);
+        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file), &opt);
         if (!surf.get()) {
             xs_log("theme %s: decode failed (error 0x%08X)", path, (unsigned)opt.error);
             continue;
