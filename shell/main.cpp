@@ -221,6 +221,25 @@ static int wcontains(const wchar_t *s, const char *needle) {
     return 0;
 }
 
+/* vs0:app holds ~56 entries, most of them system services with a title.
+ * Only the apps that have a bubble on a stock Vita are listed. */
+static int system_listed(const wchar_t *t) {
+    static const char *const k[] = {"settings", "content manager", "photo", "camera", "music", "video", "browser",
+                                    "store", "party", "message", "near", "friends", "trophies", "calendar", "email",
+                                    "welcome park", "ps4 link", "remote play", NULL};
+    for (int i = 0; k[i]; i++)
+        if (wcontains(t, k[i])) return 1;
+    return 0;
+}
+
+static int wequal_ci(const wchar_t *a, const wchar_t *b) {
+    for (;; a++, b++) {
+        wchar_t x = *a >= 'A' && *a <= 'Z' ? *a + 32 : *a, y = *b >= 'A' && *b <= 'Z' ? *b + 32 : *b;
+        if (x != y) return 0;
+        if (!x) return 1;
+    }
+}
+
 /* XMB category of a system app, from its (English) name */
 static int system_cat(const wchar_t *t) {
     if (wcontains(t, "settings") || wcontains(t, "content manager") || wcontains(t, "parental")) return 0;
@@ -250,6 +269,14 @@ static void scan_dir(const char *base, int system) {
         if (!sfo_title(path, a->title, 64, a->stitle)) {
             if (system) continue; /* background services have no title: not apps */
             utf8_to_w(a->id, 9, a->title, 64);
+        }
+        if (system) {
+            if (!system_listed(a->title)) continue;
+            /* several system entries share a name (Settings, Music...): keep one */
+            int dup = 0;
+            for (int j = 0; j < s_app_count && !dup; j++)
+                if (s_apps[j].system && wequal_ci(s_apps[j].title, a->title)) dup = 1;
+            if (dup) continue;
         }
         a->system = (char)system;
         a->user_cat = -1;
@@ -1200,3 +1227,9 @@ static void plugin_load(void) {
 extern "C" void xs_plugin_load(void) { plugin_load(); }
 
 extern "C" void xs_set_home(void *scene) { s_home = (ui::Widget *)scene; }
+
+/* test: every page SceShell opens/closes, to find the LiveArea's */
+extern "C" void xs_page_event(uint32_t hash, int open) {
+    static int count;
+    if (count++ < 400) xs_log("page %s %08X", open ? "open " : "close", hash);
+}

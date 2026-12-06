@@ -18,14 +18,22 @@ void xs_stage(const char *step);
 #define CRASH_PATH "ux0:data/xmbshell.crash.txt"
 void xs_plugin_load(void);
 void xs_set_home(void *scene);
+void xs_page_event(uint32_t hash, int open);
 
-static tai_hook_ref_t s_av_ref, s_open_ref;
-static SceUID s_av_hook = -1, s_open_hook = -1;
+static tai_hook_ref_t s_av_ref, s_open_ref, s_close_ref;
+static SceUID s_av_hook = -1, s_open_hook = -1, s_close_hook = -1;
+
+/* Plugin::PageClose(IDParam const&, PageCloseParam const&) */
+static int page_close_patched(void *plugin, const void *id, const void *param) {
+    if (id) xs_page_event(*(const uint32_t *)((const char *)id + 12), 0);
+    return TAI_CONTINUE(int, s_close_ref, plugin, id, param);
+}
 
 /* SceShell's Plugin::PageOpen(IDParam const&, PageOpenParam const&).
  * IDParam: paf::string (12 bytes) then the id hash. */
 static void *page_open_patched(void *plugin, const void *id, const void *param) {
     void *scene = TAI_CONTINUE(void *, s_open_ref, plugin, id, param);
+    if (id) xs_page_event(*(const uint32_t *)((const char *)id + 12), 1);
     if (scene && id && *(const uint32_t *)((const char *)id + 12) == HASH_HOME_PAGE) {
         xs_stage("home page opened");
         xs_set_home(scene);
@@ -37,6 +45,8 @@ static SceInt32 av_register_patched(SceUID cbid, SceInt32 a2) {
     xs_stage("shell ready");
     s_open_hook = taiHookFunctionImport(&s_open_ref, "SceShell", 0x4D9A9DD0, 0x30B442D9, page_open_patched);
     xs_log("hook PageOpen 0x%08X", s_open_hook);
+    s_close_hook = taiHookFunctionImport(&s_close_ref, "SceShell", 0x4D9A9DD0, 0x3FE812F6, page_close_patched);
+    xs_log("hook PageClose 0x%08X", s_close_hook);
     xs_plugin_load();
     SceInt32 ret = TAI_CONTINUE(SceInt32, s_av_ref, cbid, a2);
     taiHookRelease(s_av_hook, s_av_ref); /* one-shot */
@@ -83,5 +93,6 @@ int module_stop(SceSize args, const void *argp) {
     (void)argp;
     if (s_av_hook >= 0) taiHookRelease(s_av_hook, s_av_ref);
     if (s_open_hook >= 0) taiHookRelease(s_open_hook, s_open_ref);
+    if (s_close_hook >= 0) taiHookRelease(s_close_hook, s_close_ref);
     return SCE_KERNEL_STOP_SUCCESS;
 }
