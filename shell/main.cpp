@@ -183,7 +183,7 @@ static void *read_file(const char *path, int *size_out) {
  * decoder), so use paf's shared pool, as SceShell's own plugins do. */
 static graph::SurfacePool *surface_pool(void) {
     graph::SurfacePool *pool = s_plugin ? s_plugin->surface_pool : NULL;
-    if (!pool && Framework::Instance()) pool = Framework::Instance()->m_surface_pool;
+    if (!pool && Framework::Instance()) pool = Framework::Instance()->surface_pool;
     return pool;
 }
 
