@@ -42,6 +42,12 @@ void operator delete(void *p, unsigned int) { sce_paf_free(p); }
 
 /* ---------- log ---------- */
 
+/* Diagnostics shown on screen (the log may not be writable). */
+static int g_log_rc[2] = {1, 1};
+static int g_theme_found, g_theme_decoded;
+static int g_theme_err;
+static char g_theme_err_path[64];
+
 extern "C" void xs_log(const char *fmt, ...) {
     char line[256];
     va_list ap;
@@ -55,6 +61,7 @@ extern "C" void xs_log(const char *fmt, ...) {
     static const char *const paths[2] = {LOG_PATH_UR0, LOG_PATH};
     for (int i = 0; i < 2; i++) {
         SceUID fd = sceIoOpen(paths[i], SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+        g_log_rc[i] = fd;
         if (fd >= 0) {
             sceIoWrite(fd, line, n);
             sceIoClose(fd);
@@ -98,8 +105,18 @@ static void layout_bar(void) {
     for (int i = 0; i < 6; i++)
         if (s_cat[i]) s_cat[i]->SetPos(SEL_X + (i - s_selected) * STEP_X, BAR_Y, 0.0f);
     if (s_label) {
-        s_label->SetPos(SEL_X, BAR_Y - 64.0f, 0.0f);
-        s_label->SetString(paf::wstring(k_cat_names[s_selected]));
+        s_label->SetPos(SEL_X + 200.0f, BAR_Y - 110.0f, 0.0f);
+        s_label->SetSize(700.0f, 120.0f, 0.0f);
+        /* test build: status on screen */
+        char d[200];
+        sceClibSnprintf(d, sizeof d, "Game\nlog ur0 %08X ux0 %08X\ntheme found %d decoded %d\n%s %08X",
+                        (unsigned)g_log_rc[0], (unsigned)g_log_rc[1], g_theme_found, g_theme_decoded,
+                        g_theme_err_path, (unsigned)g_theme_err);
+        wchar_t w[200];
+        int i = 0;
+        for (; d[i] && i < 199; i++) w[i] = (wchar_t)(unsigned char)d[i];
+        w[i] = 0;
+        s_label->SetString(paf::wstring(w));
     }
 }
 
@@ -153,8 +170,15 @@ static void *read_theme_file(const char *name, int *size) {
             char path[128];
             sceClibSnprintf(path, sizeof path, "%s%s%s", dirs[d], name, exts[e]);
             SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
-            if (fd < 0) continue;
+            if (fd < 0) {
+                if (!g_theme_err) {
+                    g_theme_err = fd;
+                    sceClibStrncpy(g_theme_err_path, path, sizeof g_theme_err_path - 1);
+                }
+                continue;
+            }
             sceIoClose(fd);
+            g_theme_found++;
             void *buf = read_file(path, size);
             xs_log("theme %s: %s, %d bytes%s", name, path, *size, buf ? "" : " (read failed)");
             if (buf) return buf;
@@ -175,6 +199,7 @@ static void load_theme_icons(void) {
         sce_paf_free(buf);
         if (surf.get()) {
             int r = s_cat[i]->SetTexture(surf);
+            g_theme_decoded++;
             xs_log("theme %s: decoded, SetTexture %d", k_theme_icons[i], r);
             loaded++;
         } else {
