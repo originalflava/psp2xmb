@@ -732,7 +732,16 @@ static void plugin_start_cb(Plugin *plugin) {
 #define XS_SURFACE_POOL (3 * 1024 * 1024)
 #define XS_DECODE_HEAP (1 * 1024 * 1024)
 
-static void plugin_set_param(Plugin::InitParam2 *p) {
+/* Plugin::InitParam2's members are private in the headers; same layout */
+struct InitParam2Raw {
+    int32_t draw_priority;
+    uint32_t surface_pool_size;
+    int32_t texture_load_filter;
+    int32_t unk_0C;
+};
+
+static void plugin_set_param(Plugin::InitParam2 *ip) {
+    InitParam2Raw *p = (InitParam2Raw *)ip;
     xs_log("plugin defaults: surface pool %u, draw priority %d", (unsigned)p->surface_pool_size, (int)p->draw_priority);
     p->surface_pool_size = XS_SURFACE_POOL;
 }
