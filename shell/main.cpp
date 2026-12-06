@@ -483,6 +483,8 @@ static void frame(void *arg) {
     if (s_bubbles_hidden && !theme_done && ++frames >= 30) {
         theme_done = 1;
         load_theme_icons();
+        png_probe_dir("ur0:data/xmbshell/test/");
+        png_probe_dir("ux0:data/xmbshell/test/");
         scan_apps();
         xs_stage("theme done");
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
@@ -562,35 +564,33 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
 }
 
 #define CACHE_DIR "ux0:data/xmbshell/cache/"
-#define DIRECT_TRY "ux0:data/xmbshell/direct.try"
 
-/* Fallback for images paf's loader refuses (large ones): a texture made
- * directly from our decoded pixels. Guarded: the first try leaves a marker;
- * if the shell dies during it, the next boot finds the marker and this path
- * stays off. */
-static int s_direct_ok = 1, s_direct_proven;
-
-static intrusive_ptr<graph::Surface> make_surface(const uint8_t *rgba, int w, int h) {
-    intrusive_ptr<graph::Surface> surf;
+/* Test: which PNGs does paf load? Every file in the test folders, both
+ * pools, with paf's error code. */
+static void png_probe_dir(const char *dir) {
+    SceUID d = sceIoDopen(dir);
+    if (d < 0) return;
     graph::SurfacePool *pool = Framework::Instance() ? Framework::Instance()->surface_pool : NULL;
-    if (!s_direct_ok || !pool) return surf;
-    if (!s_direct_proven) {
-        SceUID fd = sceIoOpen(DIRECT_TRY, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-        if (fd >= 0) sceIoClose(fd);
+    SceIoDirent e;
+    for (;;) {
+        sce_paf_memset(&e, 0, sizeof e);
+        if (sceIoDread(d, &e) <= 0) break;
+        if (SCE_S_ISDIR(e.d_stat.st_mode)) continue;
+        char path[160];
+        sceClibSnprintf(path, sizeof path, "%s%s", dir, e.d_name);
+        int32_t err = 0;
+        common::SharedPtr<LocalFile> file = LocalFile::Open(path, SCE_O_RDONLY, 0, &err);
+        if (err < 0 || !file.get()) {
+            xs_log("test %s: open 0x%08X", path, (unsigned)err);
+            continue;
+        }
+        graph::Surface::LoadOption opt;
+        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file), &opt);
+        xs_log("test %s (%d bytes): %s 0x%08X", path, (int)e.d_stat.st_size, surf.get() ? "OK" : "refused", (unsigned)opt.error);
     }
-    graph::Surface *sf = new graph::Surface(pool, w, h, ImageMode_RGBA8888, ImageOrder_Linear, 1, 1, false);
-    if (sf) {
-        int refs = sf->m_ref_count;
-        int r = sf->Copy(0, rgba, ImageOrder_Linear, w * 4, 0);
-        surf = intrusive_ptr<graph::Surface>(sf, refs == 0);
-        if (!s_direct_proven) xs_log("direct texture %dx%d: refs %d, copy 0x%08X", w, h, refs, (unsigned)r);
-    }
-    if (!s_direct_proven) {
-        sceIoRemove(DIRECT_TRY);
-        s_direct_proven = 1;
-    }
-    return surf;
+    sceIoDclose(d);
 }
+
 
 /* A PNG into a texture. paf only takes plain (non-palette, non-interlaced)
  * PNGs, and the system's icons are palette PNGs: those are converted once
@@ -626,10 +626,8 @@ static intrusive_ptr<graph::Surface> load_surface(const char *path, const char *
     sceIoMkdir("ux0:data/xmbshell", 0777);
     sceIoMkdir(CACHE_DIR, 0777);
     if (png_write_rgba(cache, px, w, h) == 0) surf = load_png_file(cache);
-    if (!surf.get()) {
-        surf = make_surface(px, w, h);
-        if (!surf.get()) xs_log("png %s: paf refuses it, no fallback", path);
-    }
+    /* no direct-texture fallback: it crashed the GPU (Copy 0x80AF2200) */
+    if (!surf.get()) xs_log("png %s: converted, but paf refuses it", path);
     sce_paf_free(px);
     return surf;
 }
@@ -696,12 +694,6 @@ static void open_page(void) {
     for (int i = 0; i < 6; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
     s_label_shadow = (ui::Text *)s_page->FindChild("xmb_cat_label_shadow");
-    SceUID dt = sceIoOpen(DIRECT_TRY, SCE_O_RDONLY, 0);
-    if (dt >= 0) {
-        sceIoClose(dt);
-        s_direct_ok = 0;
-        xs_log("direct textures off: the shell stopped during the last try");
-    }
     s_bg = s_page->FindChild("xmb_bg");
     if (s_bg) {
         s_bg->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
