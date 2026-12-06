@@ -25,6 +25,27 @@
         <plane style="xmb_style_icon" texture="tex_cat_network" id="xmb_cat_5">
           <layout_hint size="96, 96" />
         </plane>
+        <text style="xmb_style_item" id="xmb_item_0">
+          <layout_hint size="600, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_item_1">
+          <layout_hint size="600, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_item_2">
+          <layout_hint size="600, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_item_3">
+          <layout_hint size="600, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_item_4">
+          <layout_hint size="600, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_item_5">
+          <layout_hint size="600, 44" />
+        </text>
+        <text style="xmb_style_item" id="xmb_item_6">
+          <layout_hint size="600, 44" />
+        </text>
         <text style="xmb_style_shadow" id="xmb_cat_label_shadow">
           <layout_hint size="300, 40" />
         </text>
@@ -45,6 +66,9 @@
     </style_plane>
     <style_text textobj="xmb_label_obj" id="xmb_style_label">
       <textobj font_size="26" color="1, 1, 1, 1" align_x="1" align_y="1" text_align="1" word_wrap="0" id="xmb_label_obj" />
+    </style_text>
+    <style_text textobj="xmb_item_obj" id="xmb_style_item">
+      <textobj font_size="24" color="1, 1, 1, 1" align_x="0" align_y="1" text_align="0" word_wrap="0" id="xmb_item_obj" />
     </style_text>
     <style_text textobj="xmb_shadow_obj" id="xmb_style_shadow">
       <textobj font_size="26" color="0, 0, 0, 0.55" align_x="1" align_y="1" text_align="1" word_wrap="0" id="xmb_shadow_obj" />

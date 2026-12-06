@@ -21,7 +21,9 @@
 #include <paf.h>
 #undef private
 #undef protected
+#include <psp2/appmgr.h>
 #include <psp2/ctrl.h>
+#include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/clib.h>
 #include <stdarg.h>
@@ -120,6 +122,140 @@ static ui::Widget *find_hash(ui::Widget *w, uint32_t hash, int depth) {
 
 /* ---------- per frame, on paf's main thread ---------- */
 
+/* ---------- Game: installed apps (ux0:app) ---------- */
+
+#define MAX_APPS 256
+#define ITEM_SLOTS 7
+struct App {
+    char id[10];
+    wchar_t title[64];
+};
+static App *s_apps;
+static int s_app_count;
+static int s_item; /* selected app */
+static ui::Text *s_items[ITEM_SLOTS];
+
+/* UTF-8 to UTF-16 (BMP only, which covers app titles) */
+static void utf8_to_w(const char *in, int in_len, wchar_t *out, int out_size) {
+    int o = 0;
+    for (int i = 0; i < in_len && in[i] && o < out_size - 1;) {
+        unsigned c = (unsigned char)in[i];
+        unsigned w;
+        int n;
+        if (c < 0x80) w = c, n = 1;
+        else if ((c & 0xE0) == 0xC0) w = c & 0x1F, n = 2;
+        else if ((c & 0xF0) == 0xE0) w = c & 0x0F, n = 3;
+        else w = '?', n = (c & 0xF8) == 0xF0 ? 4 : 1;
+        for (int k = 1; k < n && n < 4; k++) w = (w << 6) | ((unsigned char)in[i + k] & 0x3F);
+        i += n;
+        if (w == '\n' || w == '\r') w = ' ';
+        out[o++] = (wchar_t)w;
+    }
+    out[o] = 0;
+}
+
+/* TITLE from a param.sfo */
+static int sfo_title(const char *path, wchar_t *title, int size) {
+    static char buf[8192];
+    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (fd < 0) return 0;
+    int n = sceIoRead(fd, buf, sizeof buf);
+    sceIoClose(fd);
+    if (n < 20 || sceClibMemcmp(buf, "\0PSF", 4) != 0) return 0;
+    uint32_t keys = *(uint32_t *)(buf + 8), data = *(uint32_t *)(buf + 12), count = *(uint32_t *)(buf + 16);
+    for (uint32_t i = 0; i < count && 20 + i * 16 + 16 <= (uint32_t)n; i++) {
+        const char *e = buf + 20 + i * 16;
+        uint16_t key_off = *(const uint16_t *)e;
+        uint32_t len = *(const uint32_t *)(e + 4), data_off = *(const uint32_t *)(e + 12);
+        if (keys + key_off + 6 > (uint32_t)n || data + data_off + len > (uint32_t)n) continue;
+        if (sceClibStrcmp(buf + keys + key_off, "TITLE") == 0) {
+            utf8_to_w(buf + data + data_off, (int)len, title, size);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static int wless(const wchar_t *a, const wchar_t *b) {
+    for (;; a++, b++) {
+        wchar_t x = *a >= 'a' && *a <= 'z' ? *a - 32 : *a;
+        wchar_t y = *b >= 'a' && *b <= 'z' ? *b - 32 : *b;
+        if (x != y || !x) return x < y;
+    }
+}
+
+static void scan_apps(void) {
+    if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
+    if (!s_apps) return;
+    s_app_count = 0;
+    SceUID d = sceIoDopen("ux0:app");
+    if (d < 0) {
+        xs_log("apps: cannot open ux0:app 0x%08X", d);
+        return;
+    }
+    SceIoDirent e;
+    while (s_app_count < MAX_APPS) {
+        sce_paf_memset(&e, 0, sizeof e);
+        if (sceIoDread(d, &e) <= 0) break;
+        if (!SCE_S_ISDIR(e.d_stat.st_mode) || sceClibStrnlen(e.d_name, 256) != 9) continue;
+        App *a = &s_apps[s_app_count];
+        sceClibMemcpy(a->id, e.d_name, 9);
+        a->id[9] = 0;
+        char path[64];
+        sceClibSnprintf(path, sizeof path, "ux0:app/%s/sce_sys/param.sfo", a->id);
+        if (!sfo_title(path, a->title, 64)) utf8_to_w(a->id, 9, a->title, 64);
+        /* sorted insert by title */
+        int j = s_app_count;
+        App tmp = *a;
+        while (j > 0 && wless(tmp.title, s_apps[j - 1].title)) {
+            s_apps[j] = s_apps[j - 1];
+            j--;
+        }
+        s_apps[j] = tmp;
+        s_app_count++;
+    }
+    sceIoDclose(d);
+    xs_log("apps: %d in ux0:app", s_app_count);
+}
+
+#define CAT_GAME 4
+#define ITEM_X (SEL_X + 70.0f) /* left edge of the item text */
+#define ITEM_Y0 (BAR_Y - 140.0f)
+#define ITEM_STEP 50.0f
+#define ITEM_W 600.0f
+
+static void layout_items(void) {
+    static int drawn_item = -1, drawn_cat = -1;
+    if (drawn_item == s_item && drawn_cat == s_selected) return;
+    drawn_item = s_item;
+    drawn_cat = s_selected;
+    for (int k = 0; k < ITEM_SLOTS; k++) {
+        ui::Text *t = s_items[k];
+        if (!t) continue;
+        int i = s_item + k;
+        if (s_selected != CAT_GAME || i >= s_app_count) {
+            t->SetString(paf::wstring(L""));
+            continue;
+        }
+        t->SetString(paf::wstring(s_apps[i].title));
+        t->SetPos(ITEM_X + ITEM_W / 2, ITEM_Y0 - k * ITEM_STEP - (k ? 12.0f : 0.0f), 0.0f);
+        t->SetColor(1.0f, 1.0f, 1.0f, k == 0 ? 1.0f : 0.6f);
+        t->SetScale(k == 0 ? 1.1f : 1.0f, k == 0 ? 1.1f : 1.0f, 1.0f);
+    }
+}
+
+static void launch_selected(void) {
+    if (s_selected != CAT_GAME || s_item >= s_app_count) return;
+    char uri[64];
+    sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[s_item].id);
+    int r = sceAppMgrLaunchAppByUri(0x20000, uri);
+    xs_log("launch %s: 0x%08X", uri, r);
+    if (r < 0) {
+        r = sceAppMgrLaunchAppByUri(0xFFFFF, uri);
+        xs_log("launch %s (0xFFFFF): 0x%08X", uri, r);
+    }
+}
+
 static ui::Text *s_label_shadow;
 static float s_scroll = 4.0f; /* animated position of the bar, in icons */
 
@@ -154,27 +290,37 @@ static void layout_bar(void) {
     if (s_label_shadow) s_label_shadow->SetPos(SEL_X + 2.0f, BAR_Y - 80.0f, 0.0f);
 }
 
-/* D-pad left/right, with key repeat when held. */
+/* D-pad with key repeat when held; X launches. */
 static void handle_input(void) {
-    static unsigned held;
+    static unsigned held, old_buttons;
     static int hold_frames;
     SceCtrlData pad;
     sce_paf_memset(&pad, 0, sizeof pad);
     sceCtrlPeekBufferPositive(0, &pad, 1);
-    unsigned dir = pad.buttons & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT);
+    unsigned pressed = pad.buttons & ~old_buttons;
+    old_buttons = pad.buttons;
+    if (pressed & SCE_CTRL_CROSS) launch_selected();
+
+    unsigned dir = pad.buttons & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN);
     int move = 0;
     if (dir && dir != held) {
         move = 1;
         hold_frames = 0;
-    } else if (dir && ++hold_frames > 18 && hold_frames % 5 == 0) {
+    } else if (dir && ++hold_frames > 18 && hold_frames % 4 == 0) {
         move = 1;
     }
     held = dir;
     if (!move) return;
-    int sel = s_selected + ((dir & SCE_CTRL_RIGHT) ? 1 : -1);
-    if (sel < 0 || sel > 5) return;
-    s_selected = sel;
-    set_label();
+    if (dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) {
+        int sel = s_selected + ((dir & SCE_CTRL_RIGHT) ? 1 : -1);
+        if (sel < 0 || sel > 5) return;
+        s_selected = sel;
+        set_label();
+    } else if (s_selected == CAT_GAME) {
+        int it = s_item + ((dir & SCE_CTRL_DOWN) ? 1 : -1);
+        if (it < 0 || it >= s_app_count) return;
+        s_item = it;
+    }
 }
 
 static void load_theme_icons(void);
@@ -186,6 +332,7 @@ static void frame(void *arg) {
         if (bubbles) {
             xs_stage("hide bubbles");
             bubbles->Hide();
+            bubbles->SetActivate(false); /* hidden bubbles must not take X or touch */
             ui::Widget *dots = find_hash(s_home, HASH_PAGE_DOTS, 0);
             if (dots) dots->Hide();
             s_bubbles_hidden = 1;
@@ -197,19 +344,23 @@ static void frame(void *arg) {
     if (s_bubbles_hidden && !theme_done && ++frames >= 30) {
         theme_done = 1;
         load_theme_icons();
+        scan_apps();
         xs_stage("theme done");
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
     }
     if (s_page && s_home) {
         /* test: does SceShell mark the home scene invisible under a LiveArea? */
-        static int last_vis = -1;
+        static int last_vis = -1, vis_frames;
         int vis = s_home->IsVisible();
         if (vis != last_vis) {
             xs_log("home visible %d", vis);
             last_vis = vis;
+            vis_frames = 0;
         }
-        handle_input();
+        /* input only on the home screen, never under a LiveArea or a game */
+        if (vis && ++vis_frames > 30) handle_input();
         layout_bar();
+        layout_items();
     }
 }
 
@@ -309,6 +460,11 @@ static void open_page(void) {
     for (int i = 0; i < 6; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
     s_label_shadow = (ui::Text *)s_page->FindChild("xmb_cat_label_shadow");
+    for (int k = 0; k < ITEM_SLOTS; k++) {
+        char id[16];
+        sceClibSnprintf(id, sizeof id, "xmb_item_%d", k);
+        s_items[k] = (ui::Text *)s_page->FindChild(id);
+    }
     set_label();
     xs_stage("layout");
     layout_bar();
