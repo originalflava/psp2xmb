@@ -241,13 +241,18 @@ static void scan_apps(void) {
 #define ITEM_STEP 68.0f
 #define ITEM_ABOVE_Y (BAR_Y + 115.0f) /* first item above the bar */
 
-static intrusive_ptr<graph::Surface> load_surface(const char *path, const char *cache_name, int shrink);
+static intrusive_ptr<graph::Surface> load_cached(const char *cache_name);
+static void icon_cache_name(int app, char *out, int size);
+static void bg_cache_name(int app, char *out, int size);
+static volatile int s_cache_gen;  /* bumped by the cache thread after each finished file */
+static volatile int s_cache_done; /* all apps processed */
 
 /* App icons (ur0:appmeta/<id>/icon0.png), decoded on demand: a small cache
  * keeps the ones around the selection. Zeroed memory is a valid empty
  * intrusive_ptr, so no constructors are needed. */
 #define ICON_CACHE 12
 static int s_icon_app[ICON_CACHE];
+static int s_icon_gen[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
 
 /* ---------- icons borrowed from SceShell's (hidden) bubbles ---------- */
@@ -367,17 +372,22 @@ static graph::Surface *app_icon(int app) {
     }
     int victim = 0, far = -1;
     for (int i = 0; i < ICON_CACHE; i++) {
-        if (s_icon_app[i] == app) return s_icon_surf[i].get();
+        if (s_icon_app[i] == app) {
+            /* not converted yet when last tried: try again once the cache thread moved on */
+            if (s_icon_surf[i].get() || s_icon_gen[i] == s_cache_gen || s_apps[app].icon_failed) return s_icon_surf[i].get();
+            victim = i;
+            far = 1 << 30;
+            break;
+        }
         int d = s_icon_app[i] < 0 ? 1 << 30 : s_icon_app[i] - s_item;
         if (d < 0) d = -d;
         if (d > far) far = d, victim = i;
     }
-    char path[64], cache[32];
-    sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/icon0.png", s_apps[app].id);
-    sceClibSnprintf(cache, sizeof cache, "%s_icon64.png", s_apps[app].id);
+    char cache[32];
+    icon_cache_name(app, cache, sizeof cache);
     if (s_apps[app].icon_failed) s_icon_surf[victim] = intrusive_ptr<graph::Surface>();
-    else s_icon_surf[victim] = load_surface(path, cache, 2); /* 128 -> 64 */
-    if (!s_icon_surf[victim].get()) s_apps[app].icon_failed = 1;
+    else s_icon_surf[victim] = load_cached(cache);
+    s_icon_gen[victim] = s_cache_gen;
     s_icon_app[victim] = app;
     return s_icon_surf[victim].get();
 }
@@ -397,6 +407,12 @@ static void layout_items(void) {
     s_item_scroll += (target - s_item_scroll) * 0.3f;
     if (fabs_(target - s_item_scroll) < 0.002f) s_item_scroll = target;
     int show = s_selected == CAT_GAME;
+    static int seen_gen = -1;
+    if (seen_gen != s_cache_gen) {
+        seen_gen = s_cache_gen;
+        for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2; /* pick up newly converted icons */
+        drawn = -1.0f;
+    }
     if (drawn == s_item_scroll && drawn_cat == s_selected) return;
     drawn = s_item_scroll;
     drawn_cat = s_selected;
@@ -505,29 +521,32 @@ static intrusive_ptr<graph::Surface> *s_bg_surf;
 static int s_bg_app = -1;     /* app whose picture is on s_bg */
 static float s_bg_alpha, s_bg_drawn = -1.0f;
 static int s_rest_frames;     /* frames the selection has not moved */
+static int s_bg_wait_gen = -1, s_bg_wait_app = -1;
 
 static void update_background(void) {
     if (!s_bg) return;
     int want = s_selected == CAT_GAME && s_item < s_app_count && s_rest_frames > 40 && !s_apps[s_item].bg_failed ? s_item : -1;
     float target = want >= 0 && want == s_bg_app ? 0.85f : 0.0f;
     /* new picture only once the old one has faded out; one try per app */
-    if (want >= 0 && want != s_bg_app && s_bg_alpha < 0.02f) {
+    if (want >= 0 && want != s_bg_app && s_bg_alpha < 0.02f && (s_bg_wait_gen != s_cache_gen || s_bg_wait_app != want)) {
+        s_bg_wait_app = want;
         if (!s_bg_surf) {
             s_bg_surf = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof *s_bg_surf);
             if (s_bg_surf) sce_paf_memset(s_bg_surf, 0, sizeof *s_bg_surf);
         }
         if (s_bg_surf) {
-            char path[64], cache[32];
-            sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/pic0.png", s_apps[want].id);
-            sceClibSnprintf(cache, sizeof cache, "%s_pic240.png", s_apps[want].id);
-            *s_bg_surf = load_surface(path, cache, 4); /* 960x544 -> 240x136 */
+            char cache[32];
+            bg_cache_name(want, cache, sizeof cache);
+            *s_bg_surf = intrusive_ptr<graph::Surface>(); /* the plane keeps the old one until replaced */
+            *s_bg_surf = load_cached(cache);
         }
         if (s_bg_surf && s_bg_surf->get()) {
             s_bg->SetTexture(*s_bg_surf);
             s_bg_app = want;
         } else {
-            s_apps[want].bg_failed = 1;
+            /* not converted yet: try again once the cache thread moved on */
             s_bg_app = -1;
+            s_bg_wait_gen = s_cache_gen;
         }
     }
     s_bg_alpha += (target - s_bg_alpha) * 0.12f;
@@ -576,6 +595,7 @@ static void handle_input(void) {
 }
 
 static void load_theme_icons(void);
+static void start_cache_thread(void);
 static void png_probe_dir(const char *dir);
 
 static void frame(void *arg) {
@@ -599,7 +619,7 @@ static void frame(void *arg) {
         theme_done = 1;
         load_theme_icons();
         scan_apps();
-        scan_bubbles();
+        start_cache_thread();
         xs_stage("theme done");
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
     }
@@ -709,17 +729,15 @@ static void png_probe_dir(const char *dir) {
  * PNGs, and the system's icons are palette PNGs: those are converted once
  * by png.cpp into CACHE_DIR/<cache_name> and loaded from there. shrink
  * halves the image (backgrounds: 960x544 -> 480x272, stretched back). */
-static intrusive_ptr<graph::Surface> load_surface(const char *path, const char *cache_name, int shrink) {
+/* Converts path into CACHE_DIR/cache_name (decode, shrink, re-encode).
+ * Runs on the cache thread only. 1 = cache file ready, 0 = impossible. */
+static int convert_to_cache(const char *path, const char *cache_name, int shrink) {
     char cache[96];
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s", cache_name);
-    intrusive_ptr<graph::Surface> surf = load_png_file(cache);
-    if (surf.get()) return surf;
-    if (shrink <= 1) {
-        surf = load_png_file(path);
-        if (surf.get()) return surf;
-    }
+    SceIoStat st;
+    if (sceIoGetstat(cache, &st) >= 0) return 1;
     SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
-    if (fd < 0) return surf;
+    if (fd < 0) return 0;
     int size = (int)sceIoLseek(fd, 0, SCE_SEEK_END);
     sceIoLseek(fd, 0, SCE_SEEK_SET);
     uint8_t *data = size > 0 && size < 8 * 1024 * 1024 ? (uint8_t *)sce_paf_malloc(size) : NULL;
@@ -727,22 +745,63 @@ static intrusive_ptr<graph::Surface> load_surface(const char *path, const char *
     sceIoClose(fd);
     if (!ok) {
         if (data) sce_paf_free(data);
-        return surf;
+        return 0;
     }
     int w = 0, h = 0;
     uint8_t *px = png_decode_rgba(data, size, &w, &h, shrink);
     sce_paf_free(data);
     if (!px) {
         xs_log("png %s: cannot decode", path);
-        return surf;
+        return 0;
     }
+    int r = png_write_rgba(cache, px, w, h);
+    sce_paf_free(px);
+    return r == 0;
+}
+
+/* Loads a converted image from the cache. Main thread; never converts
+ * (that is the cache thread's job), so it never stalls the UI. */
+static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
+    char cache[96];
+    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s", cache_name);
+    return load_png_file(cache);
+}
+
+/* ---------- cache thread: converts every app's icon and background once ---------- */
+
+static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_icon64.png", s_apps[app].id); }
+static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
+
+static int cache_thread(SceSize, void *) {
     sceIoMkdir("ux0:data/xmbshell", 0777);
     sceIoMkdir(CACHE_DIR, 0777);
-    if (png_write_rgba(cache, px, w, h) == 0) surf = load_png_file(cache);
-    /* no direct-texture fallback: it crashed the GPU (Copy 0x80AF2200) */
-    if (!surf.get()) xs_log("png %s: converted, but paf refuses it", path);
-    sce_paf_free(px);
-    return surf;
+    char path[64], name[32];
+    int made = 0;
+    /* icons first (small, needed for the list), then backgrounds */
+    for (int pass = 0; pass < 2; pass++)
+        for (int i = 0; i < s_app_count; i++) {
+            if (pass == 0) {
+                sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/icon0.png", s_apps[i].id);
+                icon_cache_name(i, name, sizeof name);
+                if (!convert_to_cache(path, name, 2)) s_apps[i].icon_failed = 1; /* 128 -> 64 */
+            } else {
+                sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/pic0.png", s_apps[i].id);
+                bg_cache_name(i, name, sizeof name);
+                if (!convert_to_cache(path, name, 2)) s_apps[i].bg_failed = 1; /* 960x544 -> 480x272 */
+            }
+            s_cache_gen++;
+            made++;
+            sceKernelDelayThread(2000); /* stay out of the UI's way */
+        }
+    s_cache_done = 1;
+    xs_log("cache thread: %d files checked", made);
+    return sceKernelExitDeleteThread(0);
+}
+
+static void start_cache_thread(void) {
+    SceUID t = sceKernelCreateThread("xmbshell_cache", cache_thread, 0xA0, 0x10000, 0, 0, NULL);
+    if (t >= 0) sceKernelStartThread(t, 0, NULL);
+    else xs_log("cache thread: create failed 0x%08X", t);
 }
 
 /* Decoding from a paf file, as QuickMenuReborn loads its textures (decoding
@@ -845,7 +904,7 @@ static void plugin_start_cb(Plugin *plugin) {
 /* 3 MB froze SceShell (no room next to its own graphics); 1 MB with
  * small images: theme ~100 KB, 64x64 icons 16 KB each, 240x136 background
  * 130 KB. */
-#define XS_SURFACE_POOL (1024 * 1024)
+#define XS_SURFACE_POOL (1536 * 1024)
 
 /* Plugin::InitParam2's members are private in the headers; same layout */
 struct InitParam2Raw {
