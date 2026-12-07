@@ -1933,11 +1933,15 @@ static void start_cache_thread(void);
 static void statusbar_fade(int faded) {
     static ui::Widget *w;
     static int cur;
+    static float saved = 1.0f; /* Sony's meta alpha, put back as it was */
     if (w != s_statusbar) w = s_statusbar, cur = 0; /* a new bar starts visible */
     if (!w || cur == faded) return;
     cur = faded;
-    w->SetColor(1.0f, 1.0f, 1.0f, faded ? 0.0f : 1.0f);
-    xs_log("status bar %s", faded ? "faded" : "shown");
+    /* meta alpha multiplies down the whole tree (SetColor stopped at the
+     * root: the bar's planes and the bubble stayed) */
+    if (faded) saved = w->GetMetaAlpha(), w->SetMetaAlpha(0.0f);
+    else w->SetMetaAlpha(saved);
+    xs_log("status bar %s (meta alpha %d%%)", faded ? "faded" : "shown", (int)(saved * 100.0f));
 }
 
 /* one-time dump of the status bar's widgets (hash, children), to find
