@@ -815,6 +815,8 @@ static void layout_items(void) {
 }
 
 static int s_launch_frames; /* >0 while a launch is under way */
+static int s_pending_launch = -1; /* Options > Start: launch once the XMB is unloaded */
+static void xmb_unload(void);
 
 /* an installed app must have something to run: without eboot.bin the Vita
  * shows "could not find the application" */
@@ -1265,10 +1267,8 @@ static int on_home_page(void) {
  * big block when it starts). So whenever the home screen has been gone for a
  * moment (LiveArea, an app, a game), the XMB's paf plugin is unloaded with
  * all its textures, and loaded again when the home screen comes back. */
-static void xmb_unload(void);
 static void xmb_reload(void);
 static int s_reloading;      /* LoadAsync in flight */
-static int s_pending_launch = -1; /* Options > Start: launch once unloaded */
 static int s_launch_hold;    /* after a launch: no reload until home was left, or timeout */
 static int s_last_vis = -1;
 static int s_theme_loaded;
