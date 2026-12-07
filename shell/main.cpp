@@ -173,6 +173,7 @@ struct App {
     char user_cat; /* category the user moved it to, or -1 */
     char icon_failed, bg_failed; /* don't retry images that won't load */
     wchar_t stitle[64]; /* short title: the bubble's label */
+    char version[8];    /* APP_VER */
     wchar_t title[64];
 };
 static App *s_apps;
@@ -206,6 +207,7 @@ static void utf8_to_w(const char *in, int in_len, wchar_t *out, int out_size) {
 }
 
 /* TITLE (and STITLE) from a param.sfo */
+static char *s_sfo_version; /* where sfo_title puts APP_VER, if set */
 static int sfo_title(const char *path, wchar_t *title, int size, wchar_t *stitle) {
     static char buf[8192];
     SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
@@ -220,6 +222,11 @@ static int sfo_title(const char *path, wchar_t *title, int size, wchar_t *stitle
         uint16_t key_off = *(const uint16_t *)e;
         uint32_t len = *(const uint32_t *)(e + 4), data_off = *(const uint32_t *)(e + 12);
         if (keys + key_off + 6 > (uint32_t)n || data + data_off + len > (uint32_t)n) continue;
+        if (sceClibStrcmp(buf + keys + key_off, "APP_VER") == 0 && s_sfo_version) {
+            int k = 0;
+            for (; k < 7 && k < (int)len && buf[data + data_off + k]; k++) s_sfo_version[k] = buf[data + data_off + k];
+            s_sfo_version[k] = 0;
+        }
         if (sceClibStrcmp(buf + keys + key_off, "STITLE") == 0 && stitle)
             utf8_to_w(buf + data + data_off, (int)len, stitle, 64);
         if (sceClibStrcmp(buf + keys + key_off, "TITLE") == 0) {
@@ -281,6 +288,22 @@ static int system_cat(const wchar_t *t) {
     return 5; /* store, browser, friends, messages...: Network, as on the PS3 */
 }
 
+static int s_ux0_dirs; /* folders in ux0:app at the last scan */
+
+static int count_dirs(const char *base) {
+    SceUID d = sceIoDopen(base);
+    if (d < 0) return -1;
+    SceIoDirent e;
+    int n = 0;
+    for (;;) {
+        sce_paf_memset(&e, 0, sizeof e);
+        if (sceIoDread(d, &e) <= 0) break;
+        if (SCE_S_ISDIR(e.d_stat.st_mode)) n++;
+    }
+    sceIoDclose(d);
+    return n;
+}
+
 static void scan_dir(const char *base, int system) {
     SceUID d = sceIoDopen(base);
     if (d < 0) {
@@ -298,7 +321,10 @@ static void scan_dir(const char *base, int system) {
         sceClibMemcpy(a->id, e.d_name, 9);
         char path[64];
         sceClibSnprintf(path, sizeof path, "%s/%s/sce_sys/param.sfo", base, a->id);
-        if (!sfo_title(path, a->title, 64, a->stitle)) {
+        s_sfo_version = a->version;
+        int got = sfo_title(path, a->title, 64, a->stitle);
+        s_sfo_version = NULL;
+        if (!got) {
             if (system) continue; /* background services have no title: not apps */
             utf8_to_w(a->id, 9, a->title, 64);
         }
@@ -413,6 +439,7 @@ static void scan_apps(void) {
     if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
     if (!s_apps) return;
     s_app_count = 0;
+    s_ux0_dirs = count_dirs("ux0:app");
     scan_dir("ux0:app", 0);
     scan_dir("vs0:app", 1);
     load_user_cats();
@@ -724,9 +751,14 @@ static void launch_app(int app, int direct) {
     if (s_page) s_page->Hide();
     s_launch_frames = 1;
     int r = -1;
-    if (sys) {
+    if (sys && sceClibStrcmp(sys, "psgm:play?titleid=NPXS10015") == 0) {
+        /* SceShell's own launch call, as its Settings bubble does: plain apps
+         * can't start system apps (C2-12570-5), SceShell can */
+        r = sceAppMgrLaunchAppByName2ForShell("NPXS10015", NULL, NULL);
+        xs_log("settings ForShell: 0x%08X", r);
+        if (r < 0) r = try_uri("settings_dlg:");
+    } else if (sys) {
         r = try_uri(sys);
-        if (r < 0 && sceClibStrcmp(sys, "psgm:play?titleid=NPXS10015") == 0) r = try_uri("settings_dlg:");
     } else {
         if (!direct) {
             sceClibSnprintf(uri, sizeof uri, "psgm:open?titleid=%s", s_apps[app].id);
@@ -740,10 +772,40 @@ static void launch_app(int app, int direct) {
     if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
 }
 
-static void launch_selected(void) { launch_app(cur_app(s_item), 0); }
+static float s_scroll;
+static void set_label(void);
+#define STATE_PATH "ux0:data/xmbshell/state.txt"
+static void save_state(void) {
+    char b[32];
+    int n = sceClibSnprintf(b, sizeof b, "%d %d\n", s_selected, s_item);
+    SceUID fd = sceIoOpen(STATE_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd >= 0) sceIoWrite(fd, b, n), sceIoClose(fd);
+}
+static void load_state(void) {
+    char b[32] = {0};
+    SceUID fd = sceIoOpen(STATE_PATH, SCE_O_RDONLY, 0);
+    if (fd < 0) return;
+    sceIoRead(fd, b, sizeof b - 1);
+    sceIoClose(fd);
+    int c = 0, it = 0, i = 0;
+    while (b[i] >= '0' && b[i] <= '9') c = c * 10 + (b[i++] - '0');
+    if (b[i] == ' ') i++;
+    while (b[i] >= '0' && b[i] <= '9') it = it * 10 + (b[i++] - '0');
+    if (c < 0 || c >= NCAT) return;
+    s_selected = c;
+    s_item = it < s_list_n[c] ? it : 0;
+    s_item_scroll = (float)s_item;
+    s_scroll = (float)c;
+    set_label();
+}
+
+static void launch_selected(void) {
+    save_state();
+    launch_app(cur_app(s_item), 0);
+}
 
 static ui::Text *s_label_shadow;
-static float s_scroll = 4.0f; /* animated position of the bar, in icons */
+/* s_scroll: animated position of the bar, in icons (declared above) */
 
 static void set_label(void) {
     paf::wstring name(k_cat_names[s_selected]);
@@ -820,10 +882,23 @@ static void update_background(void) {
 
 /* ---------- Options panel (Triangle): "Move to" a category ---------- */
 
-#define OPT_ROWS 8
+#define OPT_ROWS 9 /* Start, Information, Move to x7 */
 static ui::Widget *s_opt_bg;
 static ui::Text *s_opt_title, *s_opt_rows[OPT_ROWS];
 static int s_opt_open, s_opt_sel, s_opt_app = -1;
+static int s_opt_info; /* showing Information instead of the menu */
+
+static void w_copy(wchar_t *d, int n, const wchar_t *a) {
+    int i = 0;
+    for (; a && a[i] && i < n - 1; i++) d[i] = a[i];
+    d[i] = 0;
+}
+static void w_cat_ascii(wchar_t *d, int n, const char *a) {
+    int i = 0;
+    while (d[i]) i++;
+    for (int k = 0; a[k] && i < n - 1; k++) d[i++] = (wchar_t)(unsigned char)a[k];
+    d[i] = 0;
+}
 
 static void opt_draw(void) {
     float a = s_opt_open ? 1.0f : 0.0f;
@@ -833,31 +908,44 @@ static void opt_draw(void) {
     }
     if (s_opt_title) {
         s_opt_title->SetPos(480.0f - 190.0f, 200.0f, 0.0f);
-        s_opt_title->SetString(paf::wstring(L"Options"));
         s_opt_title->SetColor(1.0f, 1.0f, 1.0f, a * 0.7f);
     }
+    if (s_opt_title) s_opt_title->SetString(paf::wstring(s_opt_info ? L"Information" : L"Options"));
     for (int k = 0; k < OPT_ROWS; k++) {
         ui::Text *t = s_opt_rows[k];
         if (!t) continue;
-        if (k > NCAT || !s_opt_open) {
+        if (!s_opt_open || k > NCAT + 1) {
             t->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
             continue;
         }
-        wchar_t line[48];
-        int n = 0;
-        if (k == 0) {
-            const wchar_t *st = L"Start";
-            for (int i = 0; st[i]; i++) line[n++] = st[i];
-        } else {
-            /* "Move to <category>"; the category it is in now is marked */
-            int c = k - 1;
-            const wchar_t *pre = L"Move to ", *name = k_cat_names[c];
-            int here = s_opt_app >= 0 && s_apps[s_opt_app].cat == c;
-            for (int i = 0; pre[i]; i++) line[n++] = pre[i];
-            for (int i = 0; name[i] && n < 44; i++) line[n++] = name[i];
-            if (here) line[n++] = L' ', line[n++] = L'*';
+        wchar_t line[64];
+        line[0] = 0;
+        if (s_opt_info) {
+            const App *a = s_opt_app >= 0 ? &s_apps[s_opt_app] : NULL;
+            if (!a || k > 3) {
+                t->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+                continue;
+            }
+            if (k == 0) w_copy(line, 64, a->title);
+            if (k == 1) w_copy(line, 64, L"ID  "), w_cat_ascii(line, 64, a->id);
+            if (k == 2) w_copy(line, 64, L"Version  "), w_cat_ascii(line, 64, a->version[0] ? a->version : "-");
+            if (k == 3) w_copy(line, 64, L"Location  "), w_cat_ascii(line, 64, a->system ? "vs0:app" : "ux0:app");
+            t->SetString(paf::wstring(line));
+            t->SetPos(480.0f - 190.0f, 140.0f - k * 46.0f, 0.0f);
+            t->SetColor(1.0f, 1.0f, 1.0f, k == 0 ? 1.0f : 0.75f);
+            continue;
         }
-        line[n] = 0;
+        if (k == 0) w_copy(line, 64, L"Start");
+        else if (k == 1) w_copy(line, 64, L"Information");
+        else {
+            int c = k - 2;
+            w_copy(line, 64, L"Move to ");
+            int n = 0;
+            while (line[n]) n++;
+            for (int i = 0; k_cat_names[c][i] && n < 60; i++) line[n++] = k_cat_names[c][i];
+            if (s_opt_app >= 0 && s_apps[s_opt_app].cat == c) line[n++] = L' ', line[n++] = L'*';
+            line[n] = 0;
+        }
         t->SetString(paf::wstring(line));
         t->SetPos(480.0f - 190.0f + (k == s_opt_sel ? 12.0f : 0.0f), 140.0f - k * 46.0f, 0.0f);
         t->SetColor(1.0f, 1.0f, 1.0f, k == s_opt_sel ? 1.0f : 0.5f);
@@ -868,6 +956,7 @@ static void opt_open(void) {
     s_opt_app = cur_app(s_item);
     if (s_opt_app < 0) return;
     s_opt_open = 1;
+    s_opt_info = 0;
     s_opt_sel = 0;
     opt_draw();
 }
@@ -885,7 +974,12 @@ static void opt_apply(void) {
         launch_app(app, 1);
         return;
     }
-    int app = s_opt_app, to = s_opt_sel - 1;
+    if (s_opt_sel == 1) { /* Information */
+        s_opt_info = 1;
+        opt_draw();
+        return;
+    }
+    int app = s_opt_app, to = s_opt_sel - 2;
     if (app < 0 || to < 0 || to >= NCAT || s_apps[app].cat == to) {
         opt_close();
         return;
@@ -913,11 +1007,15 @@ static void handle_input(void) {
     old_buttons = pad.buttons;
     /* a launch is under way (or its error dialog is up): the buttons belong to it */
     if (s_launch_frames) return;
+    if (s_opt_open && s_opt_info) {
+        if (pressed & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) s_opt_info = 0, opt_draw();
+        return;
+    }
     if (s_opt_open) {
         if (pressed & SCE_CTRL_CROSS) opt_apply();
         else if (pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) opt_close();
         else if (pressed & SCE_CTRL_UP && s_opt_sel > 0) s_opt_sel--, opt_draw();
-        else if (pressed & SCE_CTRL_DOWN && s_opt_sel < NCAT) s_opt_sel++, opt_draw();
+        else if (pressed & SCE_CTRL_DOWN && s_opt_sel < NCAT + 1) s_opt_sel++, opt_draw();
         return;
     }
     if (pressed & SCE_CTRL_TRIANGLE) {
@@ -955,6 +1053,7 @@ static void handle_input(void) {
         s_selected = sel;
         s_item = s_item_cat[sel];
         s_item_scroll = (float)s_item;
+        save_state();
         set_label();
     } else {
         int it = s_item + ((dir & SCE_CTRL_DOWN) ? 1 : -1);
@@ -1050,6 +1149,7 @@ static void frame(void *arg) {
         theme_done = 1;
         load_theme_icons();
         scan_apps();
+        load_state();
         start_cache_thread();
         xs_stage("theme done");
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
@@ -1066,6 +1166,20 @@ static void frame(void *arg) {
         }
         if (vis != last_vis) {
             if (!vis) s_launch_frames = 0;
+            /* back home: apps installed or removed meanwhile? */
+            if (vis && last_vis == 0 && s_apps && count_dirs("ux0:app") != s_ux0_dirs) {
+                int app = cur_app(s_item);
+                char keep[10] = {0};
+                if (app >= 0) sceClibMemcpy(keep, s_apps[app].id, 10);
+                scan_apps();
+                s_item = 0;
+                for (int i = 0; i < s_list_n[s_selected]; i++)
+                    if (sceClibStrcmp(s_apps[s_list[s_selected][i]].id, keep) == 0) s_item = i;
+                s_item_scroll = (float)s_item;
+                s_cache_done = 0;
+                start_cache_thread();
+                xs_log("apps changed: list refreshed");
+            }
             xs_log("home visible %d", vis);
             /* the XMB belongs to the home screen only: off over apps and LiveAreas */
             if (vis) s_page->Show();
@@ -1324,6 +1438,7 @@ static void open_page(void) {
     for (int i = 0; i < NCAT; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
     s_label_shadow = (ui::Text *)s_page->FindChild("xmb_cat_label_shadow");
+    s_scroll = (float)s_selected;
     s_opt_bg = s_page->FindChild("xmb_opt_bg");
     s_opt_title = (ui::Text *)s_page->FindChild("xmb_opt_title");
     for (int k = 0; k < OPT_ROWS; k++) {

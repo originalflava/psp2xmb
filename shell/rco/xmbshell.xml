@@ -123,6 +123,9 @@
         <text style="xmb_style_item" id="xmb_opt_7">
           <layout_hint size="340, 44" />
         </text>
+        <text style="xmb_style_item" id="xmb_opt_8">
+          <layout_hint size="340, 44" />
+        </text>
       </plane>
     </page>
   </pagetable>
