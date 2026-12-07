@@ -11,8 +11,8 @@
  *
  * SceShell home screen (from xmbprobe, FW 3.65):
  *   topmenu_plugin page 5E9535B3 ... Group 18411BF4
- *     ├ Group CBD8EDA5  bubble pages    <- hidden
- *     └ Group 39BDA15F  page dots       <- hidden
+ *     ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒâ€¦Ã¢â‚¬Å“ Group CBD8EDA5  bubble pages    <- hidden
+ *     ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â€šÂ¬Ã‚Â Group 39BDA15F  page dots       <- hidden
  */
 #include <limits> /* before paf.h: its vector uses numeric_limits */
 /* paf keeps the surface pools private; we only read them. */
@@ -54,12 +54,6 @@ void operator delete(void *p, unsigned int) { sce_paf_free(p); }
 
 /* ---------- log ---------- */
 
-/* Diagnostics shown on screen (the log may not be writable). */
-static int g_log_rc[2] = {1, 1};
-static int g_theme_found, g_theme_decoded;
-static int g_theme_err;
-static char g_theme_err_path[64];
-
 static ui::Widget *s_statusbar; /* SceShell's status bar page (indicator_plugin) */
 static int s_input_owned;
 
@@ -76,7 +70,6 @@ extern "C" void xs_log(const char *fmt, ...) {
     static const char *const paths[2] = {LOG_PATH_UR0, LOG_PATH};
     for (int i = 0; i < 2; i++) {
         SceUID fd = sceIoOpen(paths[i], SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
-        g_log_rc[i] = fd;
         if (fd >= 0) {
             sceIoWrite(fd, line, n);
             sceIoClose(fd);
@@ -162,33 +155,38 @@ static ui::Widget *find_hash(ui::Widget *w, uint32_t hash, int depth) {
     return NULL;
 }
 
-/* test: positions in SceShell's home/LiveArea scroller, logged when they
- * change, to tell the home card from a game's LiveArea card */
-static void log_scroller(void) {
-    static ui::Widget *sc;
-    static int frames;
-    static char last[256];
-    if (!s_home || ++frames % 10) return;
-    if (!sc) sc = find_hash(s_home, HASH_HOME_SCROLLER, 0);
-    if (!sc) return;
-    char cur[256];
-    int n = sc->GetChildrenNum(), o = 0;
-    const float *sp = (const float *)&sc->m_pos;
-    o += sceClibSnprintf(cur + o, sizeof cur - o, "n=%d self %d,%d |", n, (int)sp[0], (int)sp[1]);
-    for (int i = 0; i < n && i < 6 && o < 220; i++) {
-        ui::Widget *c = sc->GetChild(i);
-        if (!c) continue;
-        const float *p = (const float *)&c->m_pos;
-        o += sceClibSnprintf(cur + o, sizeof cur - o, " %08X:%d,%d", c->GetName().GetIDHash(), (int)p[0], (int)p[1]);
-        if (c->GetChildrenNum() > 0 && c->GetChild(0)) {
-            const float *q = (const float *)&c->GetChild(0)->m_pos;
-            o += sceClibSnprintf(cur + o, sizeof cur - o, "[%d]>%d,%d", c->GetChildrenNum(), (int)q[0], (int)q[1]);
-        }
+/* Transient scratch on paf's heap, freed when it goes out of scope. File
+ * parsing used ~120 KB of static buffers that stayed in SceShell for good,
+ * next to every running game. */
+struct Scratch {
+    char *p;
+    int n;
+    explicit Scratch(int size) : p((char *)sce_paf_malloc(size)), n(p ? size : 0) {}
+    ~Scratch() {
+        if (p) sce_paf_free(p);
     }
-    if (sceClibStrcmp(cur, last) != 0) {
-        sceClibStrncpy(last, cur, sizeof last - 1);
-        xs_log("scroller %s", cur);
+};
+
+/* whole small file into s (NUL-terminated); bytes read, or <= 0 */
+static int read_file(const char *path, Scratch &s) {
+    if (!s.p) return -1;
+    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (fd < 0) return fd;
+    int n = sceIoRead(fd, s.p, s.n - 1);
+    sceIoClose(fd);
+    if (n < 0) n = 0;
+    s.p[n] = 0;
+    return n;
+}
+
+static void write_file(const char *path, const char *buf, int len) {
+    SceUID fd = sceIoOpen(path, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd < 0) {
+        xs_log("cannot write %s 0x%08X", path, fd);
+        return;
     }
+    sceIoWrite(fd, buf, len);
+    sceIoClose(fd);
 }
 
 /* ---------- per frame, on paf's main thread ---------- */
@@ -271,12 +269,9 @@ static void utf8_to_w(const char *in, int in_len, wchar_t *out, int out_size) {
 
 /* TITLE (and STITLE) from a param.sfo */
 static char *s_sfo_version; /* where sfo_title puts APP_VER, if set */
-static int sfo_title(const char *path, wchar_t *title, int size, wchar_t *stitle) {
-    static char buf[8192];
-    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
-    if (fd < 0) return 0;
-    int n = sceIoRead(fd, buf, sizeof buf);
-    sceIoClose(fd);
+static int sfo_title(const char *path, wchar_t *title, int size, wchar_t *stitle, Scratch &sbuf) {
+    char *buf = sbuf.p;
+    int n = read_file(path, sbuf);
     if (n < 20 || sceClibMemcmp(buf, "\0PSF", 4) != 0) return 0;
     uint32_t keys = *(uint32_t *)(buf + 8), data = *(uint32_t *)(buf + 12), count = *(uint32_t *)(buf + 16);
     int found = 0;
@@ -387,7 +382,7 @@ static int homebrew_cat(const char *id, const wchar_t *t) {
     return 4; /* Game */
 }
 
-static void scan_dir(const char *base, int system) {
+static void scan_dir(const char *base, int system, Scratch &sfo) {
     SceUID d = sceIoDopen(base);
     if (d < 0) {
         xs_log("apps: cannot open %s 0x%08X", base, d);
@@ -405,7 +400,7 @@ static void scan_dir(const char *base, int system) {
         char path[64];
         sceClibSnprintf(path, sizeof path, "%s/%s/sce_sys/param.sfo", base, a->id);
         s_sfo_version = a->version;
-        int got = sfo_title(path, a->title, 64, a->stitle);
+        int got = sfo_title(path, a->title, 64, a->stitle, sfo);
         s_sfo_version = NULL;
         if (!got) {
             if (system) continue; /* background services have no title: not apps */
@@ -435,13 +430,9 @@ static void scan_dir(const char *base, int system) {
 #define CATS_PATH "ux0:data/xmbshell/categories.txt"
 
 static void load_user_cats(void) {
-    static char buf[16384];
-    SceUID fd = sceIoOpen(CATS_PATH, SCE_O_RDONLY, 0);
-    if (fd < 0) return;
-    int n = sceIoRead(fd, buf, sizeof buf - 1);
-    sceIoClose(fd);
-    if (n <= 0) return;
-    buf[n] = 0;
+    Scratch s(16384);
+    char *buf = s.p;
+    if (read_file(CATS_PATH, s) <= 0) return;
     int applied = 0;
     for (char *l = buf; *l;) {
         char *e = l;
@@ -465,22 +456,18 @@ static void load_user_cats(void) {
 
 /* writes every moved app; lines for apps not installed right now are kept */
 static void save_user_cats(void) {
-    static char old[16384], out[16384];
-    int on = 0, n = 0;
-    SceUID fd = sceIoOpen(CATS_PATH, SCE_O_RDONLY, 0);
-    if (fd >= 0) {
-        n = sceIoRead(fd, old, sizeof old - 1);
-        sceIoClose(fd);
-    }
-    if (n < 0) n = 0;
-    old[n] = 0;
+    Scratch so(16384), sout(16384);
+    if (!so.p || !sout.p) return;
+    char *old = so.p, *out = sout.p;
+    int on = 0;
+    if (read_file(CATS_PATH, so) < 0) old[0] = 0;
     for (char *l = old; *l;) {
         char *e = l;
         while (*e && *e != '\n') e++;
         int installed = 0;
         for (int i = 0; i < s_app_count && e - l >= 9; i++)
             if (sceClibMemcmp(s_apps[i].id, l, 9) == 0) installed = 1;
-        if (!installed && e - l >= 11 && on + (e - l) + 2 < (int)sizeof out) {
+        if (!installed && e - l >= 11 && on + (e - l) + 2 < sout.n) {
             sceClibMemcpy(out + on, l, e - l);
             on += (int)(e - l);
             out[on++] = '\n';
@@ -489,18 +476,12 @@ static void save_user_cats(void) {
     }
     for (int i = 0; i < s_app_count; i++) {
         if (s_apps[i].system == 2) continue;
-        if (s_apps[i].user_cat >= 0 && on + 14 < (int)sizeof out)
-            on += sceClibSnprintf(out + on, sizeof out - on, "%s %d\n", s_apps[i].id, s_apps[i].user_cat);
-        if (s_apps[i].hidden && on + 14 < (int)sizeof out) on += sceClibSnprintf(out + on, sizeof out - on, "%s h\n", s_apps[i].id);
+        if (s_apps[i].user_cat >= 0 && on + 14 < sout.n)
+            on += sceClibSnprintf(out + on, sout.n - on, "%s %d\n", s_apps[i].id, s_apps[i].user_cat);
+        if (s_apps[i].hidden && on + 14 < sout.n) on += sceClibSnprintf(out + on, sout.n - on, "%s h\n", s_apps[i].id);
     }
     sceIoMkdir("ux0:data/xmbshell", 0777);
-    fd = sceIoOpen(CATS_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd < 0) {
-        xs_log("categories.txt: cannot write 0x%08X", fd);
-        return;
-    }
-    sceIoWrite(fd, out, on);
-    sceIoClose(fd);
+    write_file(CATS_PATH, out, on);
 }
 
 /* ---------- last played: ux0:data/xmbshell/played.txt, "<TITLEID> <order>" ---------- */
@@ -509,13 +490,9 @@ static void save_user_cats(void) {
 static int s_played_max;
 
 static void load_played(void) {
-    static char buf[16384];
-    SceUID fd = sceIoOpen(PLAYED_PATH, SCE_O_RDONLY, 0);
-    if (fd < 0) return;
-    int n = sceIoRead(fd, buf, sizeof buf - 1);
-    sceIoClose(fd);
-    if (n <= 0) return;
-    buf[n] = 0;
+    Scratch s(16384);
+    char *buf = s.p;
+    if (read_file(PLAYED_PATH, s) <= 0) return;
     for (char *l = buf; *l;) {
         char *e = l;
         while (*e && *e != '\n') e++;
@@ -531,13 +508,13 @@ static void load_played(void) {
 }
 
 static void save_played(void) {
-    static char out[16384];
+    Scratch s(16384);
+    if (!s.p) return;
     int on = 0;
     for (int i = 0; i < s_app_count; i++)
-        if (s_apps[i].played > 0 && on + 24 < (int)sizeof out)
-            on += sceClibSnprintf(out + on, sizeof out - on, "%s %d\n", s_apps[i].id, s_apps[i].played);
-    SceUID fd = sceIoOpen(PLAYED_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd >= 0) sceIoWrite(fd, out, on), sceIoClose(fd);
+        if (s_apps[i].played > 0 && on + 24 < s.n)
+            on += sceClibSnprintf(s.p + on, s.n - on, "%s %d\n", s_apps[i].id, s_apps[i].played);
+    write_file(PLAYED_PATH, s.p, on);
 }
 
 /* list order: most recently used first, then by title */
@@ -551,20 +528,20 @@ static int app_before(int a, int b) {
  * "<TITLEID> <category> <u|s> <title>" (u = ux0:app, s = system) */
 void w_copy(wchar_t *d, int n, const wchar_t *a);
 static void dump_apps(void) {
-    static char out[32768];
+    Scratch s(32768);
+    if (!s.p) return;
     int on = 0;
-    for (int i = 0; i < s_app_count && on < (int)sizeof out - 120; i++) {
+    for (int i = 0; i < s_app_count && on < s.n - 120; i++) {
         const App *a = &s_apps[i];
         if (a->system == 2) continue;
         char t[64];
         int k = 0;
         for (; a->title[k] && k < 63; k++) t[k] = a->title[k] < 128 ? (char)a->title[k] : '?';
         t[k] = 0;
-        on += sceClibSnprintf(out + on, sizeof out - on, "%s %-9s %s %s%s\n", a->id, k_cat_names_a[(int)a->cat],
+        on += sceClibSnprintf(s.p + on, s.n - on, "%s %-9s %s %s%s\n", a->id, k_cat_names_a[(int)a->cat],
                               a->system ? "s" : "u", t, a->hidden ? "  (hidden)" : "");
     }
-    SceUID fd = sceIoOpen("ux0:data/xmbshell/apps.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd >= 0) sceIoWrite(fd, out, on), sceIoClose(fd);
+    write_file("ux0:data/xmbshell/apps.txt", s.p, on);
 }
 
 /* per-category lists: last played first, then by title */
@@ -594,8 +571,13 @@ static void scan_apps(void) {
     if (!s_apps) return;
     s_app_count = 0;
     s_ux0_dirs = count_dirs("ux0:app");
-    scan_dir("ux0:app", 0);
-    scan_dir("vs0:app", 1);
+    {
+        Scratch sfo(8192); /* param.sfo reads, freed after the scan */
+        if (!sfo.p) return;
+        scan_dir("ux0:app", 0, sfo);
+        scan_dir("vs0:app", 1, sfo);
+    }
+    if (s_app_count >= MAX_APPS) xs_log("apps: list full at %d, some apps not shown", MAX_APPS);
     if (s_app_count < MAX_APPS) {
         /* our own entry in Settings: the XMB's settings */
         App *a = &s_apps[s_app_count++];
@@ -610,8 +592,8 @@ static void scan_apps(void) {
     load_played();
     build_lists();
     dump_apps();
-    xs_log("lists: settings %d photo %d music %d video %d game %d network %d utilities %d", s_list_n[0], s_list_n[1], s_list_n[2],
-           s_list_n[3], s_list_n[4], s_list_n[5], s_list_n[6]);
+    xs_log("lists: settings %d photo %d music %d video %d game %d network %d utilities %d emulators %d", s_list_n[0], s_list_n[1],
+           s_list_n[2], s_list_n[3], s_list_n[4], s_list_n[5], s_list_n[6], s_list_n[7]);
 }
 
 /* app shown at position pos of the current category, or -1 */
@@ -830,7 +812,6 @@ static graph::Surface *app_icon(int app) {
     return s_icon_surf[victim].get();
 }
 
-static int s_items_shown = 1;
 
 static int s_layout_gen; /* bumped when the page is opened again: redraw everything */
 static void layout_items(void) {
@@ -919,8 +900,6 @@ static void layout_items(void) {
 }
 
 static int s_launch_frames; /* >0 while a launch is under way */
-static int s_pending_launch = -1; /* Options > Start: launch once the XMB is unloaded */
-static void xmb_unload(void);
 
 /* an installed app must have something to run: without eboot.bin the Vita
  * shows "could not find the application" */
@@ -932,15 +911,11 @@ static int app_runnable(int app) {
     return sceIoGetstat(p, &st) >= 0;
 }
 
+/* One documented flag, one request: retrying with other flags showed the
+ * system's error dialog for the first try and could stack launches. */
 static int try_uri(const char *uri) {
-    /* Settings by title ID: 0x20000 gave C2-12570-5 on the first try */
-    int settings = sceClibStrcmp(uri, "psgm:play?titleid=NPXS10015") == 0;
-    const int flags[3] = {settings ? 0xFFFFF : 0x20000, settings ? 0x20000 : 0xFFFFF, 0x40000};
-    int r = -1;
-    for (int i = 0; i < 3 && r < 0; i++) {
-        r = sceAppMgrLaunchAppByUri(flags[i], uri);
-        xs_log("uri %s (0x%X): 0x%08X", uri, flags[i], r);
-    }
+    int r = sceAppMgrLaunchAppByUri(0x20000, uri);
+    xs_log("uri %s: 0x%08X", uri, r);
     return r;
 }
 
@@ -1125,7 +1100,6 @@ static void update_background(void) {
 static ui::Widget *s_opt_bg;
 static ui::Text *s_opt_title, *s_opt_rows[OPT_ROWS];
 static int s_opt_open, s_opt_sel, s_opt_app = -1;
-static int s_opt_info; /* showing Information instead of the menu */
 
 void w_copy(wchar_t *d, int n, const wchar_t *a) {
     int i = 0;
@@ -1473,7 +1447,6 @@ static void handle_input(void) {
 static int s_overlays; /* pages open over the home screen */
 static void load_theme_icons(void);
 static void start_cache_thread(void);
-static void png_probe_dir(const char *dir);
 
 static void set_focus_tree(ui::Widget *w, bool on, int depth) {
     if (!w || depth > 24) return;
@@ -1583,20 +1556,12 @@ static void livearea_input(int on_la) {
     }
 }
 
-/* ---------- give the texture memory back while away from home ----------
- * Even 1.5 MB kept in SceShell stopped Adrenaline (the PSP emulator needs a
- * big block when it starts). So whenever the home screen has been gone for a
- * moment (LiveArea, an app, a game), the XMB's paf plugin is unloaded with
- * all its textures, and loaded again when the home screen comes back. */
-static void xmb_reload(void);
-static int s_reloading;      /* LoadAsync in flight */
-static volatile int s_rescanning; /* app check thread running */
-static void start_rescan(void);
-static void finish_rescan(void);
-static int s_launch_hold;    /* after a launch: no reload until home was left, or timeout */
+/* The plugin is loaded once and stays: unloading it under a live SceShell
+ * crashed when apps closed. It keeps a small fixed texture pool instead. */
 static int s_last_vis = -1;
 static int s_show_next; /* >0: show the page after a frame of layout */
 static int s_theme_loaded;
+volatile int s_xmb_front; /* the XMB is on screen: background work may run */
 
 static void frame(void *arg) {
     (void)arg;
@@ -1623,103 +1588,73 @@ static void frame(void *arg) {
         load_state();
         start_cache_thread();
     }
-    /* theme icons whenever the page is (re)opened */
     if (boot_done && s_page && !s_theme_loaded) {
         s_theme_loaded = 1;
         load_theme_icons();
-        if (!s_reloading) {
-            xs_stage("theme done");
-            sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
-        }
+        xs_stage("theme done");
+        sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
     }
-    if (!s_home) return;
-    int home_shown = s_home->IsVisible() && on_home_page();
-    static int away, back;
-    away = home_shown ? 0 : away + 1;
-    back = home_shown ? back + 1 : 0;
-
-    if (!s_page) {
-        /* unloaded */
-        if (s_input_owned) {
-            if (s_statusbar) s_statusbar->SetActivate(true), set_focus_tree(s_statusbar, true, 0);
-            if (s_home) set_focus_tree(s_home, true, 0);
-            s_input_owned = 0;
+    if (!s_page) return; /* the XMB page failed to open */
+    if (!s_home) {
+        /* SceShell closed its home page (e.g. after Adrenaline exits) and
+         * hasn't opened the new one yet: nothing of it may be touched, and
+         * the XMB must not stay in front of whatever comes next. */
+        if (s_last_vis != 0) {
+            s_page->Hide();
+            s_last_vis = 0;
+            s_show_next = 0;
+            xs_log("home visible 0 (no home page)");
         }
-        if (s_pending_launch >= 0 && !s_plugin) {
-            int app = s_pending_launch;
-            s_pending_launch = -1;
-            s_launch_hold = 1;
-            launch_app(app, 1);
-        }
-        if (s_launch_hold) {
-            if (!home_shown) s_launch_hold = 0;          /* the app took over */
-            else if (++s_launch_hold > 240) s_launch_hold = 0; /* it never started */
-        }
-        /* with an app still running (e.g. suspended Adrenaline) wait longer:
-         * it may only be passing through the home screen */
-        static int running_check, running;
-        if (back == 1 || ++running_check % 30 == 0) {
-            SceInt32 ids[8];
-            int n = sceAppMgrGetRunningAppIdListForShell(ids, 8);
-            running = n > 0;
-        }
-        int wait = running ? 180 : 60;
-        /* check for new/removed apps as soon as home is back, before reloading */
-        if (back == 30 && !s_rescanning) start_rescan();
-        if (!s_plugin && !s_reloading && !s_launch_hold && boot_done && back > wait && !s_rescanning) xmb_reload();
+        /* the status bar lives on: give it its input back */
+        if (s_input_owned && s_statusbar) s_statusbar->SetActivate(true), set_focus_tree(s_statusbar, true, 0);
+        s_input_owned = 0;
+        s_xmb_front = 0;
         return;
     }
-    /* loaded: away from home for ~1/3 s -> give the memory back */
-    /* ~1 s: Adrenaline restarts itself while starting and the home screen
-     * shows for a moment in between; that must not count */
-    /* (unloading while away crashed SceShell when apps closed: off. The
-     * plugin keeps a small fixed texture pool instead.) */
-    {
-        /* home scene shown, and its strip on the bubble page (not a LiveArea) */
-        static int vis_frames;
-        int vis = home_shown && !s_overlays && !quick_menu_open();
-        /* a LiveArea up on the home scene (not over an app or the Quick Menu) */
-        livearea_input(s_home->IsVisible() && !on_home_page() && !s_overlays && !quick_menu_open());
-        /* a launch that never left home (failed): show the XMB again */
-        if (s_launch_frames && vis && ++s_launch_frames > 240) {
-            s_launch_frames = 0;
-            s_page->Show();
-        }
-        if (vis != s_last_vis) {
-            if (!vis) s_launch_frames = 0;
-            if (vis) read_button_assign(); /* the setting may have changed */
-            xs_log("home visible %d", vis);
-            /* the XMB belongs to the home screen only: off over apps and LiveAreas.
-             * Shown next frame, after this frame's layout */
-            if (vis) s_show_next = 1;
-            else s_page->Hide();
-            s_last_vis = vis;
-            vis_frames = 0;
-        }
-        /* input only on the home screen, never under a LiveArea or a game */
-        if (vis && ++vis_frames > 30 && !s_rescanning) handle_input();
-        /* While the XMB has the buttons, SceShell's status bar is off for
-         * input (as the hidden bubbles are): the D-pad selected the
-         * notification corner under the XMB. */
-        int owned = vis && !s_launch_frames;
-        if (owned != s_input_owned) {
-            /* The D-pad moves SceShell's focus cursor (to the notification
-             * corner): no focus anywhere in the status bar or the hidden home
-             * page while the XMB has the buttons. */
-            if (s_statusbar) s_statusbar->SetActivate(!owned), set_focus_tree(s_statusbar, !owned, 0);
-            if (s_home) set_focus_tree(s_home, !owned, 0);
-            xs_log("status bar input %s", owned ? "off" : "on");
-        }
-        s_input_owned = owned;
-        if (!s_page) return; /* Options > Start unloaded it */
-        finish_rescan();
-        layout_bar();
-        layout_items();
-        update_background();
-        if (s_show_next && s_page) {
-            if (++s_show_next > 2) s_show_next = 0, s_page->Show();
-        }
+    int home_shown = s_home->IsVisible() && on_home_page();
+
+    /* home scene shown, and its strip on the bubble page (not a LiveArea) */
+    static int vis_frames;
+    int qm = quick_menu_open();
+    int vis = home_shown && !s_overlays && !qm;
+    /* a LiveArea up on the home scene (not over an app or the Quick Menu) */
+    livearea_input(s_home->IsVisible() && !on_home_page() && !s_overlays && !qm);
+    /* a launch that never left home (failed): show the XMB again */
+    if (s_launch_frames && vis && ++s_launch_frames > 240) {
+        s_launch_frames = 0;
+        s_page->Show();
     }
+    if (vis != s_last_vis) {
+        if (!vis) s_launch_frames = 0;
+        if (vis) read_button_assign(); /* the setting may have changed */
+        xs_log("home visible %d", vis);
+        /* the XMB belongs to the home screen only: off over apps and LiveAreas.
+         * Shown next frame, after this frame's layout */
+        if (vis) s_show_next = 1;
+        else s_page->Hide(), s_show_next = 0;
+        s_last_vis = vis;
+        vis_frames = 0;
+    }
+    s_xmb_front = vis && !s_launch_frames;
+    /* input only on the home screen, never under a LiveArea or a game */
+    if (vis && ++vis_frames > 30) handle_input();
+    /* While the XMB has the buttons, SceShell's status bar is off for
+     * input (as the hidden bubbles are): the D-pad selected the
+     * notification corner under the XMB. */
+    int owned = vis && !s_launch_frames;
+    if (owned != s_input_owned) {
+        /* The D-pad moves SceShell's focus cursor (to the notification
+         * corner): no focus anywhere in the status bar or the hidden home
+         * page while the XMB has the buttons. */
+        if (s_statusbar) s_statusbar->SetActivate(!owned), set_focus_tree(s_statusbar, !owned, 0);
+        set_focus_tree(s_home, !owned, 0);
+        xs_log("status bar input %s", owned ? "off" : "on");
+    }
+    s_input_owned = owned;
+    layout_bar();
+    layout_items();
+    update_background();
+    if (s_show_next && ++s_show_next > 2) s_show_next = 0, s_page->Show();
 }
 
 /* ---------- user theme icons ---------- */
@@ -1745,12 +1680,7 @@ static int find_theme_file(const char *name, char *path, int size) {
             SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
             if (fd >= 0) {
                 sceIoClose(fd);
-                g_theme_found++;
                 return 1;
-            }
-            if (!g_theme_err) {
-                g_theme_err = fd;
-                sceClibStrncpy(g_theme_err_path, path, sizeof g_theme_err_path - 1);
             }
         }
     return 0;
@@ -1771,31 +1701,6 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
 }
 
 #define CACHE_DIR "ux0:data/xmbshell/cache/"
-
-/* Test: which PNGs does paf load? Every file in the test folders, both
- * pools, with paf's error code. */
-static void png_probe_dir(const char *dir) {
-    SceUID d = sceIoDopen(dir);
-    if (d < 0) return;
-    graph::SurfacePool *pool = surface_pool();
-    SceIoDirent e;
-    for (;;) {
-        sce_paf_memset(&e, 0, sizeof e);
-        if (sceIoDread(d, &e) <= 0) break;
-        if (SCE_S_ISDIR(e.d_stat.st_mode)) continue;
-        char path[160];
-        sceClibSnprintf(path, sizeof path, "%s%s", dir, e.d_name);
-        int32_t err = 0;
-        common::SharedPtr<LocalFile> file = LocalFile::Open(path, SCE_O_RDONLY, 0, &err);
-        if (err < 0 || !file.get()) {
-            xs_log("test %s: open 0x%08X", path, (unsigned)err);
-            continue;
-        }
-        intrusive_ptr<graph::Surface> surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file));
-        xs_log("test %s (%d bytes): %s", path, (int)e.d_stat.st_size, surf.get() ? "OK" : "refused");
-    }
-    sceIoDclose(d);
-}
 
 
 /* A PNG into a texture. paf only takes plain (non-palette, non-interlaced)
@@ -1875,6 +1780,9 @@ static int cache_thread(SceSize, void *) {
     /* icons first (small, needed for the list), then backgrounds */
     for (int pass = 0; pass < 1; pass++) /* pass 1 (backgrounds) parked */
         for (int i = 0; i < s_app_count; i++) {
+            /* only while the XMB is in front: a conversion takes ~130 KB of
+             * SceShell's heap for a moment, never while an app is starting */
+            while (!s_xmb_front) sceKernelDelayThread(250 * 1000);
             if (pass == 0) {
                 icon_src_path(i, path, sizeof path);
                 icon_cache_name(i, name, sizeof name);
@@ -1944,7 +1852,6 @@ static void load_theme_icons(void) {
         sceClibSnprintf(st, sizeof st, "theme %d set texture", i);
         xs_stage(st);
         int r = s_cat[i]->SetTexture(surf);
-        g_theme_decoded++;
         loaded++;
         xs_log("theme %s: decoded, SetTexture %d", path, r);
     }
@@ -2059,118 +1966,46 @@ static void plugin_load(void) {
     xs_stage("plugin load returned");
 }
 
-static void unload_done(const char *name) {
-    (void)name;
-    xs_log("xmb unloaded");
-}
-
-static void xmb_unload(void) {
-    if (!s_plugin) return;
-    /* our references to textures first: they live in the plugin's pool */
-    if (s_icon_surf)
-        for (int i = 0; i < ICON_CACHE; i++) {
-            s_icon_surf[i] = intrusive_ptr<graph::Surface>();
-            s_icon_app[i] = -1;
-        }
-    if (s_bg_surf) *s_bg_surf = intrusive_ptr<graph::Surface>();
-    s_bg_app = -1;
-    s_bg_drawn = -1.0f;
-    s_opt_open = s_opt_info = 0;
-    for (int i = 0; i < NCAT; i++) s_cat[i] = NULL;
-    for (int k = 0; k < ITEM_SLOTS; k++) s_items[k] = NULL, s_item_icons[k] = NULL;
-    for (int k = 0; k < OPT_ROWS; k++) s_opt_rows[k] = NULL;
-    s_label = s_label_shadow = NULL;
-    s_opt_title = NULL;
-    s_opt_bg = s_bg = NULL;
-    s_page = NULL;
-    Plugin *pl = s_plugin;
-    s_plugin = NULL;
-    s_theme_loaded = 0;
-    s_last_vis = -1;
-    Plugin::PageCloseParam pcp;
-    pl->PageClose("xmb_page", pcp);
-    Plugin::UnloadAsync(pl, unload_done, 0);
-    xs_log("xmb unloading (memory back to SceShell)");
-}
-
-static void reload_done(Plugin *plugin) {
-    (void)plugin;
-    s_reloading = 0;
-}
-
-/* Apps installed or removed while away? Checked on a thread of its own: file
- * access on SceShell's main thread right after Adrenaline exits hung the
- * shell. The main thread leaves the lists alone while s_rescanning. */
-static char s_rescan_keep[10];
-static volatile int s_rescan_result; /* 1 = lists rebuilt */
-
-static int rescan_thread(SceSize, void *) {
-    if (count_dirs("ux0:app") != s_ux0_dirs) {
-        scan_apps();
-        s_rescan_result = 1;
-    }
-    s_rescanning = 0;
-    return sceKernelExitDeleteThread(0);
-}
-
-static void start_rescan(void) {
-    int app = cur_app(s_item);
-    sce_paf_memset(s_rescan_keep, 0, sizeof s_rescan_keep);
-    if (app >= 0) sceClibMemcpy(s_rescan_keep, s_apps[app].id, 10);
-    s_rescanning = 1;
-    SceUID t = sceKernelCreateThread("xmbshell_rescan", rescan_thread, 0xA0, 0x8000, 0, 0, NULL);
-    if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) s_rescanning = 0;
-}
-
-/* main thread: after a rescan, put the cursor back on the same app */
-static void finish_rescan(void) {
-    if (!s_rescan_result || s_rescanning) return;
-    s_rescan_result = 0;
-    if (s_icon_surf)
-        for (int i = 0; i < ICON_CACHE; i++) s_icon_surf[i] = intrusive_ptr<graph::Surface>(), s_icon_app[i] = -1;
-    s_item = 0;
-    for (int i = 0; i < s_list_n[s_selected]; i++)
-        if (sceClibStrcmp(s_apps[s_list[s_selected][i]].id, s_rescan_keep) == 0) s_item = i;
-    anim_snap(&s_item_anim, (float)s_item);
-    s_cache_done = 0;
-    start_cache_thread();
-    xs_log("apps changed: list refreshed");
-}
-
-static void xmb_reload(void) {
-    s_reloading = 1;
-    Plugin::InitParam param;
-    param.name = "xmbshell_plugin";
-    param.resource_file = RCO_PATH;
-    param.caller_name = "__main__";
-    param.start_func = plugin_start_cb;
-    param.set_param_func = plugin_set_param;
-    Plugin::LoadAsync(param, reload_done);
-    xs_log("xmb reloading");
-}
-
 /* ---------- called from boot.c (hooks live in C: TAI_CONTINUE is C-only) ---------- */
 
 extern "C" void xs_plugin_load(void) { plugin_load(); }
-
-/* SceShell opens its home page at boot, and may open a new one later (after
- * Adrenaline exits): everything found in the old one is gone with it. */
-extern "C" void xs_set_home(void *scene) {
-    if (s_home && scene != s_home) {
-        xs_log("new home page %p (was %p)", scene, s_home);
-        s_strip = NULL;
-        s_bubbles_hidden = 0; /* hide the new page's bubbles too */
-        s_bubble_root = NULL;
-    }
-    s_home = (ui::Widget *)scene;
-}
-extern "C" void xs_set_statusbar(void *scene) { s_statusbar = (ui::Widget *)scene; }
 
 /* Pages SceShell opens over the home screen (Quick Menu, dialogs...): while
  * one is open, the buttons are its own. The home screen's own pages and
  * SceShell's boot pages don't count. */
 #define MAX_OVERLAYS 8
 static uint32_t s_overlay[MAX_OVERLAYS];
+
+/* SceShell opens its home page at boot, and may open a new one later (after
+ * Adrenaline exits): everything found in the old one is gone with it. */
+extern "C" void xs_set_home(void *scene) {
+    if (s_home != scene) {
+        if (s_home) xs_log("new home page %p (was %p)", scene, s_home);
+        s_strip = NULL;
+        s_bubbles_hidden = 0; /* hide the new page's bubbles too */
+        s_bubble_root = NULL;
+        if (s_overlays) xs_log("overlays: %d left open from before, cleared", s_overlays);
+        s_overlays = 0; /* a new home starts clean: a missed close can't hide the XMB for good */
+    }
+    s_home = (ui::Widget *)scene;
+}
+extern "C" void xs_set_statusbar(void *scene) { s_statusbar = (ui::Widget *)scene; }
+
+/* SceShell is closing one of its pages: drop every pointer into it BEFORE
+ * paf frees it (PageClose hook, paf's main thread, same as frame()). */
+extern "C" void xs_page_closing(uint32_t hash) {
+    if (hash == HASH_HOME_PAGE) {
+        xs_log("home page closing");
+        s_home = NULL;
+        s_strip = NULL;
+        s_bubble_root = NULL;
+        s_bubbles_hidden = 0;
+        s_la_app = -1; /* its LiveArea cards go with it */
+    } else if (hash == 0xFFD7E3F0u) {
+        xs_log("status bar closing");
+        s_statusbar = NULL;
+    }
+}
 
 static int is_base_page(uint32_t h) {
     return h == 0xFFD7E3F0u /* status bar */ || h == HASH_HOME_PAGE || h == 0x9F7C030Du /* background */ ||
@@ -2182,7 +2017,10 @@ extern "C" void xs_page_event(uint32_t hash, int open) {
     if (count++ < 200) xs_log("page %s %08X", open ? "open " : "close", hash);
     if (is_base_page(hash)) return;
     if (open) {
+        for (int i = 0; i < s_overlays; i++)
+            if (s_overlay[i] == hash) return; /* already counted */
         if (s_overlays < MAX_OVERLAYS) s_overlay[s_overlays++] = hash;
+        else xs_log("overlays: full, %08X not tracked", hash);
     } else {
         for (int i = s_overlays - 1; i >= 0; i--)
             if (s_overlay[i] == hash) {

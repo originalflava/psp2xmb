@@ -239,8 +239,10 @@ static void match(BitOut &o, int len, int dist) {
     bits(o, (uint32_t)(dist - k_dist_base[d]), k_dist_extra[d]);
 }
 
-#define HASH_BITS 15
-#define WINDOW 32768
+/* 16 KB + 16 KB of match tables (were 128 KB + 128 KB on SceShell's heap for
+ * a 16 KB icon). A 64x64 RGBA row is 256 bytes: a 4 KB window is plenty. */
+#define HASH_BITS 12
+#define WINDOW 4096
 
 /* zlib stream of buf: LZ77 (greedy, hash chains) + fixed Huffman.
  * Returns the length, or -1. */
