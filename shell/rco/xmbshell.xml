@@ -96,6 +96,13 @@
         <text style="xmb_style_label" id="xmb_cat_label">
           <layout_hint size="300, 40" />
         </text>
+        <!-- C1: date and time, top right -->
+        <text style="xmb_style_clock" id="xmb_clock">
+          <layout_hint size="280, 28" />
+        </text>
+        <plane style="xmb_style_icon" id="xmb_clock_line">
+          <layout_hint size="220, 1" />
+        </plane>
         <!-- Options panel (Triangle) -->
         <plane style="xmb_style_panel" id="xmb_opt_bg">
           <layout_hint size="380, 544" />
@@ -150,6 +157,9 @@
     </style_plane>
     <style_text textobj="xmb_label_obj" id="xmb_style_label">
       <textobj font_size="18" color="1, 1, 1, 1" align_x="1" align_y="1" text_align="1" word_wrap="0" shadow="12" shadow_color="0, 0, 0, 0.55" id="xmb_label_obj" />
+    </style_text>
+    <style_text textobj="xmb_clock_obj" id="xmb_style_clock">
+      <textobj font_size="16" color="1, 1, 1, 0.9" align_x="2" align_y="1" text_align="2" word_wrap="0" shadow="12" shadow_color="0, 0, 0, 0.55" id="xmb_clock_obj" />
     </style_text>
     <style_text textobj="xmb_item_obj" id="xmb_style_item">
       <textobj font_size="19" color="1, 1, 1, 1" align_x="0" align_y="1" text_align="0" word_wrap="0" shadow="12" shadow_color="0, 0, 0, 0.55" id="xmb_item_obj" />

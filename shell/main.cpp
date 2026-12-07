@@ -1254,6 +1254,37 @@ static void update_dim(void) {
     }
 }
 
+/* C1: PS3-style date and time, top right under the Vita's own status bar
+ * (which stays: hiding it would touch launch/Quick Menu ordering). Polled
+ * every 2 s, SetString only when the minute changes. */
+static ui::Text *s_clock;
+static ui::Widget *s_clock_line;
+static void update_clock(void) {
+    static uint64_t next;
+    static int shown = -1;
+    if (!s_clock) return;
+    uint64_t now = now_us();
+    if (now < next) return;
+    next = now + 2000000;
+    /* a plain stack buffer, room to spare in case paf's object is bigger
+     * than the header says; its fields are plain integers (no destructor run) */
+    alignas(8) char raw[64];
+    sce_paf_memset(raw, 0, sizeof raw);
+    datetime::DateTime &dt = *reinterpret_cast<datetime::DateTime *>(raw);
+    dt.Now();
+    int key = ((dt.month * 32 + dt.day) * 24 + dt.hour) * 60 + dt.minute;
+    if (key == shown) return;
+    shown = key;
+    int h = dt.hour % 12;
+    char b[32];
+    sceClibSnprintf(b, sizeof b, "%d/%d  %d:%02d %s", dt.month, dt.day, h ? h : 12, dt.minute, dt.hour < 12 ? "AM" : "PM");
+    wchar_t w[32];
+    int i = 0;
+    for (; b[i] && i < 31; i++) w[i] = (wchar_t)(unsigned char)b[i];
+    w[i] = 0;
+    s_clock->SetString(paf::wstring(w));
+}
+
 static void update_background(void) {
     if (!s_bg) return;
     /* backgrounds parked for now (480x272 didn't show; 240x136 too blurry) */
@@ -1879,6 +1910,7 @@ static void frame(void *arg) {
     /* debounced state.txt write: XMB in front and ~1.5 s without a move */
     if (s_state_dirty && s_xmb_front && now_us() - s_state_t > STATE_FLUSH_US) save_state();
     update_dim();
+    update_clock();
     uint64_t lt0 = now_us();
     layout_bar();
     layout_items();
@@ -2117,6 +2149,12 @@ static void open_page(void) {
     opt_draw(); /* hidden */
     s_bg = s_page->FindChild("xmb_bg");
     s_dim_plane = s_page->FindChild("xmb_dim");
+    /* paf: origin at the screen centre, y up. Text right-aligned, ending at
+     * screen x 944; the band spans screen y 38..66 */
+    s_clock = (ui::Text *)s_page->FindChild("xmb_clock");
+    if (s_clock) s_clock->SetPos(944.0f - 140.0f - 480.0f, 272.0f - 52.0f, 0.0f);
+    s_clock_line = s_page->FindChild("xmb_clock_line");
+    if (s_clock_line) s_clock_line->SetPos(944.0f - 110.0f - 480.0f, 272.0f - 66.0f, 0.0f), s_clock_line->SetColor(1.0f, 1.0f, 1.0f, 0.25f);
     if (s_dim_plane) s_dim_plane->SetColor(0.0f, 0.0f, 0.0f, 0.0f), s_dim_plane->SetPos(0.0f, 0.0f, 0.0f);
     if (s_bg) {
         s_bg->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
