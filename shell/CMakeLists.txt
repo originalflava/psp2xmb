@@ -22,6 +22,7 @@ target_link_libraries(xmbshell
   SceKernelThreadMgr_stub
   SceIofilemgr_stub
   SceCtrl_stub
+  SceRegMgr_stub
   SceAppMgr_stub
   SceDriverUser_stub
   gcc)

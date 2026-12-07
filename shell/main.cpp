@@ -112,6 +112,17 @@ static int s_selected = 4; /* Game */
 static const wchar_t *const k_cat_names[NCAT] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Network", L"Utilities", L"Emulators"};
 /* categories the user hid (XMB Settings); Settings and Game always stay */
 static char s_cat_hidden[NCAT];
+static int s_start_last = 1; /* XMB Settings: start in the last used category (else Game) */
+
+/* confirm / back follow the system setting (Japan: Circle confirms) */
+extern "C" int sceRegMgrGetKeyInt(const char *category, const char *name, int *buf);
+static unsigned s_btn_ok = SCE_CTRL_CROSS, s_btn_back = SCE_CTRL_CIRCLE;
+static void read_button_assign(void) {
+    int v = 1;
+    if (sceRegMgrGetKeyInt("/CONFIG/SYSTEM", "button_assign", &v) < 0) v = 1;
+    s_btn_ok = v == 0 ? SCE_CTRL_CIRCLE : SCE_CTRL_CROSS;
+    s_btn_back = v == 0 ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE;
+}
 /* position on the bar, counting only shown categories */
 static int cat_vpos(int c) {
     int v = 0;
@@ -994,6 +1005,7 @@ static void load_state(void) {
     if (b[i] == ' ') i++;
     while (b[i] >= '0' && b[i] <= '9') it = it * 10 + (b[i++] - '0');
     if (c < 0 || c >= NCAT) return;
+    if (!s_start_last) c = 4, it = 0; /* Game, most recently played on top */
     if (s_cat_hidden[c]) c = 4;
     s_selected = c;
     s_item = it < s_list_n[c] ? it : 0;
@@ -1013,9 +1025,11 @@ static void mark_played(int app) {
     anim_snap(&s_item_anim, (float)s_item);
 }
 
+static int s_la_app = -1; /* app whose LiveArea the XMB opened */
 static void launch_selected(void) {
     int app = cur_app(s_item);
     if (app < 0) return;
+    s_la_app = s_apps[app].system ? -1 : app;
     launch_app(app, 0);
     mark_played(app);
     save_state();
@@ -1138,6 +1152,7 @@ static void save_settings(void) {
     int n = 0;
     for (int c = 0; c < NCAT; c++)
         if (s_cat_hidden[c]) n += sceClibSnprintf(b + n, sizeof b - n, "hide %d\n", c);
+    n += sceClibSnprintf(b + n, sizeof b - n, "start_last %d\n", s_start_last);
     SceUID fd = sceIoOpen(XS_SETTINGS_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (fd >= 0) sceIoWrite(fd, b, n), sceIoClose(fd);
 }
@@ -1151,6 +1166,8 @@ static void load_settings(void) {
         if (l[0] == 'h' && l[1] == 'i' && l[2] == 'd' && l[3] == 'e' && l[4] == ' ' && l[5] >= '0' && l[5] < '0' + NCAT &&
             l[5] != '0' && l[5] != '4')
             s_cat_hidden[l[5] - '0'] = 1;
+    for (char *l = b; *l; l++)
+        if (sceClibStrncmp(l, "start_last ", 11) == 0) s_start_last = l[11] != '0';
 }
 
 static int hidden_count(void) {
@@ -1166,7 +1183,7 @@ static int hidden_app(int k) { /* k-th hidden app */
 
 /* the XMB Settings rows: categories that can be hidden, then the hidden apps */
 static const int k_cfg_cats[6] = {1, 2, 3, 5, 6, 7};
-#define CFG_ROWS 7
+#define CFG_ROWS 8 /* Start in, 6 categories, Hidden apps */
 
 static int opt_count(void) {
     switch (s_opt_mode) {
@@ -1200,8 +1217,11 @@ static void opt_line(int r, wchar_t *line) {
         if (a && a->cat == r) w_cat_ascii(line, 64, "  *");
         break;
     case OPT_CFG:
-        if (r < 6) {
-            int c = k_cfg_cats[r];
+        if (r == 0) {
+            w_copy(line, 64, L"Start in:  ");
+            w_cat_ascii(line, 64, s_start_last ? "Last used" : "Game");
+        } else if (r < 7) {
+            int c = k_cfg_cats[r - 1];
             w_copy(line, 64, k_cat_names[c]);
             w_cat_ascii(line, 64, s_cat_hidden[c] ? ":  Hidden" : ":  Shown");
         } else {
@@ -1322,8 +1342,12 @@ static void opt_apply(void) {
         opt_close();
         return;
     case OPT_CFG:
-        if (r < 6) {
-            int c = k_cfg_cats[r];
+        if (r == 0) {
+            s_start_last = !s_start_last;
+            save_settings();
+            opt_draw();
+        } else if (r < 7) {
+            int c = k_cfg_cats[r - 1];
             s_cat_hidden[c] = !s_cat_hidden[c];
             save_settings();
             s_layout_gen++; /* the bar closes up / opens */
@@ -1357,7 +1381,7 @@ static void opt_back(void) {
         opt_draw();
     } else if (s_opt_mode == OPT_HIDDEN) {
         opt_set_mode(OPT_CFG);
-        s_opt_sel = 6;
+        s_opt_sel = 7;
         opt_draw();
     } else {
         opt_close();
@@ -1377,8 +1401,8 @@ static void handle_input(void) {
     /* a launch is under way (or its error dialog is up): the buttons belong to it */
     if (s_launch_frames) return;
     if (s_opt_open) {
-        if (pressed & SCE_CTRL_CROSS) opt_apply();
-        else if (pressed & SCE_CTRL_CIRCLE) opt_back();
+        if (pressed & s_btn_ok) opt_apply();
+        else if (pressed & s_btn_back) opt_back();
         else if (pressed & SCE_CTRL_TRIANGLE) opt_close();
         else if (pressed & SCE_CTRL_UP && s_opt_sel > 0) s_opt_sel--, opt_draw();
         else if (pressed & SCE_CTRL_DOWN && s_opt_sel < opt_count() - 1) s_opt_sel++, opt_draw();
@@ -1388,7 +1412,7 @@ static void handle_input(void) {
         opt_open();
         return;
     }
-    if (pressed & SCE_CTRL_CROSS) launch_selected();
+    if (pressed & s_btn_ok) launch_selected();
 
     if (pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) {
         int n = s_list_n[s_selected];
@@ -1520,6 +1544,44 @@ static int on_home_page(void) {
     return pos_x(strip->GetChild(0)) > -480.0f;
 }
 
+/* Back on a LiveArea: SceShell's strip scrolls to its first page (home) */
+static void strip_to_home(void) {
+    if (!s_strip) return;
+    const char *type = s_strip->GetTypeName();
+    xs_log("strip type %s", type ? type : "?");
+    if (!type || sceClibStrncmp(type, "ScrollView", 10) != 0) return;
+    ui::ScrollViewBase *sv = (ui::ScrollViewBase *)s_strip;
+    int id = sv->FindSnapID(ui::ScrollViewSnapPoint(math::v2(0.0f, 0.0f)));
+    xs_log("strip snap to home: id %d", id);
+    sv->SetPreferredSnapPoint(id >= 0 ? id : 0, 0.3f, 0);
+}
+
+/* On the LiveArea of an app the XMB opened: confirm starts it (as the gate
+ * does on touch), back returns to the XMB. Edge-triggered, after a short
+ * delay so the press that opened it doesn't count. */
+static void livearea_input(int on_la) {
+    static int frames;
+    static unsigned old;
+    if (!on_la || s_la_app < 0) {
+        frames = 0;
+        return;
+    }
+    SceCtrlData pad;
+    sce_paf_memset(&pad, 0, sizeof pad);
+    sceCtrlPeekBufferPositive(0, &pad, 1);
+    unsigned pressed = pad.buttons & ~old;
+    old = pad.buttons;
+    if (++frames < 20 || s_launch_frames) return;
+    if (pressed & s_btn_ok) {
+        xs_log("livearea: start %s", s_apps[s_la_app].id);
+        mark_played(s_la_app);
+        save_state();
+        launch_app(s_la_app, 1);
+    } else if (pressed & s_btn_back) {
+        strip_to_home();
+    }
+}
+
 /* ---------- give the texture memory back while away from home ----------
  * Even 1.5 MB kept in SceShell stopped Adrenaline (the PSP emulator needs a
  * big block when it starts). So whenever the home screen has been gone for a
@@ -1555,6 +1617,7 @@ static void frame(void *arg) {
     if (s_bubbles_hidden && !boot_done && ++frames >= 30) {
         boot_done = 1;
         load_settings();
+        read_button_assign();
         scan_apps();
         load_state();
         start_cache_thread();
@@ -1614,6 +1677,8 @@ static void frame(void *arg) {
         /* home scene shown, and its strip on the bubble page (not a LiveArea) */
         static int vis_frames;
         int vis = home_shown && !s_overlays && !quick_menu_open();
+        /* a LiveArea up on the home scene (not over an app or the Quick Menu) */
+        livearea_input(s_home->IsVisible() && !on_home_page() && !s_overlays && !quick_menu_open());
         /* a launch that never left home (failed): show the XMB again */
         if (s_launch_frames && vis && ++s_launch_frames > 240) {
             s_launch_frames = 0;
@@ -1621,6 +1686,7 @@ static void frame(void *arg) {
         }
         if (vis != s_last_vis) {
             if (!vis) s_launch_frames = 0;
+            if (vis) read_button_assign(); /* the setting may have changed */
             xs_log("home visible %d", vis);
             /* the XMB belongs to the home screen only: off over apps and LiveAreas.
              * Shown next frame, after this frame's layout */
