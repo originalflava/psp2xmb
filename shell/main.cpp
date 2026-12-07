@@ -438,7 +438,7 @@ static void icon_src_path(int app, char *out, int size) {
 static const char *system_uri(const wchar_t *t) {
     /* not "settings_dlg:": that is SceShell's built-in settings window, where
      * Settings plugins (vitaflux's page) don't load; the real app first */
-    if (wcontains(t, "settings")) return "psgm:open?titleid=NPXS10015";
+    if (wcontains(t, "settings")) return "psgm:play?titleid=NPXS10015";
     if (wcontains(t, "browser")) return "wbapp0:";
     if (wcontains(t, "store")) return "psns:";
     if (wcontains(t, "party")) return "pspy:";
@@ -699,7 +699,9 @@ static int app_runnable(int app) {
 }
 
 static int try_uri(const char *uri) {
-    static const int flags[3] = {0x20000, 0xFFFFF, 0x40000};
+    /* Settings by title ID: 0x20000 gave C2-12570-5 on the first try */
+    int settings = sceClibStrcmp(uri, "psgm:play?titleid=NPXS10015") == 0;
+    const int flags[3] = {settings ? 0xFFFFF : 0x20000, settings ? 0x20000 : 0xFFFFF, 0x40000};
     int r = -1;
     for (int i = 0; i < 3 && r < 0; i++) {
         r = sceAppMgrLaunchAppByUri(flags[i], uri);
@@ -724,10 +726,7 @@ static void launch_app(int app, int direct) {
     int r = -1;
     if (sys) {
         r = try_uri(sys);
-        if (r < 0 && sceClibStrcmp(sys, "psgm:open?titleid=NPXS10015") == 0) {
-            r = try_uri("psgm:play?titleid=NPXS10015");
-            if (r < 0) r = try_uri("settings_dlg:");
-        }
+        if (r < 0 && sceClibStrcmp(sys, "psgm:play?titleid=NPXS10015") == 0) r = try_uri("settings_dlg:");
     } else {
         if (!direct) {
             sceClibSnprintf(uri, sizeof uri, "psgm:open?titleid=%s", s_apps[app].id);
@@ -976,6 +975,31 @@ static void png_probe_dir(const char *dir);
 /* Widget::m_pos is at 0x28 (x first) */
 static float pos_x(ui::Widget *w) { return *(const float *)((const char *)w + 0x28); }
 
+/* Quick Menu (SceShell's impose_plugin) on screen? It opens no page through
+ * PageOpen(id), but paf keeps every plugin's shown pages in draw_order. */
+static int quick_menu_open(void) {
+    static Plugin *impose;
+    static int tries;
+    if (!impose) {
+        if (tries > 600) return 0;
+        tries++;
+        impose = Plugin::Find("impose_plugin");
+        if (!impose) return 0;
+        xs_log("impose_plugin found: %d pages in draw order", (int)impose->draw_order.size());
+    }
+    int open = 0;
+    for (unsigned i = 0; i < impose->draw_order.size(); i++) {
+        ui::Scene *pg = impose->draw_order[i].page;
+        if (pg && ((ui::Widget *)pg)->IsVisible()) open = 1;
+    }
+    static int last = -1;
+    if (open != last) {
+        xs_log("quick menu %s (%d pages)", open ? "open" : "closed", (int)impose->draw_order.size());
+        last = open;
+    }
+    return open;
+}
+
 static int on_home_page(void) {
     static ui::Widget *strip;
     if (!s_home) return 0;
@@ -1013,7 +1037,7 @@ static void frame(void *arg) {
         /* test: does SceShell mark the home scene invisible under a LiveArea? */
         static int last_vis = -1, vis_frames;
         /* home scene shown, and its strip on the bubble page (not a LiveArea) */
-        int vis = s_home->IsVisible() && on_home_page() && !s_overlays;
+        int vis = s_home->IsVisible() && on_home_page() && !s_overlays && !quick_menu_open();
         /* a launch that never left home (failed): show the XMB again */
         if (s_launch_frames && vis && ++s_launch_frames > 240) {
             s_launch_frames = 0;
