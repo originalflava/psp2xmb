@@ -1562,6 +1562,9 @@ static int s_last_vis = -1;
 static int s_show_next; /* >0: show the page after a frame of layout */
 static int s_theme_loaded;
 volatile int s_xmb_front; /* the XMB is on screen: background work may run */
+/* Step 0 measurement: layout cost per frame while the XMB is up (no I/O per frame) */
+static unsigned s_lt_count, s_lt_worst, s_lt_over8;
+static uint64_t s_lt_sum;
 
 static void frame(void *arg) {
     (void)arg;
@@ -1628,6 +1631,13 @@ static void frame(void *arg) {
         if (!vis) s_launch_frames = 0;
         if (vis) read_button_assign(); /* the setting may have changed */
         xs_log("home visible %d", vis);
+        if (s_lt_count) {
+            /* Step 0: cost of layout_bar() + layout_items() while the XMB was up */
+            xs_log("layout: %u frames, avg %u us, worst %u us, %u over 8 ms", s_lt_count, (unsigned)(s_lt_sum / s_lt_count),
+                   s_lt_worst, s_lt_over8);
+            s_lt_count = s_lt_worst = s_lt_over8 = 0;
+            s_lt_sum = 0;
+        }
         /* the XMB belongs to the home screen only: off over apps and LiveAreas.
          * Shown next frame, after this frame's layout */
         if (vis) s_show_next = 1;
@@ -1651,8 +1661,16 @@ static void frame(void *arg) {
         xs_log("status bar input %s", owned ? "off" : "on");
     }
     s_input_owned = owned;
+    uint64_t lt0 = now_us();
     layout_bar();
     layout_items();
+    if (vis) {
+        unsigned lt = (unsigned)(now_us() - lt0);
+        s_lt_count++;
+        s_lt_sum += lt;
+        if (lt > s_lt_worst) s_lt_worst = lt;
+        if (lt > 8000) s_lt_over8++;
+    }
     update_background();
     if (s_show_next && ++s_show_next > 2) s_show_next = 0, s_page->Show();
 }
