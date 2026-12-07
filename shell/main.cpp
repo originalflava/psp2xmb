@@ -1255,10 +1255,11 @@ static int quick_menu_open(void) {
     return open;
 }
 
+static ui::Widget *s_strip; /* found again whenever SceShell opens a new home page */
 static int on_home_page(void) {
-    static ui::Widget *strip;
     if (!s_home) return 0;
-    if (!strip) strip = find_hash(s_home, HASH_HOME_SCROLL, 0);
+    if (!s_strip) s_strip = find_hash(s_home, HASH_HOME_SCROLL, 0);
+    ui::Widget *strip = s_strip;
     if (!strip || strip->GetChildrenNum() < 1) return 1;
     return pos_x(strip->GetChild(0)) > -480.0f;
 }
@@ -1275,6 +1276,7 @@ static void start_rescan(void);
 static void finish_rescan(void);
 static int s_launch_hold;    /* after a launch: no reload until home was left, or timeout */
 static int s_last_vis = -1;
+static int s_show_next; /* >0: show the page after a frame of layout */
 static int s_theme_loaded;
 
 static void frame(void *arg) {
@@ -1328,9 +1330,18 @@ static void frame(void *arg) {
             if (!home_shown) s_launch_hold = 0;          /* the app took over */
             else if (++s_launch_hold > 240) s_launch_hold = 0; /* it never started */
         }
+        /* with an app still running (e.g. suspended Adrenaline) wait longer:
+         * it may only be passing through the home screen */
+        static int running_check, running;
+        if (back == 1 || ++running_check % 30 == 0) {
+            SceInt32 ids[8];
+            int n = sceAppMgrGetRunningAppIdListForShell(ids, 8);
+            running = n > 0;
+        }
+        int wait = running ? 180 : 60;
         /* check for new/removed apps as soon as home is back, before reloading */
         if (back == 30 && !s_rescanning) start_rescan();
-        if (!s_plugin && !s_reloading && !s_launch_hold && boot_done && back > 60 && !s_rescanning) xmb_reload();
+        if (!s_plugin && !s_reloading && !s_launch_hold && boot_done && back > wait && !s_rescanning) xmb_reload();
         return;
     }
     /* loaded: away from home for ~1/3 s -> give the memory back */
@@ -1352,8 +1363,9 @@ static void frame(void *arg) {
         if (vis != s_last_vis) {
             if (!vis) s_launch_frames = 0;
             xs_log("home visible %d", vis);
-            /* the XMB belongs to the home screen only: off over apps and LiveAreas */
-            if (vis) s_page->Show();
+            /* the XMB belongs to the home screen only: off over apps and LiveAreas.
+             * Shown next frame, after this frame's layout */
+            if (vis) s_show_next = 1;
             else s_page->Hide();
             s_last_vis = vis;
             vis_frames = 0;
@@ -1374,6 +1386,9 @@ static void frame(void *arg) {
         layout_bar();
         layout_items();
         update_background();
+        if (s_show_next && s_page) {
+            if (++s_show_next > 2) s_show_next = 0, s_page->Show();
+        }
     }
 }
 
@@ -1614,6 +1629,7 @@ static void open_page(void) {
         xs_log("xmb_page failed to open");
         return;
     }
+    s_page->Hide(); /* shown once laid out (no icons piled in the middle) */
     static const char *const ids[NCAT] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5", "xmb_cat_6"};
     for (int i = 0; i < NCAT; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
@@ -1807,7 +1823,17 @@ static void xmb_reload(void) {
 
 extern "C" void xs_plugin_load(void) { plugin_load(); }
 
-extern "C" void xs_set_home(void *scene) { s_home = (ui::Widget *)scene; }
+/* SceShell opens its home page at boot, and may open a new one later (after
+ * Adrenaline exits): everything found in the old one is gone with it. */
+extern "C" void xs_set_home(void *scene) {
+    if (s_home && scene != s_home) {
+        xs_log("new home page %p (was %p)", scene, s_home);
+        s_strip = NULL;
+        s_bubbles_hidden = 0; /* hide the new page's bubbles too */
+        s_bubble_root = NULL;
+    }
+    s_home = (ui::Widget *)scene;
+}
 extern "C" void xs_set_statusbar(void *scene) { s_statusbar = (ui::Widget *)scene; }
 
 /* Pages SceShell opens over the home screen (Quick Menu, dialogs...): while
