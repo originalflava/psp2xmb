@@ -26,6 +26,7 @@
 #include <psp2/io/dirent.h>
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/clib.h>
+#include <psp2/kernel/processmgr.h>
 #include <stdarg.h>
 
 #include "png.h"
@@ -109,12 +110,21 @@ static int s_selected = 4; /* Game */
 
 static const wchar_t *const k_cat_names[NCAT] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Network", L"Utilities"};
 
-/* XMB geometry, PS3 proportions (paf coordinates: centre origin, y up).
- * The selected category sits about 30% in from the left and 30% down from
- * the top; its items run down below it, earlier items go above the bar. */
-#define BAR_Y 105.0f
-#define SEL_X -190.0f
-#define STEP_X 150.0f
+/* XMB geometry from the PS3's own (firmware / RPCS3-measured values, as
+ * collected by xmb-web), 1920x1080 scaled to 960x544, in paf coordinates
+ * (centre origin, y up): x' = x/2 - 480, y' = 272 - y * 544/1080. */
+#define PS3_X(x) ((x) * 0.5f - 480.0f)
+#define PS3_Y(y) (272.0f - (y) * (544.0f / 1080.0f))
+#define SEL_X PS3_X(566.0f)            /* CAT_X / ITEM_ICON_X */
+#define BAR_Y PS3_Y(289.0f)            /* CAT_Y: inactive icon centre */
+#define BAR_Y_ACTIVE PS3_Y(279.0f)     /* active icon 10 px higher */
+#define STEP_X (203.0f * 0.5f)         /* CAT_SPACING */
+#define CAT_LABEL_Y PS3_Y(342.0f)
+#define CAT_ICON_PX 96.0f              /* our category plane */
+#define CAT_SCALE_ACTIVE (84.0f / CAT_ICON_PX)   /* CAT_ICON_ACTIVE 168 */
+#define CAT_SCALE_INACTIVE (58.5f / CAT_ICON_PX) /* CAT_ICON_INACTIVE 117 */
+#define CAT_ANIM_MS 250
+#define ITEM_ANIM_MS 200
 
 /* ---------- SceShell widget search ---------- */
 
@@ -162,11 +172,38 @@ static void log_scroller(void) {
 
 static float fabs_(float v) { return v < 0 ? -v : v; }
 
+/* ---------- PS3 motion: time-based slides, easeOutCubic (fast start, no bounce) ---------- */
+static uint64_t now_us(void) { return sceKernelGetProcessTimeWide(); }
+struct Anim {
+    float from, to;
+    uint64_t t0;
+    int ms;
+};
+static float anim_val(const Anim *a) {
+    if (a->ms <= 0) return a->to;
+    float t = (float)(now_us() - a->t0) / (a->ms * 1000.0f);
+    if (t >= 1.0f) return a->to;
+    if (t <= 0.0f) return a->from;
+    float u = 1.0f - t;
+    return a->from + (a->to - a->from) * (1.0f - u * u * u);
+}
+static void anim_go(Anim *a, float to, int ms) {
+    a->from = anim_val(a);
+    a->to = to;
+    a->t0 = now_us();
+    a->ms = ms;
+}
+static void anim_snap(Anim *a, float v) {
+    a->from = a->to = v;
+    a->ms = 0;
+}
+static Anim s_cat_anim = {4.0f, 4.0f, 0, 0}, s_item_anim;
+
 /* ---------- Game: installed apps (ux0:app) ---------- */
 
 #define MAX_APPS 256
-#define ITEM_SLOTS 9 /* 2 above the bar, the selected one, 6 below */
-#define ITEMS_ABOVE 2
+#define ITEM_SLOTS 9 /* 1 above the bar, the selected one, 7 below */
+#define ITEMS_ABOVE 1 /* a 2nd one would sit under the Vita's status bar */
 struct App {
     char id[10];
     char cat;     /* XMB category it is listed under */
@@ -524,11 +561,16 @@ static const char *system_uri(const wchar_t *t) {
 }
 
 #define CAT_GAME 4
-#define ITEM_TEXT_X (SEL_X + 70.0f) /* left edge of the item names */
+#define ITEM_TEXT_X PS3_X(683.0f)  /* left edge of the item names */
 #define ITEM_W 600.0f
-#define ITEM_SEL_Y (BAR_Y - 150.0f) /* selected item, under the category label */
-#define ITEM_STEP 68.0f
-#define ITEM_ABOVE_Y (BAR_Y + 115.0f) /* first item above the bar */
+#define ITEM_SEL_Y PS3_Y(515.0f)        /* ITEM_FOCUS_Y */
+#define ITEM_BELOW1_Y PS3_Y(515.0f + 87.0f + 80.0f) /* + ITEM_ACTIVE_PAD + ITEM_SPACING */
+#define ITEM_STEP (80.0f * 544.0f / 1080.0f) /* ITEM_SPACING */
+#define ITEM_ABOVE_Y PS3_Y(120.0f)      /* item-above-1, above the bar */
+#define ITEM_ICON_PX 80.0f
+#define ITEM_SCALE_ACTIVE (90.0f / ITEM_ICON_PX)    /* ITEM_ICON_ACTIVE 180 */
+#define ITEM_SCALE_INACTIVE (39.0f / ITEM_ICON_PX)  /* ITEM_ICON_SIZE 78 */
+#define ITEM_TEXT_ACTIVE (34.0f / 30.0f)            /* ITEM_TEXT_ACTIVE_SIZE / ITEM_TEXT_SIZE */
 
 static intrusive_ptr<graph::Surface> load_cached(const char *cache_name);
 static void icon_cache_name(int app, char *out, int size);
@@ -696,9 +738,7 @@ static void layout_items(void) {
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
         init = 1;
     }
-    float target = (float)s_item;
-    s_item_scroll += (target - s_item_scroll) * 0.3f;
-    if (fabs_(target - s_item_scroll) < 0.002f) s_item_scroll = target;
+    s_item_scroll = anim_val(&s_item_anim);
     int show = s_list_n[s_selected] > 0;
     static int seen_gen = -1, seen_lists = -1;
     if (seen_gen != s_cache_gen || seen_lists != s_lists_gen) {
@@ -737,22 +777,29 @@ static void layout_items(void) {
             }
             bound[k] = i;
         }
-        /* r: position relative to the selection, animated */
+        /* r: position relative to the selection, animated. PS3 carousel:
+         * selected at ITEM_FOCUS_Y, the next ones below after a bigger gap,
+         * the previous one above the category bar. */
         float r = pos - s_item_scroll;
         float y;
-        if (r >= 0.0f)
-            y = ITEM_SEL_Y - r * ITEM_STEP - (r > 1.0f ? 1.0f : r) * 14.0f;
-        else if (r <= -1.0f)
-            y = ITEM_ABOVE_Y + (-r - 1.0f) * ITEM_STEP;
-        else
-            y = ITEM_SEL_Y + (-r) * (ITEM_ABOVE_Y - ITEM_SEL_Y);
+        if (r >= 1.0f) y = ITEM_BELOW1_Y - (r - 1.0f) * ITEM_STEP;
+        else if (r >= 0.0f) y = ITEM_SEL_Y + (ITEM_BELOW1_Y - ITEM_SEL_Y) * r;
+        else if (r > -1.0f) y = ITEM_SEL_Y + (ITEM_ABOVE_Y - ITEM_SEL_Y) * (-r);
+        else y = ITEM_ABOVE_Y + (-r - 1.0f) * ITEM_STEP;
         float d = r < 0 ? -r : r;
-        if (d > 1.0f) d = 1.0f;
-        float scale = 1.0f - 0.3f * d;
-        float alpha = r < -0.5f ? 0.45f : 1.0f - 0.4f * d;
+        float f = d > 1.0f ? 0.0f : 1.0f - d; /* 1 = selected */
+        float scale = ITEM_SCALE_INACTIVE + (ITEM_SCALE_ACTIVE - ITEM_SCALE_INACTIVE) * f;
+        /* firmware alpha tiers: focus 1, +-1 0.8, +-2 0.5, further 0.3; above the bar 0.48 */
+        float alpha;
+        if (r < 0.0f) alpha = 0.48f + 0.52f * f;
+        else if (d <= 1.0f) alpha = 0.8f + 0.2f * f;
+        else if (d <= 2.0f) alpha = 0.8f - 0.3f * (d - 1.0f);
+        else if (d <= 3.0f) alpha = 0.5f - 0.2f * (d - 2.0f);
+        else alpha = 0.3f;
         if (t) {
-            t->SetPos(ITEM_TEXT_X + ITEM_W / 2 + 40.0f * (1.0f - d), y, 0.0f);
-            t->SetScale(1.0f + 0.15f * (1.0f - d), 1.0f + 0.15f * (1.0f - d), 1.0f);
+            float ts = 1.0f + (ITEM_TEXT_ACTIVE - 1.0f) * f;
+            t->SetPos(ITEM_TEXT_X + ITEM_W / 2, y, 0.0f);
+            t->SetScale(ts, ts, 1.0f);
             t->SetColor(1.0f, 1.0f, 1.0f, alpha);
         }
         if (ic) {
@@ -845,8 +892,8 @@ static void load_state(void) {
     if (c < 0 || c >= NCAT) return;
     s_selected = c;
     s_item = it < s_list_n[c] ? it : 0;
-    s_item_scroll = (float)s_item;
-    s_scroll = (float)c;
+    anim_snap(&s_item_anim, (float)s_item);
+    anim_snap(&s_cat_anim, (float)c);
     set_label();
 }
 
@@ -858,7 +905,7 @@ static void mark_played(int app) {
     build_lists();
     for (int i = 0; i < s_list_n[s_selected]; i++)
         if (s_list[s_selected][i] == app) s_item = i;
-    s_item_scroll = (float)s_item;
+    anim_snap(&s_item_anim, (float)s_item);
 }
 
 static void launch_selected(void) {
@@ -883,22 +930,23 @@ static void set_label(void) {
  * on the PSP. */
 static void layout_bar(void) {
     static float drawn = -1.0f; /* position last applied to the widgets */
-    s_scroll += (s_selected - s_scroll) * 0.25f;
-    if (fabs_(s_selected - s_scroll) < 0.002f) s_scroll = (float)s_selected;
+    s_scroll = anim_val(&s_cat_anim);
     if (s_scroll == drawn) return; /* nothing moved: leave the widgets alone */
     drawn = s_scroll;
     for (int i = 0; i < NCAT; i++) {
         if (!s_cat[i]) continue;
         float d = fabs_(i - s_scroll);
-        if (d > 1.0f) d = 1.0f;
-        float scale = 1.0f - 0.28f * d;
-        float x = SEL_X + (i - s_scroll) * STEP_X;
-        s_cat[i]->SetPos(x, BAR_Y, 0.0f);
+        float f = d > 1.0f ? 0.0f : 1.0f - d; /* 1 = selected */
+        float scale = CAT_SCALE_INACTIVE + (CAT_SCALE_ACTIVE - CAT_SCALE_INACTIVE) * f;
+        float y = BAR_Y + (BAR_Y_ACTIVE - BAR_Y) * f;
+        /* firmware alpha tiers: active 1, within 2 0.9, further 0.25 */
+        float alpha = d <= 1.0f ? 0.9f + 0.1f * f : d <= 2.0f ? 0.9f : d <= 3.0f ? 0.9f - 0.65f * (d - 2.0f) : 0.25f;
+        s_cat[i]->SetPos(SEL_X + (i - s_scroll) * STEP_X, y, 0.0f);
         s_cat[i]->SetScale(scale, scale, 1.0f);
-        s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, 1.0f - 0.45f * d);
+        s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, alpha);
     }
-    if (s_label) s_label->SetPos(SEL_X, BAR_Y - 74.0f, 0.0f);
-    if (s_label_shadow) s_label_shadow->SetPos(SEL_X + 2.0f, BAR_Y - 76.0f, 0.0f);
+    if (s_label) s_label->SetPos(SEL_X, CAT_LABEL_Y, 0.0f);
+    if (s_label_shadow) s_label_shadow->SetPos(SEL_X + 1.5f, CAT_LABEL_Y - 1.5f, 0.0f);
 }
 
 /* ---------- PS3-style background: the selected game's pic0 ---------- */
@@ -1058,7 +1106,7 @@ static void opt_apply(void) {
     build_lists();
     s_item = s_item_cat[s_selected];
     if (s_item >= s_list_n[s_selected]) s_item = s_list_n[s_selected] ? s_list_n[s_selected] - 1 : 0;
-    s_item_scroll = (float)s_item;
+    anim_snap(&s_item_anim, (float)s_item);
     xs_log("moved %s to %d", s_apps[app].id, to);
     opt_close();
 }
@@ -1066,7 +1114,8 @@ static void opt_apply(void) {
 /* D-pad with key repeat when held; X launches. */
 static void handle_input(void) {
     static unsigned held, old_buttons;
-    static int hold_frames;
+    static uint64_t next_repeat;
+    static int repeat_ms;
     SceCtrlData pad;
     sce_paf_memset(&pad, 0, sizeof pad);
     sceCtrlPeekBufferPositive(0, &pad, 1);
@@ -1096,16 +1145,22 @@ static void handle_input(void) {
         int it = s_item + ((pressed & SCE_CTRL_RTRIGGER) ? 5 : -5);
         if (it < 0) it = 0;
         if (it > n - 1) it = n > 0 ? n - 1 : 0;
-        if (it != s_item) s_item = it, s_rest_frames = 0;
+        if (it != s_item) s_item = it, s_rest_frames = 0, anim_go(&s_item_anim, (float)it, ITEM_ANIM_MS);
         return;
     }
     unsigned dir = pad.buttons & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN);
+    /* PS3 key repeat: 300 ms, then 200 ms, faster by 1.4x each time, down to 50 ms */
     int move = 0;
+    uint64_t t = now_us();
     if (dir && dir != held) {
         move = 1;
-        hold_frames = 0;
-    } else if (dir && ++hold_frames > 18 && hold_frames % 4 == 0) {
+        next_repeat = t + 300000;
+        repeat_ms = 200;
+    } else if (dir && t >= next_repeat) {
         move = 1;
+        next_repeat = t + (uint64_t)repeat_ms * 1000;
+        repeat_ms = (int)(repeat_ms / 1.4f);
+        if (repeat_ms < 50) repeat_ms = 50;
     }
     held = dir;
     if (!move) {
@@ -1119,13 +1174,15 @@ static void handle_input(void) {
         s_item_cat[s_selected] = s_item;
         s_selected = sel;
         s_item = s_item_cat[sel];
-        s_item_scroll = (float)s_item;
+        anim_snap(&s_item_anim, (float)s_item);
+        anim_go(&s_cat_anim, (float)sel, CAT_ANIM_MS);
         save_state();
         set_label();
     } else {
         int it = s_item + ((dir & SCE_CTRL_DOWN) ? 1 : -1);
         if (it < 0 || it >= s_list_n[s_selected]) return;
         s_item = it;
+        anim_go(&s_item_anim, (float)it, ITEM_ANIM_MS);
     }
 }
 
@@ -1245,7 +1302,7 @@ static void frame(void *arg) {
                 s_item = 0;
                 for (int i = 0; i < s_list_n[s_selected]; i++)
                     if (sceClibStrcmp(s_apps[s_list[s_selected][i]].id, keep) == 0) s_item = i;
-                s_item_scroll = (float)s_item;
+                anim_snap(&s_item_anim, (float)s_item);
                 s_cache_done = 0;
                 start_cache_thread();
                 xs_log("apps changed: list refreshed");
@@ -1515,7 +1572,7 @@ static void open_page(void) {
     for (int i = 0; i < NCAT; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
     s_label_shadow = (ui::Text *)s_page->FindChild("xmb_cat_label_shadow");
-    s_scroll = (float)s_selected;
+    anim_snap(&s_cat_anim, (float)s_selected);
     s_opt_bg = s_page->FindChild("xmb_opt_bg");
     s_opt_title = (ui::Text *)s_page->FindChild("xmb_opt_title");
     for (int k = 0; k < OPT_ROWS; k++) {
