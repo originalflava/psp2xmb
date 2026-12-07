@@ -96,6 +96,16 @@
         <text style="xmb_style_label" id="xmb_cat_label">
           <layout_hint size="300, 40" />
         </text>
+        <!-- C3: open folder breadcrumb (its texture is shared by every folder row) -->
+        <plane style="xmb_style_icon" texture="tex_folder" id="xmb_crumb_icon">
+          <layout_hint size="64, 64" />
+        </plane>
+        <text style="xmb_style_label" id="xmb_crumb">
+          <layout_hint size="200, 32" />
+        </text>
+        <text style="xmb_style_label" id="xmb_chevron">
+          <layout_hint size="40, 40" />
+        </text>
         <!-- C1: date and time, top right -->
         <text style="xmb_style_clock" id="xmb_clock">
           <layout_hint size="280, 28" />
@@ -176,6 +186,7 @@
     <texture src="texture/cat_network.png" type="texture/png" id="tex_cat_network" />
     <texture src="texture/cat_utilities.png" type="texture/png" id="tex_cat_utilities" />
     <texture src="texture/cat_emulators.png" type="texture/png" id="tex_cat_emulators" />
+    <texture src="texture/folder.png" type="texture/png" id="tex_folder" />
   </texturetable>
   <filetable />
 </resource>

@@ -238,6 +238,8 @@ static void anim_snap(Anim *a, float v) {
     a->t = now_us();
 }
 static Anim s_cat_anim = {4.0f, 0.0f, 4.0f, 0, 0.0f}, s_item_anim;
+static Anim s_fold_anim; /* 0 = category list, 1 = a folder open */
+#define FOLD_ANIM_MS 250
 /* C2: 0..1 while the Options panel is open: dims the background and fades
  * everything but the selected item, category and the panel itself */
 static float s_dim;
@@ -268,6 +270,25 @@ static short *s_list[NCAT];    /* per category: app indices, sorted by title */
 static int s_list_n[NCAT];
 static int s_item_cat[NCAT];   /* remembered selection per category */
 static int s_lists_gen;        /* bumped whenever the lists are rebuilt */
+/* ---------- custom folders ----------
+ * Folder k (slot 0..15) has id k+1; id 0 = in no folder. Kept in state.txt
+ * by title ID, so they survive reboots and reinstalls. 784 bytes resident.
+ * s_folder_id is indexed like s_apps: anything that rebuilds s_apps must
+ * call load_state() again (it reads the assignments by title ID). */
+#define MAX_FOLDERS 16
+#define FOLDER_NAME 32
+static uint8_t s_folder_id[MAX_APPS];
+static uint8_t s_folder_cat[MAX_FOLDERS];
+static char s_folder_name[MAX_FOLDERS][FOLDER_NAME]; /* "" = slot unused */
+
+static int folder_exists(int id) { return id >= 1 && id <= MAX_FOLDERS && s_folder_name[id - 1][0]; }
+
+/* list entries >= MAX_APPS are folders: ENTRY_FOLDER(id) */
+#define ENTRY_FOLDER(id) (MAX_APPS + (id))
+static int s_open_folder;      /* folder shown instead of the category list, 0 = none */
+static int s_folder_ret;       /* category list position to return to */
+static short *s_flist;         /* the open folder's apps (heap, like s_list) */
+static int s_flist_n;
 static ui::Text *s_items[ITEM_SLOTS];
 static ui::Widget *s_item_icons[ITEM_SLOTS];
 static float s_item_scroll;
@@ -598,14 +619,31 @@ static void dump_apps(void) {
 }
 
 /* per-category lists: last played first, then by title */
+static void rebuild_flist(void) {
+    s_flist_n = 0;
+    if (!s_open_folder) return;
+    if (!s_flist) s_flist = (short *)sce_paf_malloc(sizeof(short) * MAX_APPS);
+    if (!s_flist) return;
+    for (int i = 0; i < s_app_count; i++) {
+        if (s_folder_id[i] != s_open_folder || s_apps[i].hidden) continue;
+        int j = s_flist_n++;
+        while (j > 0 && app_before(i, s_flist[j - 1])) {
+            s_flist[j] = s_flist[j - 1];
+            j--;
+        }
+        s_flist[j] = (short)i;
+    }
+}
+
 static void build_lists(void) {
     for (int c = 0; c < NCAT; c++) {
-        if (!s_list[c]) s_list[c] = (short *)sce_paf_malloc(sizeof(short) * MAX_APPS);
+        if (!s_list[c]) s_list[c] = (short *)sce_paf_malloc(sizeof(short) * (MAX_APPS + MAX_FOLDERS));
         s_list_n[c] = 0;
     }
     for (int i = 0; i < s_app_count; i++) {
         int c = s_apps[i].cat;
         if (c < 0 || c >= NCAT || !s_list[c] || s_apps[i].hidden) continue;
+        if (folder_exists(s_folder_id[i])) continue; /* listed inside its folder */
         int j = s_list_n[c]++;
         while (j > 0 && app_before(i, s_list[c][j - 1])) {
             s_list[c][j] = s_list[c][j - 1];
@@ -613,6 +651,19 @@ static void build_lists(void) {
         }
         s_list[c][j] = (short)i;
     }
+    /* folders first, in slot order */
+    for (int c = 0; c < NCAT; c++) {
+        if (!s_list[c]) continue;
+        int nf = 0;
+        for (int k = 0; k < MAX_FOLDERS; k++) nf += s_folder_name[k][0] && s_folder_cat[k] == c;
+        if (!nf) continue;
+        for (int j = s_list_n[c] - 1; j >= 0; j--) s_list[c][j + nf] = s_list[c][j];
+        int f = 0;
+        for (int k = 0; k < MAX_FOLDERS; k++)
+            if (s_folder_name[k][0] && s_folder_cat[k] == c) s_list[c][f++] = (short)ENTRY_FOLDER(k + 1);
+        s_list_n[c] += nf;
+    }
+    rebuild_flist();
     s_lists_gen++;
     for (int c = 0; c < NCAT; c++) {
         if (s_item_cat[c] >= s_list_n[c]) s_item_cat[c] = s_list_n[c] ? s_list_n[c] - 1 : 0;
@@ -650,7 +701,21 @@ static void scan_apps(void) {
 }
 
 /* app shown at position pos of the current category, or -1 */
-static int cur_app(int pos) { return pos >= 0 && pos < s_list_n[s_selected] && s_list[s_selected] ? s_list[s_selected][pos] : -1; }
+static short *view_list(void) { return s_open_folder ? s_flist : s_list[s_selected]; }
+static int view_n(void) { return s_open_folder ? s_flist_n : s_list_n[s_selected]; }
+/* raw entry (app index or ENTRY_FOLDER) at pos of the list on screen, or -1 */
+static int cur_entry(int pos) {
+    short *l = view_list();
+    return l && pos >= 0 && pos < view_n() ? l[pos] : -1;
+}
+static int cur_app(int pos) {
+    int e = cur_entry(pos);
+    return e >= MAX_APPS ? -1 : e;
+}
+static int cur_folder(int pos) { /* folder id at pos, or 0 */
+    int e = cur_entry(pos);
+    return e >= MAX_APPS ? e - MAX_APPS : 0;
+}
 
 /* Retail games' own sce_sys files are encrypted: LiveArea's plain copy in
  * ur0:appmeta comes first (as VitaXMB does), then the app's own folder. */
@@ -813,9 +878,10 @@ static graph::Surface *bubble_icon(int app) {
 /* how far an app is from the selection, in rows of the current list */
 static int icon_distance(int app) {
     if (app < 0) return 1 << 30;
-    int n = s_list_n[s_selected];
-    for (int i = 0; i < n; i++)
-        if (s_list[s_selected][i] == app) return i > s_item ? i - s_item : s_item - i;
+    int n = view_n();
+    short *l = view_list();
+    for (int i = 0; l && i < n; i++)
+        if (l[i] == app) return i > s_item ? i - s_item : s_item - i;
     return 1 << 29; /* other category */
 }
 
@@ -867,13 +933,17 @@ static graph::Surface *app_icon(int app) {
 
 
 static int s_layout_gen; /* bumped when the page is opened again: redraw everything */
+static intrusive_ptr<graph::Surface> *s_folder_tex; /* the RCO folder texture, shared by every folder row */
+static ui::Text *s_crumb, *s_chevron; /* open folder's name, and "<" */
+static ui::Widget *s_crumb_icon;
 static void layout_items(void) {
     static int bound[ITEM_SLOTS];
     static int init, gen = -1;
     if (gen != s_layout_gen) gen = s_layout_gen, init = 0;
     static float drawn = -1.0f;
     static int drawn_cat = -1;
-    static float drawn_dim = -1.0f;
+    static float drawn_dim = -1.0f, drawn_fa = -1.0f;
+    static int drawn_open = -1;
     if (!init) {
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
         init = 1;
@@ -881,7 +951,13 @@ static void layout_items(void) {
         drawn_cat = -1;
     }
     s_item_scroll = anim_val(&s_item_anim);
-    int show = s_list_n[s_selected] > 0;
+    float fa = anim_val(&s_fold_anim);
+    int show = view_n() > 0;
+    if (drawn_open != s_open_folder) { /* other list: rebind every slot */
+        drawn_open = s_open_folder;
+        for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
+        drawn = -1.0f;
+    }
     static int seen_gen = -1, seen_lists = -1;
     if (seen_gen != s_cache_gen || seen_lists != s_lists_gen) {
         seen_gen = s_cache_gen;
@@ -892,16 +968,20 @@ static void layout_items(void) {
     if (drawn_cat != s_selected) {
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
     }
-    if (drawn == s_item_scroll && drawn_cat == s_selected && drawn_dim == s_dim) return;
+    if (drawn == s_item_scroll && drawn_cat == s_selected && drawn_dim == s_dim && drawn_fa == fa) return;
     drawn = s_item_scroll;
     drawn_dim = s_dim;
+    drawn_fa = fa;
+    /* opening a folder slides its apps in from the right, closing slides the
+     * category list back in from the left */
+    float xo = s_open_folder ? 125.0f * (1.0f - fa) : -125.0f * fa;
     drawn_cat = s_selected;
 
     for (int k = 0; k < ITEM_SLOTS; k++) {
         ui::Text *t = s_items[k];
         ui::Widget *ic = s_item_icons[k];
         int pos = s_item - ITEMS_ABOVE + k;
-        int i = show ? cur_app(pos) : -1;
+        int i = show ? cur_entry(pos) : -1;
         int valid = i >= 0;
         if (!valid) {
             if (bound[k] != -1) {
@@ -912,11 +992,27 @@ static void layout_items(void) {
             continue;
         }
         if (bound[k] != i) {
-            if (t) t->SetString(paf::wstring(s_apps[i].title));
-            graph::Surface *surf = ic ? app_icon(i) : NULL;
-            if (ic && surf) {
-                intrusive_ptr<graph::Surface> p(surf, true);
-                ic->SetTexture(p);
+            if (i >= MAX_APPS) { /* a folder: its name, the shared RCO folder texture */
+                wchar_t w[FOLDER_NAME];
+                const char *n = s_folder_name[i - MAX_APPS - 1];
+                int q = 0;
+                for (; n[q] && q < FOLDER_NAME - 1; q++) w[q] = (wchar_t)(unsigned char)n[q];
+                w[q] = 0;
+                if (t) t->SetString(paf::wstring(w));
+                if (s_folder_tex && !s_folder_tex->get() && s_crumb_icon) s_crumb_icon->GetTexture(*s_folder_tex); /* loaded late? */
+                if (ic && s_folder_tex && s_folder_tex->get()) ic->SetTexture(*s_folder_tex);
+                else if (ic && s_cat[s_selected]) { /* no folder art: the category's icon, never a stale game icon */
+                    intrusive_ptr<graph::Surface> c;
+                    s_cat[s_selected]->GetTexture(c);
+                    if (c.get()) ic->SetTexture(c);
+                }
+            } else {
+                if (t) t->SetString(paf::wstring(s_apps[i].title));
+                graph::Surface *surf = ic ? app_icon(i) : NULL;
+                if (ic && surf) {
+                    intrusive_ptr<graph::Surface> p(surf, true);
+                    ic->SetTexture(p);
+                }
             }
             bound[k] = i;
         }
@@ -943,12 +1039,12 @@ static void layout_items(void) {
         if (t) {
             float ts = 1.0f + (ITEM_TEXT_ACTIVE - 1.0f) * f;
             /* scaling is about the widget's centre: keep the left edge put */
-            t->SetPos(snapf(ITEM_TEXT_X + ITEM_W / 2 * ts), snapf(y), 0.0f);
+            t->SetPos(snapf(ITEM_TEXT_X + ITEM_W / 2 * ts + xo), snapf(y), 0.0f);
             t->SetScale(ts, ts, 1.0f);
             t->SetColor(1.0f, 1.0f, 1.0f, alpha);
         }
         if (ic) {
-            ic->SetPos(SEL_X, y, 0.0f);
+            ic->SetPos(SEL_X + xo, y, 0.0f);
             ic->SetScale(scale, scale, 1.0f);
             ic->SetColor(1.0f, 1.0f, 1.0f, alpha);
         }
@@ -1024,19 +1120,6 @@ static void set_label(void);
 static int s_state_dirty;
 static uint64_t s_state_t; /* time of the last move */
 #define STATE_FLUSH_US 1500000
-/* ---------- custom folders (state only; the Triangle menu and the folder
- * view come later) ----------
- * Folder k (slot 0..15) has id k+1; id 0 = in no folder. Kept in state.txt
- * by title ID, so they survive reboots and reinstalls. 784 bytes resident.
- * s_folder_id is indexed like s_apps: anything that rebuilds s_apps must
- * call load_state() again (it reads the assignments by title ID). */
-#define MAX_FOLDERS 16
-#define FOLDER_NAME 32
-static uint8_t s_folder_id[MAX_APPS];
-static uint8_t s_folder_cat[MAX_FOLDERS];
-static char s_folder_name[MAX_FOLDERS][FOLDER_NAME]; /* "" = slot unused */
-
-static int folder_exists(int id) { return id >= 1 && id <= MAX_FOLDERS && s_folder_name[id - 1][0]; }
 
 /* state.txt:
  *   "<category> <item>"            (first line, as before)
@@ -1046,7 +1129,7 @@ static void save_state(void) {
     s_state_dirty = 0;
     Scratch s(8192);
     if (!s.p) return;
-    int n = sceClibSnprintf(s.p, s.n, "%d %d\n", s_selected, s_item);
+    int n = sceClibSnprintf(s.p, s.n, "%d %d\n", s_selected, s_open_folder ? s_folder_ret : s_item);
     for (int k = 0; k < MAX_FOLDERS; k++)
         if (s_folder_name[k][0] && n + FOLDER_NAME + 16 < s.n)
             n += sceClibSnprintf(s.p + n, s.n - n, "F %d %d %s\n", k + 1, s_folder_cat[k], s_folder_name[k]);
@@ -1100,6 +1183,7 @@ static void load_state(void) {
     /* assignments to folders that don't exist are dropped */
     for (int i = 0; i < s_app_count; i++)
         if (s_folder_id[i] && !folder_exists(s_folder_id[i])) s_folder_id[i] = 0;
+    build_lists(); /* folders on top, their apps out of the category lists */
     /* the cursor (first line), as before */
     if (c < 0 || c >= NCAT) return;
     if (!s_start_last) c = 4, it = 0; /* Game, most recently played on top */
@@ -1173,13 +1257,52 @@ static void mark_played(int app) {
     s_apps[app].played = ++s_played_max;
     save_played();
     build_lists();
-    for (int i = 0; i < s_list_n[s_selected]; i++)
-        if (s_list[s_selected][i] == app) s_item = i;
+    short *l = view_list();
+    for (int i = 0; l && i < view_n(); i++)
+        if (l[i] == app) s_item = i;
     anim_snap(&s_item_anim, (float)s_item);
+}
+
+static void folder_open(int id) {
+    if (!folder_exists(id) || s_open_folder) return;
+    s_folder_ret = s_item;
+    s_open_folder = id;
+    rebuild_flist();
+    s_item = 0;
+    anim_snap(&s_item_anim, 0.0f);
+    anim_go(&s_fold_anim, 1.0f, FOLD_ANIM_MS);
+    if (s_crumb) {
+        wchar_t w[FOLDER_NAME];
+        const char *n = s_folder_name[id - 1];
+        int q = 0;
+        for (; n[q] && q < FOLDER_NAME - 1; q++) w[q] = (wchar_t)(unsigned char)n[q];
+        w[q] = 0;
+        s_crumb->SetString(paf::wstring(w));
+    }
+    xs_log("folder %d open (%d apps)", id, s_flist_n);
+}
+
+static void folder_close(void) {
+    if (!s_open_folder) return;
+    int id = s_open_folder;
+    s_open_folder = 0;
+    s_flist_n = 0;
+    /* back on the folder's own row */
+    s_item = s_folder_ret;
+    for (int i = 0; i < s_list_n[s_selected]; i++)
+        if (s_list[s_selected][i] == ENTRY_FOLDER(id)) s_item = i;
+    if (s_item >= s_list_n[s_selected]) s_item = s_list_n[s_selected] ? s_list_n[s_selected] - 1 : 0;
+    anim_snap(&s_item_anim, (float)s_item);
+    anim_go(&s_fold_anim, 0.0f, FOLD_ANIM_MS);
 }
 
 static int s_la_app = -1; /* app whose LiveArea the XMB opened */
 static void launch_selected(void) {
+    int f = cur_folder(s_item);
+    if (f) {
+        folder_open(f);
+        return;
+    }
     int app = cur_app(s_item);
     if (app < 0) return;
     s_la_app = s_apps[app].system ? -1 : app;
@@ -1203,10 +1326,12 @@ static void layout_bar(void) {
     static int gen = -1;
     if (gen != s_layout_gen) gen = s_layout_gen, drawn = -1.0f;
     s_scroll = anim_val(&s_cat_anim);
-    static float drawn_dim = -1.0f;
-    if (s_scroll == drawn && s_dim == drawn_dim) return; /* nothing moved: leave the widgets alone */
+    static float drawn_dim = -1.0f, drawn_fa = -1.0f;
+    float fa = anim_val(&s_fold_anim);
+    if (s_scroll == drawn && s_dim == drawn_dim && fa == drawn_fa) return; /* nothing moved: leave the widgets alone */
     drawn = s_scroll;
     drawn_dim = s_dim;
+    drawn_fa = fa;
     for (int i = 0; i < NCAT; i++) {
         if (!s_cat[i]) continue;
         if (s_cat_hidden[i]) {
@@ -1220,12 +1345,18 @@ static void layout_bar(void) {
         float y = BAR_Y + (BAR_Y_ACTIVE - BAR_Y) * f;
         /* firmware alpha tiers: active 1, within 2 0.9, further 0.25 */
         float alpha = d <= 1.0f ? 0.9f + 0.1f * f : d <= 2.0f ? 0.9f : d <= 3.0f ? 0.9f - 0.65f * (d - 2.0f) : 0.25f;
-        if (i != s_selected) alpha *= 1.0f - DIM_FADE * s_dim;
-        s_cat[i]->SetPos(SEL_X + (vi - s_scroll) * STEP_X, y, 0.0f);
+        if (i != s_selected) alpha *= (1.0f - DIM_FADE * s_dim) * (1.0f - fa);
+        float fx = 0.0f; /* in a folder: the category steps 128 px left, 0.83x */
+        if (i == s_selected) fx = -128.0f * fa, scale *= 1.0f - 0.17f * fa;
+        s_cat[i]->SetPos(SEL_X + (vi - s_scroll) * STEP_X + fx, y, 0.0f);
         s_cat[i]->SetScale(scale, scale, 1.0f);
         s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, alpha);
     }
-    if (s_label) s_label->SetPos(snapf(SEL_X), snapf(CAT_LABEL_Y), 0.0f);
+    if (s_label) s_label->SetPos(snapf(SEL_X), snapf(CAT_LABEL_Y), 0.0f), s_label->SetColor(1.0f, 1.0f, 1.0f, 1.0f - fa);
+    /* breadcrumb: the open folder at screen (158, 258), "<" at x 215 */
+    if (s_crumb_icon) s_crumb_icon->SetPos(158.0f - 480.0f, 272.0f - 258.0f, 0.0f), s_crumb_icon->SetColor(1.0f, 1.0f, 1.0f, fa);
+    if (s_crumb) s_crumb->SetPos(158.0f - 480.0f, 272.0f - 258.0f - 44.0f, 0.0f), s_crumb->SetColor(1.0f, 1.0f, 1.0f, fa);
+    if (s_chevron) s_chevron->SetPos(215.0f - 480.0f, 272.0f - 258.0f, 0.0f), s_chevron->SetColor(1.0f, 1.0f, 1.0f, 0.8f * fa);
 }
 
 /* ---------- PS3-style background: the selected game's pic0 ---------- */
@@ -1348,7 +1479,41 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
 /* ---------- the side panel: Options (Triangle) and XMB Settings ----------
  * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
-enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN };
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER };
+/* OPT_MENU rows depend on what Triangle was pressed on */
+enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER };
+static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
+static int menu_actions(int *a) {
+    int n = 0;
+    if (s_opt_folder) a[n++] = A_OPEN, a[n++] = A_RENAME, a[n++] = A_NEW_FOLDER, a[n++] = A_DEL_FOLDER;
+    else if (s_open_folder) a[n++] = A_START, a[n++] = A_INFO, a[n++] = A_OUT_FOLDER, a[n++] = A_HIDE;
+    else a[n++] = A_START, a[n++] = A_INFO, a[n++] = A_MOVE, a[n++] = A_TO_FOLDER, a[n++] = A_HIDE;
+    return n;
+}
+static const wchar_t *const k_action_names[] = {L"Start", L"Information", L"Move to...", L"Move to Folder...", L"Remove from Folder",
+                                                L"Hide", L"Open", L"Rename", L"Create Folder", L"Delete Folder"};
+/* OPT_FOLDER rows: "Create Folder", then this category's folders */
+static int folder_at(int k) {
+    for (int i = 0; i < MAX_FOLDERS; i++)
+        if (s_folder_name[i][0] && s_folder_cat[i] == s_selected && k-- == 0) return i + 1;
+    return 0;
+}
+static int folders_in_cat(void) {
+    int n = 0;
+    for (int i = 0; i < MAX_FOLDERS; i++) n += s_folder_name[i][0] && s_folder_cat[i] == s_selected;
+    return n;
+}
+/* Rename cycles the preset names: "Folder N", Games, Homebrew, PSP / PS1, Favorites */
+static void folder_cycle_name(int id) {
+    static const char *const presets[] = {"Games", "Homebrew", "PSP / PS1", "Favorites"};
+    char deflt[16];
+    sceClibSnprintf(deflt, sizeof deflt, "Folder %d", id);
+    const char *cur = s_folder_name[id - 1];
+    int at = -1; /* -1 = "Folder N" or anything else */
+    for (int i = 0; i < 4; i++)
+        if (!sceClibStrncmp(cur, presets[i], FOLDER_NAME)) at = i;
+    folder_rename(id, at + 1 < 4 ? presets[at + 1] : deflt);
+}
 static int s_opt_mode, s_opt_top; /* s_opt_top: first row shown (scrolling lists) */
 
 /* (s_cat_hidden: declared with the category bar) */
@@ -1393,7 +1558,11 @@ static const int k_cfg_cats[6] = {1, 2, 3, 5, 6, 7};
 
 static int opt_count(void) {
     switch (s_opt_mode) {
-    case OPT_MENU: return 4;
+    case OPT_MENU: {
+        int a[8];
+        return menu_actions(a);
+    }
+    case OPT_FOLDER: return 1 + folders_in_cat();
     case OPT_INFO: return 4;
     case OPT_MOVE: return NCAT;
     case OPT_CFG: return CFG_ROWS;
@@ -1407,10 +1576,18 @@ static void opt_line(int r, wchar_t *line) {
     const App *a = s_opt_app >= 0 ? &s_apps[s_opt_app] : NULL;
     switch (s_opt_mode) {
     case OPT_MENU: {
-        static const wchar_t *const k[4] = {L"Start", L"Information", L"Move to...", L"Hide"};
-        w_copy(line, 64, k[r]);
+        int acts[8], n = menu_actions(acts);
+        if (r < n) w_copy(line, 64, k_action_names[acts[r]]);
         break;
     }
+    case OPT_FOLDER:
+        if (r == 0) w_copy(line, 64, L"Create Folder");
+        else {
+            int id = folder_at(r - 1);
+            line[0] = 0;
+            if (id) w_cat_ascii(line, 64, s_folder_name[id - 1]);
+        }
+        break;
     case OPT_INFO:
         if (!a) break;
         if (r == 0) w_copy(line, 64, a->title);
@@ -1452,7 +1629,7 @@ static void opt_draw(void) {
         s_opt_bg->SetColor(0.0f, 0.0f, 0.0f, 0.75f * a); /* SetColor replaces the style colour */
     }
     if (s_opt_title) {
-        static const wchar_t *const titles[5] = {L"Options", L"Information", L"Move to", L"XMB Settings", L"Hidden apps"};
+        static const wchar_t *const titles[6] = {L"Options", L"Information", L"Move to", L"XMB Settings", L"Hidden apps", L"Move to Folder"};
         s_opt_title->SetPos(480.0f - 190.0f, 200.0f, 0.0f);
         s_opt_title->SetColor(1.0f, 1.0f, 1.0f, a * 0.7f);
         s_opt_title->SetString(paf::wstring(titles[s_opt_mode]));
@@ -1486,14 +1663,16 @@ static void opt_set_mode(int m) {
 }
 
 static void opt_open(void) {
+    s_opt_folder = cur_folder(s_item);
     s_opt_app = cur_app(s_item);
-    if (s_opt_app < 0 || s_apps[s_opt_app].system == 2) return; /* XMB Settings has no Options */
+    if (!s_opt_folder && (s_opt_app < 0 || s_apps[s_opt_app].system == 2)) return; /* XMB Settings has no Options */
     s_opt_open = 1;
     opt_set_mode(OPT_MENU);
 }
 
 static void cfg_open(void) {
     s_opt_app = -1;
+    s_opt_folder = 0;
     s_opt_open = 1;
     opt_set_mode(OPT_CFG);
 }
@@ -1505,10 +1684,12 @@ static void opt_close(void) {
 
 /* after a change to the lists: keep the cursor in range */
 static void lists_changed(void) {
-    s_item_cat[s_selected] = s_item;
+    if (s_open_folder && !folder_exists(s_open_folder)) s_open_folder = 0, anim_snap(&s_fold_anim, 0.0f);
+    if (!s_open_folder) s_item_cat[s_selected] = s_item;
     build_lists();
-    s_item = s_item_cat[s_selected];
-    if (s_item >= s_list_n[s_selected]) s_item = s_list_n[s_selected] ? s_list_n[s_selected] - 1 : 0;
+    if (!s_open_folder) s_item = s_item_cat[s_selected];
+    int vn = view_n();
+    if (s_item >= vn) s_item = vn ? vn - 1 : 0;
     anim_snap(&s_item_anim, (float)s_item);
     dump_apps();
 }
@@ -1516,24 +1697,67 @@ static void lists_changed(void) {
 static void opt_apply(void) {
     int app = s_opt_app, r = s_opt_sel;
     switch (s_opt_mode) {
-    case OPT_MENU:
-        if (r == 0) { /* Start */
+    case OPT_MENU: {
+        int acts[8], n = menu_actions(acts), f = s_opt_folder;
+        if (r >= n) return;
+        switch (acts[r]) {
+        case A_START:
             opt_close();
             mark_played(app);
             save_state();
             launch_app(app, 1);
-        } else if (r == 1) {
-            opt_set_mode(OPT_INFO);
-        } else if (r == 2) {
-            opt_set_mode(OPT_MOVE);
-        } else { /* Hide */
+            break;
+        case A_INFO: opt_set_mode(OPT_INFO); break;
+        case A_MOVE: opt_set_mode(OPT_MOVE); break;
+        case A_TO_FOLDER: opt_set_mode(OPT_FOLDER); break;
+        case A_OUT_FOLDER:
+            folder_assign(app, 0);
+            lists_changed();
+            xs_log("%s out of its folder", s_apps[app].id);
+            opt_close();
+            break;
+        case A_HIDE:
             s_apps[app].hidden = 1;
             save_user_cats();
             lists_changed();
             xs_log("hid %s", s_apps[app].id);
             opt_close();
+            break;
+        case A_OPEN:
+            opt_close();
+            folder_open(f);
+            break;
+        case A_RENAME:
+            folder_cycle_name(f);
+            lists_changed(); /* the row shows the new name */
+            opt_draw();
+            break;
+        case A_NEW_FOLDER: {
+            int id = folder_create(s_selected, NULL);
+            xs_log("folder %d created", id);
+            lists_changed();
+            opt_close();
+            break;
+        }
+        case A_DEL_FOLDER:
+            folder_delete(f);
+            xs_log("folder %d deleted", f);
+            lists_changed();
+            opt_close();
+            break;
         }
         return;
+    }
+    case OPT_FOLDER: {
+        int id = r == 0 ? folder_create(s_selected, NULL) : folder_at(r - 1);
+        if (id && app >= 0) {
+            folder_assign(app, id);
+            lists_changed();
+            xs_log("%s into folder %d", s_apps[app].id, id);
+        }
+        opt_close();
+        return;
+    }
     case OPT_INFO:
         opt_set_mode(OPT_MENU);
         return;
@@ -1580,8 +1804,8 @@ static void opt_apply(void) {
 
 /* Circle: back one level, or close */
 static void opt_back(void) {
-    if (s_opt_mode == OPT_INFO || s_opt_mode == OPT_MOVE) {
-        int m = s_opt_mode == OPT_MOVE ? 2 : 1;
+    if (s_opt_mode == OPT_INFO || s_opt_mode == OPT_MOVE || s_opt_mode == OPT_FOLDER) {
+        int m = s_opt_mode == OPT_MOVE ? 2 : s_opt_mode == OPT_FOLDER ? 3 : 1;
         opt_set_mode(OPT_MENU);
         s_opt_sel = m;
         opt_draw();
@@ -1619,9 +1843,13 @@ static void handle_input(void) {
         return;
     }
     if (pressed & s_btn_ok) launch_selected();
+    if (pressed & s_btn_back && s_open_folder) {
+        folder_close();
+        return;
+    }
 
     if (pressed & (SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER)) {
-        int n = s_list_n[s_selected];
+        int n = view_n();
         int it = s_item + ((pressed & SCE_CTRL_RTRIGGER) ? 5 : -5);
         if (it < 0) it = 0;
         if (it > n - 1) it = n > 0 ? n - 1 : 0;
@@ -1671,6 +1899,10 @@ static void handle_input(void) {
     }
     s_rest_frames = 0;
     s_state_t = t; /* any move postpones a pending state write */
+    if ((dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) && s_open_folder) {
+        if (dir & SCE_CTRL_LEFT) folder_close(); /* left goes back, as on the PS3 */
+        return;
+    }
     if (dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) {
         int step = (dir & SCE_CTRL_RIGHT) ? 1 : -1, sel = s_selected + step;
         while (sel >= 0 && sel < NCAT && s_cat_hidden[sel]) sel += step;
@@ -1684,7 +1916,7 @@ static void handle_input(void) {
         set_label();
     } else {
         int it = s_item + ((dir & SCE_CTRL_DOWN) ? 1 : -1);
-        if (it < 0 || it >= s_list_n[s_selected]) return;
+        if (it < 0 || it >= view_n()) return;
         s_item = it;
         anim_go(&s_item_anim, (float)it, ITEM_ANIM_MS);
     }
@@ -2149,6 +2381,18 @@ static void open_page(void) {
     opt_draw(); /* hidden */
     s_bg = s_page->FindChild("xmb_bg");
     s_dim_plane = s_page->FindChild("xmb_dim");
+    s_crumb = (ui::Text *)s_page->FindChild("xmb_crumb");
+    s_chevron = (ui::Text *)s_page->FindChild("xmb_chevron");
+    s_crumb_icon = s_page->FindChild("xmb_crumb_icon");
+    if (s_chevron) s_chevron->SetString(paf::wstring(L"<"));
+    /* the folder rows share the crumb plane's RCO texture: no pool bytes */
+    if (s_crumb_icon && !s_folder_tex) {
+        s_folder_tex = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof *s_folder_tex);
+        if (s_folder_tex) sce_paf_memset(s_folder_tex, 0, sizeof *s_folder_tex), s_crumb_icon->GetTexture(*s_folder_tex);
+    }
+    if (s_crumb_icon) s_crumb_icon->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+    if (s_crumb) s_crumb->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+    if (s_chevron) s_chevron->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     /* paf: origin at the screen centre, y up. Text right-aligned, ending at
      * screen x 944; the band spans screen y 38..66 */
     s_clock = (ui::Text *)s_page->FindChild("xmb_clock");
