@@ -694,6 +694,15 @@ static graph::Surface *bubble_icon(int app) {
     return NULL;
 }
 
+/* how far an app is from the selection, in rows of the current list */
+static int icon_distance(int app) {
+    if (app < 0) return 1 << 30;
+    int n = s_list_n[s_selected];
+    for (int i = 0; i < n; i++)
+        if (s_list[s_selected][i] == app) return i > s_item ? i - s_item : s_item - i;
+    return 1 << 29; /* other category */
+}
+
 static graph::Surface *app_icon(int app) {
     graph::Surface *borrowed = bubble_icon(app);
     if (borrowed) return borrowed;
@@ -712,17 +721,28 @@ static graph::Surface *app_icon(int app) {
             far = 1 << 30;
             break;
         }
-        int d = s_icon_app[i] < 0 ? 1 << 30 : s_icon_app[i] - cur_app(s_item);
-        if (d < 0) d = -d;
+        int d = icon_distance(s_icon_app[i]);
         if (d > far) far = d, victim = i;
     }
     char cache[32];
     icon_cache_name(app, cache, sizeof cache);
     if (s_apps[app].icon_failed) s_icon_surf[victim] = intrusive_ptr<graph::Surface>();
     else {
+        s_icon_surf[victim] = intrusive_ptr<graph::Surface>(); /* free the slot's old icon first */
         s_icon_surf[victim] = load_cached(cache);
-        static int fails;
-        if (!s_icon_surf[victim].get() && s_cache_done && fails++ < 20) xs_log("icon %s: not loaded (texture memory full?)", cache);
+        if (!s_icon_surf[victim].get() && s_cache_done) {
+            /* texture memory full: drop every icon that isn't on screen, try once more */
+            int freed = 0;
+            for (int i = 0; i < ICON_CACHE; i++)
+                if (i != victim && s_icon_surf[i].get() && icon_distance(s_icon_app[i]) > ITEM_SLOTS) {
+                    s_icon_surf[i] = intrusive_ptr<graph::Surface>();
+                    s_icon_app[i] = -1;
+                    freed++;
+                }
+            if (freed) s_icon_surf[victim] = load_cached(cache);
+            static int fails;
+            if (!s_icon_surf[victim].get() && fails++ < 20) xs_log("icon %s: not loaded (texture memory full, %d freed)", cache, freed);
+        }
     }
     s_icon_gen[victim] = s_cache_gen;
     s_icon_app[victim] = app;
@@ -1160,6 +1180,15 @@ static void handle_input(void) {
         return;
     }
     unsigned dir = pad.buttons & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN);
+    /* left stick as a D-pad (dead zone around the centre, 128). The stick
+     * needs analog sampling (per process, set once); 0/0 = no stick data */
+    static int analog_set;
+    if (!analog_set) analog_set = 1, sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
+    if (pad.lx == 0 && pad.ly == 0) {
+    } else if (pad.ly < 50) dir |= SCE_CTRL_UP;
+    else if (pad.ly > 206) dir |= SCE_CTRL_DOWN;
+    else if (pad.lx < 50) dir |= SCE_CTRL_LEFT;
+    else if (pad.lx > 206) dir |= SCE_CTRL_RIGHT;
     /* PS3 key repeat: 300 ms, then 200 ms, faster by 1.4x each time, down to 50 ms */
     int move = 0;
     uint64_t t = now_us();
@@ -1201,6 +1230,13 @@ static int s_overlays; /* pages open over the home screen */
 static void load_theme_icons(void);
 static void start_cache_thread(void);
 static void png_probe_dir(const char *dir);
+
+static void set_focus_tree(ui::Widget *w, bool on, int depth) {
+    if (!w || depth > 24) return;
+    w->EnableFocusEvent(on);
+    int n = w->GetChildrenNum();
+    for (int i = 0; i < n; i++) set_focus_tree(w->GetChild(i), on, depth + 1);
+}
 
 /* SceShell's home is a horizontal strip (ScrollView 9CC405A3): the bubble
  * page at x 0, each open LiveArea one screen further right. Its first child
@@ -1319,7 +1355,11 @@ static void frame(void *arg) {
 
     if (!s_page) {
         /* unloaded */
-        if (s_input_owned && s_statusbar) s_statusbar->SetActivate(true), s_input_owned = 0;
+        if (s_input_owned) {
+            if (s_statusbar) s_statusbar->SetActivate(true), set_focus_tree(s_statusbar, true, 0);
+            if (s_home) set_focus_tree(s_home, true, 0);
+            s_input_owned = 0;
+        }
         if (s_pending_launch >= 0 && !s_plugin) {
             int app = s_pending_launch;
             s_pending_launch = -1;
@@ -1374,8 +1414,12 @@ static void frame(void *arg) {
          * input (as the hidden bubbles are): the D-pad selected the
          * notification corner under the XMB. */
         int owned = vis && !s_launch_frames;
-        if (owned != s_input_owned && s_statusbar) {
-            s_statusbar->SetActivate(!owned);
+        if (owned != s_input_owned) {
+            /* The D-pad moves SceShell's focus cursor (to the notification
+             * corner): no focus anywhere in the status bar or the hidden home
+             * page while the XMB has the buttons. */
+            if (s_statusbar) s_statusbar->SetActivate(!owned), set_focus_tree(s_statusbar, !owned, 0);
+            if (s_home) set_focus_tree(s_home, !owned, 0);
             xs_log("status bar input %s", owned ? "off" : "on");
         }
         s_input_owned = owned;
