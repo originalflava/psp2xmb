@@ -976,25 +976,46 @@ static void png_probe_dir(const char *dir);
 static float pos_x(ui::Widget *w) { return *(const float *)((const char *)w + 0x28); }
 
 /* Quick Menu (SceShell's impose_plugin) on screen? It opens no page through
- * PageOpen(id), but paf keeps every plugin's shown pages in draw_order. */
+ * PageOpen(id); paf keeps every plugin's pages in draw_order, but 3 of them
+ * are "visible" all the time. So: the state at boot (Quick Menu closed) is
+ * the baseline, and any change from it means the Quick Menu is up. */
+#define QM_MAX 8
 static int quick_menu_open(void) {
     static Plugin *impose;
-    static int tries;
+    static int tries, base_n = -1;
+    static ui::Scene *base_pg[QM_MAX];
+    static int base_vis[QM_MAX];
     if (!impose) {
         if (tries > 600) return 0;
         tries++;
         impose = Plugin::Find("impose_plugin");
         if (!impose) return 0;
-        xs_log("impose_plugin found: %d pages in draw order", (int)impose->draw_order.size());
     }
-    int open = 0;
-    for (unsigned i = 0; i < impose->draw_order.size(); i++) {
+    int n = (int)impose->draw_order.size();
+    if (base_n < 0) {
+        base_n = n < QM_MAX ? n : QM_MAX;
+        for (int i = 0; i < base_n; i++) {
+            base_pg[i] = impose->draw_order[i].page;
+            base_vis[i] = base_pg[i] && ((ui::Widget *)base_pg[i])->IsVisible();
+            xs_log("impose page %d: %08X visible %d", i, base_pg[i] ? (unsigned)((ui::Widget *)base_pg[i])->GetName().GetIDHash() : 0,
+                   base_vis[i]);
+        }
+    }
+    int open = n != base_n;
+    for (int i = 0; i < n && i < QM_MAX && !open; i++) {
         ui::Scene *pg = impose->draw_order[i].page;
-        if (pg && ((ui::Widget *)pg)->IsVisible()) open = 1;
+        int v = pg && ((ui::Widget *)pg)->IsVisible();
+        if (pg != base_pg[i] || v != base_vis[i]) open = 1;
     }
     static int last = -1;
     if (open != last) {
-        xs_log("quick menu %s (%d pages)", open ? "open" : "closed", (int)impose->draw_order.size());
+        xs_log("quick menu %s (%d pages)", open ? "open" : "closed", n);
+        if (open)
+            for (int i = 0; i < n && i < QM_MAX; i++) {
+                ui::Scene *pg = impose->draw_order[i].page;
+                xs_log("  page %d: %08X visible %d", i, pg ? (unsigned)((ui::Widget *)pg)->GetName().GetIDHash() : 0,
+                       pg && ((ui::Widget *)pg)->IsVisible());
+            }
         last = open;
     }
     return open;
