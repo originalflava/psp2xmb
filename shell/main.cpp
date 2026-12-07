@@ -59,7 +59,8 @@ static int g_theme_found, g_theme_decoded;
 static int g_theme_err;
 static char g_theme_err_path[64];
 
-extern "C" volatile int xs_input_owned; /* boot.c: SceShell/paf don't get the buttons */
+static ui::Widget *s_statusbar; /* SceShell's status bar page (indicator_plugin) */
+static int s_input_owned;
 
 extern "C" void xs_log(const char *fmt, ...) {
     char line[256];
@@ -1192,8 +1193,15 @@ static void frame(void *arg) {
         }
         /* input only on the home screen, never under a LiveArea or a game */
         if (vis && ++vis_frames > 30) handle_input();
-        /* the buttons are the XMB's while it is in front and nothing else is starting */
-        xs_input_owned = vis && !s_launch_frames;
+        /* While the XMB has the buttons, SceShell's status bar is off for
+         * input (as the hidden bubbles are): the D-pad selected the
+         * notification corner under the XMB. */
+        int owned = vis && !s_launch_frames;
+        if (owned != s_input_owned && s_statusbar) {
+            s_statusbar->SetActivate(!owned);
+            xs_log("status bar input %s", owned ? "off" : "on");
+        }
+        s_input_owned = owned;
         layout_bar();
         layout_items();
         update_background();
@@ -1536,6 +1544,7 @@ static void plugin_load(void) {
 extern "C" void xs_plugin_load(void) { plugin_load(); }
 
 extern "C" void xs_set_home(void *scene) { s_home = (ui::Widget *)scene; }
+extern "C" void xs_set_statusbar(void *scene) { s_statusbar = (ui::Widget *)scene; }
 
 /* Pages SceShell opens over the home screen (Quick Menu, dialogs...): while
  * one is open, the buttons are its own. The home screen's own pages and

@@ -20,6 +20,7 @@ void xs_stage(const char *step);
 void xs_plugin_load(void);
 void xs_set_home(void *scene);
 void xs_page_event(uint32_t hash, int open);
+void xs_set_statusbar(void *scene);
 
 /* ---------- buttons: while the XMB is in front, SceShell/paf don't get them ----------
  * Otherwise the D-pad also moves SceShell's own focus under the XMB (the
@@ -114,6 +115,7 @@ static int page_close_patched(void *plugin, const void *id, const void *param) {
 static void *page_open_patched(void *plugin, const void *id, const void *param) {
     void *scene = TAI_CONTINUE(void *, s_open_ref, plugin, id, param);
     if (id) xs_page_event(*(const uint32_t *)((const char *)id + 12), 1);
+    if (scene && id && *(const uint32_t *)((const char *)id + 12) == 0xFFD7E3F0u) xs_set_statusbar(scene);
     if (scene && id && *(const uint32_t *)((const char *)id + 12) == HASH_HOME_PAGE) {
         xs_stage("home page opened");
         xs_set_home(scene);
@@ -127,10 +129,9 @@ static SceInt32 av_register_patched(SceUID cbid, SceInt32 a2) {
     xs_log("hook PageOpen 0x%08X", s_open_hook);
     s_close_hook = taiHookFunctionImport(&s_close_ref, "SceShell", 0x4D9A9DD0, 0x3FE812F6, page_close_patched);
     xs_log("hook PageClose 0x%08X", s_close_hook);
-    hook_ctrl();
-    s_l1_hook = taiHookFunctionImport(&s_l1_ref, "SceShell", 0xA6605D6F, 0x6412F2D4, l1_patched);
-    s_l2_hook = taiHookFunctionImport(&s_l2_ref, "SceShell", 0x8AF17416, 0xC6BA9596, l2_patched);
-    xs_log("launch hooks 0x%08X 0x%08X", s_l1_hook, s_l2_hook);
+    /* no SceCtrl hooks: ScePaf's code is shared with every app that uses paf
+     * (retail games, Settings, the keyboard of VitaShell...), and a hook there
+     * jumps into SceShell's memory from those apps: they crashed. */
     xs_plugin_load();
     SceInt32 ret = TAI_CONTINUE(SceInt32, s_av_ref, cbid, a2);
     taiHookRelease(s_av_hook, s_av_ref); /* one-shot */
