@@ -1569,11 +1569,21 @@ static void handle_input(void) {
      * needs analog sampling (per process, set once); 0/0 = no stick data */
     static int analog_set;
     if (!analog_set) analog_set = 1, sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
-    if (pad.lx == 0 && pad.ly == 0) {
-    } else if (pad.ly < 50) dir |= SCE_CTRL_UP;
-    else if (pad.ly > 206) dir |= SCE_CTRL_DOWN;
-    else if (pad.lx < 50) dir |= SCE_CTRL_LEFT;
-    else if (pad.lx > 206) dir |= SCE_CTRL_RIGHT;
+    /* hysteresis: a direction starts past 50/206 and holds until the stick is
+     * back inside 72/184, so a stick resting near the edge doesn't flicker
+     * (each flicker would restart the key repeat) */
+    static unsigned stick;
+    if (pad.lx == 0 && pad.ly == 0) stick = 0;
+    else if (stick == SCE_CTRL_UP && pad.ly < 72) {
+    } else if (stick == SCE_CTRL_DOWN && pad.ly > 184) {
+    } else if (stick == SCE_CTRL_LEFT && pad.lx < 72) {
+    } else if (stick == SCE_CTRL_RIGHT && pad.lx > 184) {
+    } else if (pad.ly < 50) stick = SCE_CTRL_UP;
+    else if (pad.ly > 206) stick = SCE_CTRL_DOWN;
+    else if (pad.lx < 50) stick = SCE_CTRL_LEFT;
+    else if (pad.lx > 206) stick = SCE_CTRL_RIGHT;
+    else stick = 0;
+    dir |= stick;
     /* PS3 key repeat: 300 ms, then 200 ms, faster by 1.4x each time, down to 50 ms */
     int move = 0;
     uint64_t t = now_us();
