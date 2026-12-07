@@ -267,6 +267,24 @@ static void utf8_to_w(const char *in, int in_len, wchar_t *out, int out_size) {
     out[o] = 0;
 }
 
+/* A param.sfo text field. Adrenaline bubbles store theirs as UTF-16LE: read
+ * as UTF-8 they stopped at the first character ("T", "G"...). A UTF-8 title
+ * never has a 0 as its second byte unless it is one character long. */
+static void sfo_text(const char *in, int in_len, wchar_t *out, int out_size) {
+    if (in_len >= 4 && in[0] && !in[1]) {
+        int o = 0;
+        for (int i = 0; i + 1 < in_len && o < out_size - 1; i += 2) {
+            wchar_t w = (wchar_t)((unsigned char)in[i] | (unsigned char)in[i + 1] << 8);
+            if (!w) break;
+            if (w == '\n' || w == '\r') w = ' ';
+            out[o++] = w;
+        }
+        out[o] = 0;
+        return;
+    }
+    utf8_to_w(in, in_len, out, out_size);
+}
+
 /* TITLE (and STITLE) from a param.sfo */
 static char *s_sfo_version; /* where sfo_title puts APP_VER, if set */
 static int sfo_title(const char *path, wchar_t *title, int size, wchar_t *stitle, Scratch &sbuf) {
@@ -286,9 +304,9 @@ static int sfo_title(const char *path, wchar_t *title, int size, wchar_t *stitle
             s_sfo_version[k] = 0;
         }
         if (sceClibStrcmp(buf + keys + key_off, "STITLE") == 0 && stitle)
-            utf8_to_w(buf + data + data_off, (int)len, stitle, 64);
+            sfo_text(buf + data + data_off, (int)len, stitle, 64);
         if (sceClibStrcmp(buf + keys + key_off, "TITLE") == 0) {
-            utf8_to_w(buf + data + data_off, (int)len, title, size);
+            sfo_text(buf + data + data_off, (int)len, title, size);
             found = 1;
         }
     }
@@ -320,7 +338,14 @@ static int wcontains(const wchar_t *s, const char *needle) {
 
 /* vs0:app holds ~56 entries, most of them system services with a title.
  * Only the apps that have a bubble on a stock Vita are listed. */
-static int system_listed(const wchar_t *t) {
+static int system_listed(const char *id, const wchar_t *t) {
+    /* background parts whose names match a real app's (from apps.txt on a 3.65 Vita) */
+    static const char *const junk[] = {"NPXS10023" /* PhotoExport */,        "NPXS10024" /* NearAutoPositioning */,
+                                       "NPXS10025" /* NearAutoCheckin */,    "NPXS10032" /* NearUtilBG */,
+                                       "NPXS10035" /* Store (inGame) */,     "NPXS10073" /* Email BG */,
+                                       "NPXS10092" /* Calendar BG */,        "NPXS10101" /* BG Copy Result Browser */, NULL};
+    for (int i = 0; junk[i]; i++)
+        if (!sceClibStrncmp(id, junk[i], 9)) return 0;
     static const char *const k[] = {"settings", "content manager", "photo", "camera", "music", "video", "browser",
                                     "store", "party", "message", "near", "friends", "trophies", "calendar", "email",
                                     "welcome park", "ps4 link", "remote play", NULL};
@@ -393,7 +418,11 @@ static void scan_dir(const char *base, int system, Scratch &sfo) {
     while (s_app_count < MAX_APPS) {
         sce_paf_memset(&e, 0, sizeof e);
         if (sceIoDread(d, &e) <= 0) break;
-        if (!SCE_S_ISDIR(e.d_stat.st_mode) || sceClibStrnlen(e.d_name, 256) != 9) continue;
+        if (!SCE_S_ISDIR(e.d_stat.st_mode) || sceClibStrnlen(e.d_name, 256) != 9) {
+            /* not a title-ID folder: log it, a missing app is usually here */
+            if (!system) xs_log("apps: skipped %s/%s (%s)", base, e.d_name, SCE_S_ISDIR(e.d_stat.st_mode) ? "name not 9 chars" : "not a folder");
+            continue;
+        }
         App *a = &s_apps[s_app_count];
         sce_paf_memset(a, 0, sizeof *a);
         sceClibMemcpy(a->id, e.d_name, 9);
@@ -407,7 +436,7 @@ static void scan_dir(const char *base, int system, Scratch &sfo) {
             utf8_to_w(a->id, 9, a->title, 64);
         }
         if (system) {
-            if (!system_listed(a->title)) continue;
+            if (!system_listed(a->id, a->title)) continue;
             /* several system entries share a name (Settings, Music...): keep one */
             int dup = 0;
             for (int j = 0; j < s_app_count && !dup; j++)
