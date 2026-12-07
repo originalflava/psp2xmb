@@ -121,7 +121,7 @@ static const wchar_t *const k_cat_names[NCAT] = {L"Settings", L"Photo", L"Music"
 #define STEP_X (203.0f * 0.5f)         /* CAT_SPACING */
 /* label ~15 px under the active icon's edge: the PS3's icon art has more
  * padding than ours, so its 342 sat on top of our icon */
-#define CAT_LABEL_Y (BAR_Y_ACTIVE - 42.0f - 24.0f)
+#define CAT_LABEL_Y (BAR_Y_ACTIVE - 42.0f - 12.0f) /* between the category icon and the selected item's icon */
 #define CAT_ICON_PX 96.0f              /* our category plane */
 #define CAT_SCALE_ACTIVE (84.0f / CAT_ICON_PX)   /* CAT_ICON_ACTIVE 168 */
 #define CAT_SCALE_INACTIVE (58.5f / CAT_ICON_PX) /* CAT_ICON_INACTIVE 117 */
@@ -583,7 +583,7 @@ static volatile int s_cache_done; /* all apps processed */
 /* App icons (ur0:appmeta/<id>/icon0.png), decoded on demand: a small cache
  * keeps the ones around the selection. Zeroed memory is a valid empty
  * intrusive_ptr, so no constructors are needed. */
-#define ICON_CACHE 40 /* 64x64 icons, 16 KB each: 640 KB */
+#define ICON_CACHE 16 /* 64x64 icons, 16 KB each: 256 KB */
 static int s_icon_app[ICON_CACHE];
 static int s_icon_gen[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
@@ -1097,9 +1097,7 @@ static void opt_apply(void) {
         opt_close();
         mark_played(app);
         save_state();
-        /* memory back to SceShell before the app starts (Adrenaline) */
-        s_pending_launch = app;
-        xmb_unload();
+        launch_app(app, 1);
         return;
     }
     if (s_opt_sel == 1) { /* Information */
@@ -1349,10 +1347,8 @@ static void frame(void *arg) {
     /* loaded: away from home for ~1/3 s -> give the memory back */
     /* ~1 s: Adrenaline restarts itself while starting and the home screen
      * shows for a moment in between; that must not count */
-    if (away > 60 && s_pending_launch < 0) {
-        xmb_unload();
-        return;
-    }
+    /* (unloading while away crashed SceShell when apps closed: off. The
+     * plugin keeps a small fixed texture pool instead.) */
     {
         /* home scene shown, and its strip on the bubble page (not a LiveArea) */
         static int vis_frames;
@@ -1688,7 +1684,7 @@ static void plugin_start_cb(Plugin *plugin) {
 /* 3 MB froze SceShell (no room next to its own graphics); 1 MB with
  * small images: theme ~100 KB, 64x64 icons 16 KB each, 240x136 background
  * 130 KB. */
-#define XS_SURFACE_POOL (1536 * 1024)
+#define XS_SURFACE_POOL (512 * 1024) /* 1.5 MB left Adrenaline too little to start */
 
 /* Plugin::InitParam2's members are private in the headers; same layout */
 struct InitParam2Raw {
