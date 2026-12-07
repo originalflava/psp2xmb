@@ -11,8 +11,8 @@
  *
  * SceShell home screen (from xmbprobe, FW 3.65):
  *   topmenu_plugin page 5E9535B3 ... Group 18411BF4
- *     ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒâ€¦Ã¢â‚¬Å“ Group CBD8EDA5  bubble pages    <- hidden
- *     ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã‚ÂÃƒÂ¢Ã¢â€šÂ¬Ã‚Â Group 39BDA15F  page dots       <- hidden
+ *     ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã¢â‚¬Â¦ÃƒÂ¢Ã¢â€šÂ¬Ã…â€œ Group CBD8EDA5  bubble pages    <- hidden
+ *     ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚ÂÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€šÃ‚Â Group 39BDA15F  page dots       <- hidden
  */
 #include <limits> /* before paf.h: its vector uses numeric_limits */
 /* paf keeps the surface pools private; we only read them. */
@@ -968,23 +968,83 @@ static void set_label(void);
 static int s_state_dirty;
 static uint64_t s_state_t; /* time of the last move */
 #define STATE_FLUSH_US 1500000
+/* ---------- custom folders (state only; the Triangle menu and the folder
+ * view come later) ----------
+ * Folder k (slot 0..15) has id k+1; id 0 = in no folder. Kept in state.txt
+ * by title ID, so they survive reboots and reinstalls. 784 bytes resident.
+ * s_folder_id is indexed like s_apps: anything that rebuilds s_apps must
+ * call load_state() again (it reads the assignments by title ID). */
+#define MAX_FOLDERS 16
+#define FOLDER_NAME 32
+static uint8_t s_folder_id[MAX_APPS];
+static uint8_t s_folder_cat[MAX_FOLDERS];
+static char s_folder_name[MAX_FOLDERS][FOLDER_NAME]; /* "" = slot unused */
+
+static int folder_exists(int id) { return id >= 1 && id <= MAX_FOLDERS && s_folder_name[id - 1][0]; }
+
+/* state.txt:
+ *   "<category> <item>"            (first line, as before)
+ *   "F <id> <category> <name>"     one per folder
+ *   "A <TITLEID> <id>"             one per app in a folder */
 static void save_state(void) {
     s_state_dirty = 0;
-    char b[32];
-    int n = sceClibSnprintf(b, sizeof b, "%d %d\n", s_selected, s_item);
-    SceUID fd = sceIoOpen(STATE_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd >= 0) sceIoWrite(fd, b, n), sceIoClose(fd);
+    Scratch s(8192);
+    if (!s.p) return;
+    int n = sceClibSnprintf(s.p, s.n, "%d %d\n", s_selected, s_item);
+    for (int k = 0; k < MAX_FOLDERS; k++)
+        if (s_folder_name[k][0] && n + FOLDER_NAME + 16 < s.n)
+            n += sceClibSnprintf(s.p + n, s.n - n, "F %d %d %s\n", k + 1, s_folder_cat[k], s_folder_name[k]);
+    for (int i = 0; i < s_app_count; i++)
+        if (folder_exists(s_folder_id[i]) && n + 20 < s.n) n += sceClibSnprintf(s.p + n, s.n - n, "A %s %d\n", s_apps[i].id, s_folder_id[i]);
+    write_file(STATE_PATH, s.p, n);
 }
+
+static int parse_int(const char **p) {
+    int v = 0;
+    while (**p >= '0' && **p <= '9') v = v * 10 + (*(*p)++ - '0');
+    return v;
+}
+
 static void load_state(void) {
-    char b[32] = {0};
-    SceUID fd = sceIoOpen(STATE_PATH, SCE_O_RDONLY, 0);
-    if (fd < 0) return;
-    sceIoRead(fd, b, sizeof b - 1);
-    sceIoClose(fd);
-    int c = 0, it = 0, i = 0;
-    while (b[i] >= '0' && b[i] <= '9') c = c * 10 + (b[i++] - '0');
-    if (b[i] == ' ') i++;
-    while (b[i] >= '0' && b[i] <= '9') it = it * 10 + (b[i++] - '0');
+    Scratch s(8192);
+    if (read_file(STATE_PATH, s) <= 0) return;
+    const char *b = s.p;
+    int c = parse_int(&b);
+    if (*b == ' ') b++;
+    int it = parse_int(&b);
+    /* folders and their apps (lines after the first) */
+    sce_paf_memset(s_folder_id, 0, sizeof s_folder_id);
+    sce_paf_memset(s_folder_name, 0, sizeof s_folder_name);
+    for (const char *l = b; *l;) {
+        const char *e = l;
+        while (*e && *e != '\n') e++;
+        if (l[0] == 'F' && l[1] == ' ') {
+            const char *q = l + 2;
+            int id = parse_int(&q);
+            if (*q == ' ') q++;
+            int fc = parse_int(&q);
+            if (*q == ' ') q++;
+            if (id >= 1 && id <= MAX_FOLDERS && fc >= 0 && fc < NCAT && q < e) {
+                int k = 0;
+                for (; q + k < e && k < FOLDER_NAME - 1 && q[k] != '\r'; k++) s_folder_name[id - 1][k] = q[k];
+                s_folder_name[id - 1][k] = 0;
+                s_folder_cat[id - 1] = (uint8_t)fc;
+            }
+        } else if (l[0] == 'A' && l[1] == ' ' && e - l >= 13 && l[11] == ' ') {
+            const char *q = l + 12;
+            int id = parse_int(&q);
+            for (int i = 0; i < s_app_count; i++)
+                if (sceClibMemcmp(s_apps[i].id, l + 2, 9) == 0) {
+                    s_folder_id[i] = (uint8_t)id;
+                    break;
+                }
+        }
+        l = *e ? e + 1 : e;
+    }
+    /* assignments to folders that don't exist are dropped */
+    for (int i = 0; i < s_app_count; i++)
+        if (s_folder_id[i] && !folder_exists(s_folder_id[i])) s_folder_id[i] = 0;
+    /* the cursor (first line), as before */
     if (c < 0 || c >= NCAT) return;
     if (!s_start_last) c = 4, it = 0; /* Game, most recently played on top */
     if (s_cat_hidden[c]) c = 4;
@@ -993,6 +1053,62 @@ static void load_state(void) {
     anim_snap(&s_item_anim, (float)s_item);
     anim_snap(&s_cat_anim, (float)cat_vpos(c));
     set_label();
+}
+
+/* folder changes are saved through the debounced state write */
+static void folders_changed(void) {
+    s_state_dirty = 1;
+    s_state_t = now_us();
+}
+
+/* new folder in category cat; its id, or 0 when all 16 are in use */
+static int folder_create(int cat, const char *name) {
+    if (cat < 0 || cat >= NCAT) return 0;
+    for (int k = 0; k < MAX_FOLDERS; k++)
+        if (!s_folder_name[k][0]) {
+            if (name && name[0]) {
+                int i = 0;
+                for (; name[i] && name[i] != '\n' && i < FOLDER_NAME - 1; i++) s_folder_name[k][i] = name[i];
+                s_folder_name[k][i] = 0;
+            } else {
+                sceClibSnprintf(s_folder_name[k], FOLDER_NAME, "Folder %d", k + 1);
+            }
+            s_folder_cat[k] = (uint8_t)cat;
+            folders_changed();
+            return k + 1;
+        }
+    return 0;
+}
+
+static void folder_rename(int id, const char *name) {
+    if (!folder_exists(id) || !name || !name[0]) return;
+    int i = 0;
+    for (; name[i] && name[i] != '\n' && i < FOLDER_NAME - 1; i++) s_folder_name[id - 1][i] = name[i];
+    s_folder_name[id - 1][i] = 0;
+    folders_changed();
+}
+
+/* app into folder id, or out of any folder with id 0 */
+static void folder_assign(int app, int id) {
+    if (app < 0 || app >= s_app_count || (id && !folder_exists(id))) return;
+    s_folder_id[app] = (uint8_t)id;
+    folders_changed();
+}
+
+/* the folder goes; its apps go back to folder 0 (their category's list) */
+static void folder_delete(int id) {
+    if (!folder_exists(id)) return;
+    for (int i = 0; i < s_app_count; i++)
+        if (s_folder_id[i] == id) s_folder_id[i] = 0;
+    s_folder_name[id - 1][0] = 0;
+    s_folder_cat[id - 1] = 0;
+    folders_changed();
+}
+
+static int folder_items(int id) {
+    int n = 0;
+    for (int i = 0; i < s_app_count; i++) n += s_folder_id[i] == id;
+    return n;
 }
 
 /* the app goes to the top of its list, cursor with it */
