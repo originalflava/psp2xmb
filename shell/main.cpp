@@ -1498,10 +1498,25 @@ struct InitParam2Raw {
     int32_t unk_0C;
 };
 
+/* Texture memory in KB from ux0:data/xmbshell/pool.txt (a number), to find
+ * what retail games can live with; XS_SURFACE_POOL when the file is absent.
+ * 0 = paf's default (no own pool: icons won't load). */
+static int pool_kb(void) {
+    char b[16] = {0};
+    SceUID fd = sceIoOpen("ux0:data/xmbshell/pool.txt", SCE_O_RDONLY, 0);
+    if (fd < 0) return XS_SURFACE_POOL / 1024;
+    sceIoRead(fd, b, sizeof b - 1);
+    sceIoClose(fd);
+    int v = 0;
+    for (int i = 0; b[i] >= '0' && b[i] <= '9'; i++) v = v * 10 + (b[i] - '0');
+    return v;
+}
+
 static void plugin_set_param(Plugin::InitParam2 *ip) {
     InitParam2Raw *p = (InitParam2Raw *)ip;
-    xs_log("plugin defaults: surface pool %u, draw priority %d", (unsigned)p->surface_pool_size, (int)p->draw_priority);
-    p->surface_pool_size = XS_SURFACE_POOL;
+    int kb = pool_kb();
+    xs_log("plugin defaults: surface pool %u, draw priority %d; using %d KB", (unsigned)p->surface_pool_size, (int)p->draw_priority, kb);
+    if (kb > 0) p->surface_pool_size = (uint32_t)kb * 1024;
 }
 
 static void plugin_load(void) {
