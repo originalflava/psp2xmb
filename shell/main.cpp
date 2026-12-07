@@ -1551,7 +1551,8 @@ static void strip_to_home(void) {
     xs_log("strip type %s", type ? type : "?");
     if (!type || sceClibStrncmp(type, "ScrollView", 10) != 0) return;
     ui::ScrollViewBase *sv = (ui::ScrollViewBase *)s_strip;
-    int id = sv->FindSnapID(ui::ScrollViewSnapPoint(math::v2(0.0f, 0.0f)));
+    static float zero[4] __attribute__((aligned(16))); /* a math::v2 of 0,0 */
+    int id = sv->FindSnapID(ui::ScrollViewSnapPoint(*reinterpret_cast<const math::v2 *>(zero)));
     xs_log("strip snap to home: id %d", id);
     sv->SetPreferredSnapPoint(id >= 0 ? id : 0, 0.3f, 0);
 }
