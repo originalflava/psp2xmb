@@ -135,7 +135,45 @@ uint8_t *png_decode_rgba(const uint8_t *data, int len, int *w_out, int *h_out, i
         int r = compress::Decompress(raw, raw_size, z, idat_total, compress::DecompressType_Zlib);
         if (r < 0) goto fail;
     }
-    {
+    if (!interlace && f > 1) {
+        /* box average of each f x f block, colour weighted by alpha (no dark
+         * fringe from transparent pixels). One output row at a time, so the
+         * sums need ow*16 bytes, freed at once */
+        uint32_t *acc = (uint32_t *)sce_paf_malloc(ow * 4 * sizeof(uint32_t));
+        if (!acc) goto fail;
+        sceClibMemset(acc, 0, ow * 4 * sizeof(uint32_t));
+        uint32_t n = (uint32_t)(f * f);
+        uint8_t *row = raw;
+        int rb = (in.w * bits + 7) / 8;
+        const uint8_t *prev = NULL;
+        for (int y = 0; y < in.h; y++) {
+            if (unfilter(row + 1, prev, rb, bpp, row[0]) < 0) {
+                sce_paf_free(acc);
+                goto fail;
+            }
+            if (y / f < oh) {
+                for (int x = 0; x < ow * f; x++) {
+                    uint8_t p[4];
+                    to_rgba(in, row + 1, x, p);
+                    uint32_t *s = acc + (x / f) * 4;
+                    s[0] += p[0] * p[3], s[1] += p[1] * p[3], s[2] += p[2] * p[3], s[3] += p[3];
+                }
+                if (y % f == f - 1) {
+                    uint8_t *o = out + (y / f) * ow * 4;
+                    for (int ox = 0; ox < ow; ox++, o += 4) {
+                        uint32_t *s = acc + ox * 4, a = s[3];
+                        if (a) o[0] = (uint8_t)((s[0] + a / 2) / a), o[1] = (uint8_t)((s[1] + a / 2) / a), o[2] = (uint8_t)((s[2] + a / 2) / a);
+                        else o[0] = o[1] = o[2] = 0;
+                        o[3] = (uint8_t)((a + n / 2) / n);
+                    }
+                    sceClibMemset(acc, 0, ow * 4 * sizeof(uint32_t));
+                }
+            }
+            prev = row + 1;
+            row += 1 + rb;
+        }
+        sce_paf_free(acc);
+    } else {
         uint8_t *row = raw;
         for (int ps = 0; ps < npass; ps++) {
             int pw = interlace ? (in.w - ax[ps] + dx[ps] - 1) / dx[ps] : in.w;
