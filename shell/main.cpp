@@ -1254,7 +1254,13 @@ static void update_background(void) {
             s_bg_wait_gen = s_cache_gen;
         }
     }
-    s_bg_alpha += (target - s_bg_alpha) * 0.12f;
+    /* time-based ease: tau 130 ms (= the old 0.12 per frame at 60 fps) */
+    static uint64_t bg_t;
+    uint64_t now = now_us();
+    float dt = bg_t ? (now - bg_t) * 1e-6f : 0.0f;
+    bg_t = now;
+    if (dt > 0.05f) dt = 0.05f;
+    s_bg_alpha += (target - s_bg_alpha) * (1.0f - exp_neg(dt * (1.0f / 0.13f)));
     if (fabs_(target - s_bg_alpha) < 0.005f) s_bg_alpha = target;
     if (s_bg_alpha != s_bg_drawn) {
         s_bg->SetColor(1.0f, 1.0f, 1.0f, s_bg_alpha);
