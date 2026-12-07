@@ -175,6 +175,7 @@ struct App {
     char icon_failed, bg_failed; /* don't retry images that won't load */
     wchar_t stitle[64]; /* short title: the bubble's label */
     char version[8];    /* APP_VER */
+    int played;         /* order of last use (higher = more recent), 0 = never */
     wchar_t title[64];
 };
 static App *s_apps;
@@ -414,7 +415,50 @@ static void save_user_cats(void) {
     sceIoClose(fd);
 }
 
-/* per-category lists, sorted by title */
+/* ---------- last played: ux0:data/xmbshell/played.txt, "<TITLEID> <order>" ---------- */
+
+#define PLAYED_PATH "ux0:data/xmbshell/played.txt"
+static int s_played_max;
+
+static void load_played(void) {
+    static char buf[16384];
+    SceUID fd = sceIoOpen(PLAYED_PATH, SCE_O_RDONLY, 0);
+    if (fd < 0) return;
+    int n = sceIoRead(fd, buf, sizeof buf - 1);
+    sceIoClose(fd);
+    if (n <= 0) return;
+    buf[n] = 0;
+    for (char *l = buf; *l;) {
+        char *e = l;
+        while (*e && *e != '\n') e++;
+        if (e - l >= 11 && l[9] == ' ') {
+            int v = 0;
+            for (char *c = l + 10; c < e && *c >= '0' && *c <= '9'; c++) v = v * 10 + (*c - '0');
+            for (int i = 0; i < s_app_count; i++)
+                if (sceClibMemcmp(s_apps[i].id, l, 9) == 0) s_apps[i].played = v;
+            if (v > s_played_max) s_played_max = v;
+        }
+        l = *e ? e + 1 : e;
+    }
+}
+
+static void save_played(void) {
+    static char out[16384];
+    int on = 0;
+    for (int i = 0; i < s_app_count; i++)
+        if (s_apps[i].played > 0 && on + 24 < (int)sizeof out)
+            on += sceClibSnprintf(out + on, sizeof out - on, "%s %d\n", s_apps[i].id, s_apps[i].played);
+    SceUID fd = sceIoOpen(PLAYED_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd >= 0) sceIoWrite(fd, out, on), sceIoClose(fd);
+}
+
+/* list order: most recently used first, then by title */
+static int app_before(int a, int b) {
+    if (s_apps[a].played != s_apps[b].played) return s_apps[a].played > s_apps[b].played;
+    return wless(s_apps[a].title, s_apps[b].title);
+}
+
+/* per-category lists: last played first, then by title */
 static void build_lists(void) {
     for (int c = 0; c < NCAT; c++) {
         if (!s_list[c]) s_list[c] = (short *)sce_paf_malloc(sizeof(short) * MAX_APPS);
@@ -424,7 +468,7 @@ static void build_lists(void) {
         int c = s_apps[i].cat;
         if (c < 0 || c >= NCAT || !s_list[c]) continue;
         int j = s_list_n[c]++;
-        while (j > 0 && wless(s_apps[i].title, s_apps[s_list[c][j - 1]].title)) {
+        while (j > 0 && app_before(i, s_list[c][j - 1])) {
             s_list[c][j] = s_list[c][j - 1];
             j--;
         }
@@ -444,6 +488,7 @@ static void scan_apps(void) {
     scan_dir("ux0:app", 0);
     scan_dir("vs0:app", 1);
     load_user_cats();
+    load_played();
     build_lists();
     xs_log("lists: settings %d photo %d music %d video %d game %d network %d utilities %d", s_list_n[0], s_list_n[1], s_list_n[2],
            s_list_n[3], s_list_n[4], s_list_n[5], s_list_n[6]);
@@ -630,7 +675,11 @@ static graph::Surface *app_icon(int app) {
     char cache[32];
     icon_cache_name(app, cache, sizeof cache);
     if (s_apps[app].icon_failed) s_icon_surf[victim] = intrusive_ptr<graph::Surface>();
-    else s_icon_surf[victim] = load_cached(cache);
+    else {
+        s_icon_surf[victim] = load_cached(cache);
+        static int fails;
+        if (!s_icon_surf[victim].get() && s_cache_done && fails++ < 20) xs_log("icon %s: not loaded (texture memory full?)", cache);
+    }
     s_icon_gen[victim] = s_cache_gen;
     s_icon_app[victim] = app;
     return s_icon_surf[victim].get();
@@ -801,9 +850,23 @@ static void load_state(void) {
     set_label();
 }
 
+/* the app goes to the top of its list, cursor with it */
+static void mark_played(int app) {
+    if (app < 0) return;
+    s_apps[app].played = ++s_played_max;
+    save_played();
+    build_lists();
+    for (int i = 0; i < s_list_n[s_selected]; i++)
+        if (s_list[s_selected][i] == app) s_item = i;
+    s_item_scroll = (float)s_item;
+}
+
 static void launch_selected(void) {
+    int app = cur_app(s_item);
+    if (app < 0) return;
+    launch_app(app, 0);
+    mark_played(app);
     save_state();
-    launch_app(cur_app(s_item), 0);
 }
 
 static ui::Text *s_label_shadow;
@@ -974,6 +1037,8 @@ static void opt_apply(void) {
         int app = s_opt_app;
         opt_close();
         launch_app(app, 1);
+        mark_played(app);
+        save_state();
         return;
     }
     if (s_opt_sel == 1) { /* Information */
