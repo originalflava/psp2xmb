@@ -192,6 +192,8 @@ static void write_file(const char *path, const char *buf, int len) {
 /* ---------- per frame, on paf's main thread ---------- */
 
 static float fabs_(float v) { return v < 0 ? -v : v; }
+/* nearest whole pixel (no libm): text between pixels renders blurred */
+static float snapf(float v) { return (float)(int)(v + (v >= 0 ? 0.5f : -0.5f)); }
 
 /* ---------- PS3 motion: time-based critically damped spring (no overshoot) ----------
  * A new target keeps the current velocity, so a held D-pad glides instead of
@@ -933,7 +935,7 @@ static void layout_items(void) {
         if (t) {
             float ts = 1.0f + (ITEM_TEXT_ACTIVE - 1.0f) * f;
             /* scaling is about the widget's centre: keep the left edge put */
-            t->SetPos(ITEM_TEXT_X + ITEM_W / 2 * ts, y, 0.0f);
+            t->SetPos(snapf(ITEM_TEXT_X + ITEM_W / 2 * ts), snapf(y), 0.0f);
             t->SetScale(ts, ts, 1.0f);
             t->SetColor(1.0f, 1.0f, 1.0f, alpha);
         }
@@ -1214,8 +1216,8 @@ static void layout_bar(void) {
         s_cat[i]->SetScale(scale, scale, 1.0f);
         s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, alpha);
     }
-    if (s_label) s_label->SetPos(SEL_X, CAT_LABEL_Y, 0.0f);
-    if (s_label_shadow) s_label_shadow->SetPos(SEL_X + 1.5f, CAT_LABEL_Y - 1.5f, 0.0f);
+    if (s_label) s_label->SetPos(snapf(SEL_X), snapf(CAT_LABEL_Y), 0.0f);
+    if (s_label_shadow) s_label_shadow->SetPos(snapf(SEL_X) + 2.0f, snapf(CAT_LABEL_Y) - 2.0f, 0.0f);
 }
 
 /* ---------- PS3-style background: the selected game's pic0 ---------- */
