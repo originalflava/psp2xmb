@@ -67,6 +67,39 @@ static void hook_ctrl(void) {
     }
 }
 
+/* ---------- test: how SceShell itself starts apps (LiveArea Start) ---------- */
+static tai_hook_ref_t s_l1_ref, s_l2_ref;
+static SceUID s_l1_hook = -1, s_l2_hook = -1;
+
+static void log_launch(const char *which, const char *name, const char *param, const void *opt, int r) {
+    char hex[200];
+    int n = 0;
+    hex[0] = 0;
+    if (opt)
+        for (int i = 0; i < 16 && n < 190; i++) {
+            unsigned v = ((const unsigned *)opt)[i];
+            static const char *d = "0123456789ABCDEF";
+            for (int k = 7; k >= 0; k--) hex[n++] = d[(v >> (k * 4)) & 15];
+            hex[n++] = ' ';
+        }
+    hex[n] = 0;
+    xs_log("%s name=%s param=%s opt=%p [%s] -> 0x%08X", which, name ? name : "(null)", param ? param : "(null)", opt, hex, r);
+}
+
+/* SceAppMgrUser: sceAppMgrLaunchAppByName2ForShell(name, param, opt) */
+static int l1_patched(const char *name, const char *param, void *opt) {
+    int r = TAI_CONTINUE(int, s_l1_ref, name, param, opt);
+    log_launch("shell ByName2ForShell", name, param, opt, r);
+    return r;
+}
+
+/* SceAppMgr: _sceAppMgrLaunchAppByName2ForShell(name, param, opt) */
+static int l2_patched(const char *name, const char *param, void *opt) {
+    int r = TAI_CONTINUE(int, s_l2_ref, name, param, opt);
+    log_launch("shell _ByName2ForShell", name, param, opt, r);
+    return r;
+}
+
 static tai_hook_ref_t s_av_ref, s_open_ref, s_close_ref;
 static SceUID s_av_hook = -1, s_open_hook = -1, s_close_hook = -1;
 
@@ -95,6 +128,9 @@ static SceInt32 av_register_patched(SceUID cbid, SceInt32 a2) {
     s_close_hook = taiHookFunctionImport(&s_close_ref, "SceShell", 0x4D9A9DD0, 0x3FE812F6, page_close_patched);
     xs_log("hook PageClose 0x%08X", s_close_hook);
     hook_ctrl();
+    s_l1_hook = taiHookFunctionImport(&s_l1_ref, "SceShell", 0xA6605D6F, 0x6412F2D4, l1_patched);
+    s_l2_hook = taiHookFunctionImport(&s_l2_ref, "SceShell", 0x8AF17416, 0xC6BA9596, l2_patched);
+    xs_log("launch hooks 0x%08X 0x%08X", s_l1_hook, s_l2_hook);
     xs_plugin_load();
     SceInt32 ret = TAI_CONTINUE(SceInt32, s_av_ref, cbid, a2);
     taiHookRelease(s_av_hook, s_av_ref); /* one-shot */
@@ -142,6 +178,8 @@ int module_stop(SceSize args, const void *argp) {
     if (s_av_hook >= 0) taiHookRelease(s_av_hook, s_av_ref);
     if (s_open_hook >= 0) taiHookRelease(s_open_hook, s_open_ref);
     if (s_close_hook >= 0) taiHookRelease(s_close_hook, s_close_ref);
+    if (s_l1_hook >= 0) taiHookRelease(s_l1_hook, s_l1_ref);
+    if (s_l2_hook >= 0) taiHookRelease(s_l2_hook, s_l2_ref);
     for (int m = 0; m < 2; m++)
         for (int f = 0; f < CTRL_FUNCS; f++)
             if (s_ctrl_hook[m][f] >= 0) taiHookRelease(s_ctrl_hook[m][f], s_ctrl_ref[m][f]);

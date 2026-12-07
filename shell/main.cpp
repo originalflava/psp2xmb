@@ -754,9 +754,9 @@ static void launch_app(int app, int direct) {
     if (sys && sceClibStrcmp(sys, "psgm:play?titleid=NPXS10015") == 0) {
         /* SceShell's own launch call, as its Settings bubble does: plain apps
          * can't start system apps (C2-12570-5), SceShell can */
-        r = sceAppMgrLaunchAppByName2ForShell("NPXS10015", NULL, NULL);
-        xs_log("settings ForShell: 0x%08X", r);
-        if (r < 0) r = try_uri("settings_dlg:");
+        /* ForShell without SceShell's options crashed Settings (C2-12828-1);
+         * the settings window until we know those options */
+        r = try_uri("settings_dlg:");
     } else if (sys) {
         r = try_uri(sys);
     } else {
