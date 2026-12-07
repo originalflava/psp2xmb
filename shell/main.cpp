@@ -1926,6 +1926,31 @@ static int s_overlays; /* pages open over the home screen */
 static void load_theme_icons(void);
 static void start_cache_thread(void);
 
+/* SceShell's status bar (and its notification bubble) invisible while the
+ * XMB has the screen, as on the PS3: alpha only, never Hide(), so the tray
+ * and the notification logic keep running. Back to full alpha as soon as
+ * the XMB lets go (launch, Quick Menu, LiveArea, no home page). */
+static void statusbar_fade(int faded) {
+    static ui::Widget *w;
+    static int cur;
+    if (w != s_statusbar) w = s_statusbar, cur = 0; /* a new bar starts visible */
+    if (!w || cur == faded) return;
+    cur = faded;
+    w->SetColor(1.0f, 1.0f, 1.0f, faded ? 0.0f : 1.0f);
+    xs_log("status bar %s", faded ? "faded" : "shown");
+}
+
+/* one-time dump of the status bar's widgets (hash, children), to find
+ * the bar's background and the notification bubble if the page-wide alpha
+ * doesn't reach them */
+static void sb_dump(ui::Widget *w, int depth, int *lines) {
+    if (!w || depth > 6 || *lines >= 80) return;
+    int n = w->GetChildrenNum();
+    xs_log("sb %*s%08X kids %d", depth * 2, "", (unsigned)w->GetName().GetIDHash(), n);
+    (*lines)++;
+    for (int i = 0; i < n; i++) sb_dump(w->GetChild(i), depth + 1, lines);
+}
+
 static void set_focus_tree(ui::Widget *w, bool on, int depth) {
     if (!w || depth > 24) return;
     w->EnableFocusEvent(on);
@@ -2089,6 +2114,7 @@ static void frame(void *arg) {
         /* the status bar lives on: give it its input back */
         if (s_input_owned && s_statusbar) s_statusbar->SetActivate(true), set_focus_tree(s_statusbar, true, 0);
         s_input_owned = 0;
+        statusbar_fade(0);
         s_xmb_front = 0;
         return;
     }
@@ -2139,6 +2165,13 @@ static void frame(void *arg) {
         xs_log("status bar input %s", owned ? "off" : "on");
     }
     s_input_owned = owned;
+    statusbar_fade(owned);
+    static int dumped;
+    if (owned && !dumped && s_statusbar) {
+        int lines = 0;
+        dumped = 1;
+        sb_dump(s_statusbar, 0, &lines);
+    }
     /* debounced state.txt write: XMB in front and ~1.5 s without a move */
     if (s_state_dirty && s_xmb_front && now_us() - s_state_t > STATE_FLUSH_US) save_state();
     update_dim();
