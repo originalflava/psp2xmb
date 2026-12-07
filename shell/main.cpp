@@ -110,6 +110,15 @@ static int s_bubbles_hidden;
 static int s_selected = 4; /* Game */
 
 static const wchar_t *const k_cat_names[NCAT] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Network", L"Utilities", L"Emulators"};
+/* categories the user hid (XMB Settings); Settings and Game always stay */
+static char s_cat_hidden[NCAT];
+/* position on the bar, counting only shown categories */
+static int cat_vpos(int c) {
+    int v = 0;
+    for (int i = 0; i < c && i < NCAT; i++) v += !s_cat_hidden[i];
+    return v;
+}
+static const char *const k_cat_names_a[NCAT] = {"Settings", "Photo", "Music", "Video", "Game", "Network", "Utilities", "Emulators"};
 
 /* XMB geometry from the PS3's own (firmware / RPCS3-measured values, as
  * collected by xmb-web), 1920x1080 scaled to 960x544, in paf coordinates
@@ -212,6 +221,7 @@ struct App {
     char cat;     /* XMB category it is listed under */
     char system;  /* from vs0:app (system app) */
     char user_cat; /* category the user moved it to, or -1 */
+    char hidden;   /* hidden by the user (Options > Hide) */
     char icon_failed, bg_failed; /* don't retry images that won't load */
     wchar_t stitle[64]; /* short title: the bubble's label */
     char version[8];    /* APP_VER */
@@ -409,7 +419,7 @@ static void scan_dir(const char *base, int system) {
 }
 
 /* ---------- the user's own placement: ux0:data/xmbshell/categories.txt ---------- */
-/* one line per moved app: "<TITLEID> <category 0-6>" */
+/* one line per moved app: "<TITLEID> <category 0-7>", or "<TITLEID> h" for hidden */
 
 #define CATS_PATH "ux0:data/xmbshell/categories.txt"
 
@@ -425,11 +435,15 @@ static void load_user_cats(void) {
     for (char *l = buf; *l;) {
         char *e = l;
         while (*e && *e != '\n') e++;
-        if (e - l >= 11 && l[9] == ' ' && l[10] >= '0' && l[10] < '0' + NCAT)
+        if (e - l >= 11 && l[9] == ' ' && ((l[10] >= '0' && l[10] < '0' + NCAT) || l[10] == 'h'))
             for (int i = 0; i < s_app_count; i++)
                 if (sceClibMemcmp(s_apps[i].id, l, 9) == 0) {
-                    s_apps[i].user_cat = (char)(l[10] - '0');
-                    s_apps[i].cat = s_apps[i].user_cat;
+                    if (l[10] == 'h') {
+                        s_apps[i].hidden = 1;
+                    } else {
+                        s_apps[i].user_cat = (char)(l[10] - '0');
+                        s_apps[i].cat = s_apps[i].user_cat;
+                    }
                     applied++;
                     break;
                 }
@@ -462,9 +476,12 @@ static void save_user_cats(void) {
         }
         l = *e ? e + 1 : e;
     }
-    for (int i = 0; i < s_app_count; i++)
+    for (int i = 0; i < s_app_count; i++) {
+        if (s_apps[i].system == 2) continue;
         if (s_apps[i].user_cat >= 0 && on + 14 < (int)sizeof out)
             on += sceClibSnprintf(out + on, sizeof out - on, "%s %d\n", s_apps[i].id, s_apps[i].user_cat);
+        if (s_apps[i].hidden && on + 14 < (int)sizeof out) on += sceClibSnprintf(out + on, sizeof out - on, "%s h\n", s_apps[i].id);
+    }
     sceIoMkdir("ux0:data/xmbshell", 0777);
     fd = sceIoOpen(CATS_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (fd < 0) {
@@ -514,8 +531,29 @@ static void save_played(void) {
 
 /* list order: most recently used first, then by title */
 static int app_before(int a, int b) {
+    if ((s_apps[a].system == 2) != (s_apps[b].system == 2)) return s_apps[a].system == 2; /* XMB Settings on top */
     if (s_apps[a].played != s_apps[b].played) return s_apps[a].played > s_apps[b].played;
     return wless(s_apps[a].title, s_apps[b].title);
+}
+
+/* ux0:data/xmbshell/apps.txt: every app found, to vet the lists:
+ * "<TITLEID> <category> <u|s> <title>" (u = ux0:app, s = system) */
+void w_copy(wchar_t *d, int n, const wchar_t *a);
+static void dump_apps(void) {
+    static char out[32768];
+    int on = 0;
+    for (int i = 0; i < s_app_count && on < (int)sizeof out - 120; i++) {
+        const App *a = &s_apps[i];
+        if (a->system == 2) continue;
+        char t[64];
+        int k = 0;
+        for (; a->title[k] && k < 63; k++) t[k] = a->title[k] < 128 ? (char)a->title[k] : '?';
+        t[k] = 0;
+        on += sceClibSnprintf(out + on, sizeof out - on, "%s %-9s %s %s%s\n", a->id, k_cat_names_a[(int)a->cat],
+                              a->system ? "s" : "u", t, a->hidden ? "  (hidden)" : "");
+    }
+    SceUID fd = sceIoOpen("ux0:data/xmbshell/apps.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd >= 0) sceIoWrite(fd, out, on), sceIoClose(fd);
 }
 
 /* per-category lists: last played first, then by title */
@@ -526,7 +564,7 @@ static void build_lists(void) {
     }
     for (int i = 0; i < s_app_count; i++) {
         int c = s_apps[i].cat;
-        if (c < 0 || c >= NCAT || !s_list[c]) continue;
+        if (c < 0 || c >= NCAT || !s_list[c] || s_apps[i].hidden) continue;
         int j = s_list_n[c]++;
         while (j > 0 && app_before(i, s_list[c][j - 1])) {
             s_list[c][j] = s_list[c][j - 1];
@@ -547,9 +585,20 @@ static void scan_apps(void) {
     s_ux0_dirs = count_dirs("ux0:app");
     scan_dir("ux0:app", 0);
     scan_dir("vs0:app", 1);
+    if (s_app_count < MAX_APPS) {
+        /* our own entry in Settings: the XMB's settings */
+        App *a = &s_apps[s_app_count++];
+        sce_paf_memset(a, 0, sizeof *a);
+        sceClibMemcpy(a->id, "XMBSHELL0", 10);
+        w_copy(a->title, 64, L"XMB Settings");
+        a->system = 2;
+        a->cat = 0;
+        a->user_cat = -1;
+    }
     load_user_cats();
     load_played();
     build_lists();
+    dump_apps();
     xs_log("lists: settings %d photo %d music %d video %d game %d network %d utilities %d", s_list_n[0], s_list_n[1], s_list_n[2],
            s_list_n[3], s_list_n[4], s_list_n[5], s_list_n[6]);
 }
@@ -886,8 +935,13 @@ static int try_uri(const char *uri) {
 
 /* direct: start the app. Otherwise open its LiveArea, as tapping a bubble
  * does (picture, Start, trophies, update), and the app starts from there. */
+static void cfg_open(void);
 static void launch_app(int app, int direct) {
     if (app < 0) return;
+    if (s_apps[app].system == 2) {
+        cfg_open();
+        return;
+    }
     if (!app_runnable(app)) {
         xs_log("launch %s: no eboot.bin, not launching", s_apps[app].id);
         return;
@@ -940,16 +994,17 @@ static void load_state(void) {
     if (b[i] == ' ') i++;
     while (b[i] >= '0' && b[i] <= '9') it = it * 10 + (b[i++] - '0');
     if (c < 0 || c >= NCAT) return;
+    if (s_cat_hidden[c]) c = 4;
     s_selected = c;
     s_item = it < s_list_n[c] ? it : 0;
     anim_snap(&s_item_anim, (float)s_item);
-    anim_snap(&s_cat_anim, (float)c);
+    anim_snap(&s_cat_anim, (float)cat_vpos(c));
     set_label();
 }
 
 /* the app goes to the top of its list, cursor with it */
 static void mark_played(int app) {
-    if (app < 0) return;
+    if (app < 0 || s_apps[app].system == 2) return;
     s_apps[app].played = ++s_played_max;
     save_played();
     build_lists();
@@ -987,13 +1042,18 @@ static void layout_bar(void) {
     drawn = s_scroll;
     for (int i = 0; i < NCAT; i++) {
         if (!s_cat[i]) continue;
-        float d = fabs_(i - s_scroll);
+        if (s_cat_hidden[i]) {
+            s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+            continue;
+        }
+        float vi = (float)cat_vpos(i);
+        float d = fabs_(vi - s_scroll);
         float f = d > 1.0f ? 0.0f : 1.0f - d; /* 1 = selected */
         float scale = CAT_SCALE_INACTIVE + (CAT_SCALE_ACTIVE - CAT_SCALE_INACTIVE) * f;
         float y = BAR_Y + (BAR_Y_ACTIVE - BAR_Y) * f;
         /* firmware alpha tiers: active 1, within 2 0.9, further 0.25 */
         float alpha = d <= 1.0f ? 0.9f + 0.1f * f : d <= 2.0f ? 0.9f : d <= 3.0f ? 0.9f - 0.65f * (d - 2.0f) : 0.25f;
-        s_cat[i]->SetPos(SEL_X + (i - s_scroll) * STEP_X, y, 0.0f);
+        s_cat[i]->SetPos(SEL_X + (vi - s_scroll) * STEP_X, y, 0.0f);
         s_cat[i]->SetScale(scale, scale, 1.0f);
         s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, alpha);
     }
@@ -1053,7 +1113,7 @@ static ui::Text *s_opt_title, *s_opt_rows[OPT_ROWS];
 static int s_opt_open, s_opt_sel, s_opt_app = -1;
 static int s_opt_info; /* showing Information instead of the menu */
 
-static void w_copy(wchar_t *d, int n, const wchar_t *a) {
+void w_copy(wchar_t *d, int n, const wchar_t *a) {
     int i = 0;
     for (; a && a[i] && i < n - 1; i++) d[i] = a[i];
     d[i] = 0;
@@ -1065,6 +1125,100 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
     d[i] = 0;
 }
 
+/* ---------- the side panel: Options (Triangle) and XMB Settings ----------
+ * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
+ * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN };
+static int s_opt_mode, s_opt_top; /* s_opt_top: first row shown (scrolling lists) */
+
+/* (s_cat_hidden: declared with the category bar) */
+#define XS_SETTINGS_PATH "ux0:data/xmbshell/settings.txt"
+static void save_settings(void) {
+    char b[128];
+    int n = 0;
+    for (int c = 0; c < NCAT; c++)
+        if (s_cat_hidden[c]) n += sceClibSnprintf(b + n, sizeof b - n, "hide %d\n", c);
+    SceUID fd = sceIoOpen(XS_SETTINGS_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd >= 0) sceIoWrite(fd, b, n), sceIoClose(fd);
+}
+static void load_settings(void) {
+    char b[256] = {0};
+    SceUID fd = sceIoOpen(XS_SETTINGS_PATH, SCE_O_RDONLY, 0);
+    if (fd < 0) return;
+    sceIoRead(fd, b, sizeof b - 1);
+    sceIoClose(fd);
+    for (char *l = b; *l; l++)
+        if (l[0] == 'h' && l[1] == 'i' && l[2] == 'd' && l[3] == 'e' && l[4] == ' ' && l[5] >= '0' && l[5] < '0' + NCAT &&
+            l[5] != '0' && l[5] != '4')
+            s_cat_hidden[l[5] - '0'] = 1;
+}
+
+static int hidden_count(void) {
+    int n = 0;
+    for (int i = 0; i < s_app_count; i++) n += s_apps[i].hidden != 0;
+    return n;
+}
+static int hidden_app(int k) { /* k-th hidden app */
+    for (int i = 0; i < s_app_count; i++)
+        if (s_apps[i].hidden && k-- == 0) return i;
+    return -1;
+}
+
+/* the XMB Settings rows: categories that can be hidden, then the hidden apps */
+static const int k_cfg_cats[6] = {1, 2, 3, 5, 6, 7};
+#define CFG_ROWS 7
+
+static int opt_count(void) {
+    switch (s_opt_mode) {
+    case OPT_MENU: return 4;
+    case OPT_INFO: return 4;
+    case OPT_MOVE: return NCAT;
+    case OPT_CFG: return CFG_ROWS;
+    case OPT_HIDDEN: return hidden_count();
+    }
+    return 0;
+}
+
+static void opt_line(int r, wchar_t *line) {
+    line[0] = 0;
+    const App *a = s_opt_app >= 0 ? &s_apps[s_opt_app] : NULL;
+    switch (s_opt_mode) {
+    case OPT_MENU: {
+        static const wchar_t *const k[4] = {L"Start", L"Information", L"Move to...", L"Hide"};
+        w_copy(line, 64, k[r]);
+        break;
+    }
+    case OPT_INFO:
+        if (!a) break;
+        if (r == 0) w_copy(line, 64, a->title);
+        if (r == 1) w_copy(line, 64, L"ID  "), w_cat_ascii(line, 64, a->id);
+        if (r == 2) w_copy(line, 64, L"Version  "), w_cat_ascii(line, 64, a->version[0] ? a->version : "-");
+        if (r == 3) w_copy(line, 64, L"Location  "), w_cat_ascii(line, 64, a->system ? "vs0:app" : "ux0:app");
+        break;
+    case OPT_MOVE:
+        w_copy(line, 64, k_cat_names[r]);
+        if (a && a->cat == r) w_cat_ascii(line, 64, "  *");
+        break;
+    case OPT_CFG:
+        if (r < 6) {
+            int c = k_cfg_cats[r];
+            w_copy(line, 64, k_cat_names[c]);
+            w_cat_ascii(line, 64, s_cat_hidden[c] ? ":  Hidden" : ":  Shown");
+        } else {
+            char b[32];
+            sceClibSnprintf(b, sizeof b, "Hidden apps (%d)", hidden_count());
+            w_copy(line, 64, L""), w_cat_ascii(line, 64, b);
+        }
+        break;
+    case OPT_HIDDEN: {
+        int app = hidden_app(r);
+        if (app >= 0) w_copy(line, 64, s_apps[app].title);
+        break;
+    }
+    }
+}
+
+#define OPT_VISIBLE OPT_ROWS
 static void opt_draw(void) {
     float a = s_opt_open ? 1.0f : 0.0f;
     if (s_opt_bg) {
@@ -1072,58 +1226,50 @@ static void opt_draw(void) {
         s_opt_bg->SetColor(0.0f, 0.0f, 0.0f, 0.75f * a); /* SetColor replaces the style colour */
     }
     if (s_opt_title) {
+        static const wchar_t *const titles[5] = {L"Options", L"Information", L"Move to", L"XMB Settings", L"Hidden apps"};
         s_opt_title->SetPos(480.0f - 190.0f, 200.0f, 0.0f);
         s_opt_title->SetColor(1.0f, 1.0f, 1.0f, a * 0.7f);
+        s_opt_title->SetString(paf::wstring(titles[s_opt_mode]));
     }
-    if (s_opt_title) s_opt_title->SetString(paf::wstring(s_opt_info ? L"Information" : L"Options"));
+    int n = opt_count();
+    if (s_opt_sel < s_opt_top) s_opt_top = s_opt_sel;
+    if (s_opt_sel >= s_opt_top + OPT_VISIBLE) s_opt_top = s_opt_sel - OPT_VISIBLE + 1;
     for (int k = 0; k < OPT_ROWS; k++) {
         ui::Text *t = s_opt_rows[k];
         if (!t) continue;
-        if (!s_opt_open || k > NCAT + 1) {
+        int r = s_opt_top + k;
+        if (!s_opt_open || r >= n) {
             t->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
             continue;
         }
         wchar_t line[64];
-        line[0] = 0;
-        if (s_opt_info) {
-            const App *a = s_opt_app >= 0 ? &s_apps[s_opt_app] : NULL;
-            if (!a || k > 3) {
-                t->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
-                continue;
-            }
-            if (k == 0) w_copy(line, 64, a->title);
-            if (k == 1) w_copy(line, 64, L"ID  "), w_cat_ascii(line, 64, a->id);
-            if (k == 2) w_copy(line, 64, L"Version  "), w_cat_ascii(line, 64, a->version[0] ? a->version : "-");
-            if (k == 3) w_copy(line, 64, L"Location  "), w_cat_ascii(line, 64, a->system ? "vs0:app" : "ux0:app");
-            t->SetString(paf::wstring(line));
-            t->SetPos(480.0f - 190.0f, 140.0f - k * 46.0f, 0.0f);
-            t->SetColor(1.0f, 1.0f, 1.0f, k == 0 ? 1.0f : 0.75f);
-            continue;
-        }
-        if (k == 0) w_copy(line, 64, L"Start");
-        else if (k == 1) w_copy(line, 64, L"Information");
-        else {
-            int c = k - 2;
-            w_copy(line, 64, L"Move to ");
-            int n = 0;
-            while (line[n]) n++;
-            for (int i = 0; k_cat_names[c][i] && n < 60; i++) line[n++] = k_cat_names[c][i];
-            if (s_opt_app >= 0 && s_apps[s_opt_app].cat == c) line[n++] = L' ', line[n++] = L'*';
-            line[n] = 0;
-        }
+        opt_line(r, line);
+        if (s_opt_mode == OPT_HIDDEN && n == 0) w_copy(line, 64, L"(none)");
         t->SetString(paf::wstring(line));
-        t->SetPos(480.0f - 190.0f + (k == s_opt_sel ? 12.0f : 0.0f), 140.0f - k * 46.0f, 0.0f);
-        t->SetColor(1.0f, 1.0f, 1.0f, k == s_opt_sel ? 1.0f : 0.5f);
+        int sel = s_opt_mode != OPT_INFO && r == s_opt_sel;
+        t->SetPos(480.0f - 190.0f + (sel ? 12.0f : 0.0f), 140.0f - k * 40.0f, 0.0f);
+        t->SetColor(1.0f, 1.0f, 1.0f, s_opt_mode == OPT_INFO ? (r == 0 ? 1.0f : 0.75f) : sel ? 1.0f : 0.5f);
     }
+}
+
+static void opt_set_mode(int m) {
+    s_opt_mode = m;
+    s_opt_sel = s_opt_top = 0;
+    if (m == OPT_MOVE && s_opt_app >= 0) s_opt_sel = s_apps[s_opt_app].cat;
+    opt_draw();
 }
 
 static void opt_open(void) {
     s_opt_app = cur_app(s_item);
-    if (s_opt_app < 0) return;
+    if (s_opt_app < 0 || s_apps[s_opt_app].system == 2) return; /* XMB Settings has no Options */
     s_opt_open = 1;
-    s_opt_info = 0;
-    s_opt_sel = 0;
-    opt_draw();
+    opt_set_mode(OPT_MENU);
+}
+
+static void cfg_open(void) {
+    s_opt_app = -1;
+    s_opt_open = 1;
+    opt_set_mode(OPT_CFG);
 }
 
 static void opt_close(void) {
@@ -1131,36 +1277,91 @@ static void opt_close(void) {
     opt_draw();
 }
 
-/* moves the app, keeps the cursor on it in its old list's neighbourhood */
-static void opt_apply(void) {
-    if (s_opt_sel == 0) { /* Start */
-        int app = s_opt_app;
-        opt_close();
-        mark_played(app);
-        save_state();
-        launch_app(app, 1);
-        return;
-    }
-    if (s_opt_sel == 1) { /* Information */
-        s_opt_info = 1;
-        opt_draw();
-        return;
-    }
-    int app = s_opt_app, to = s_opt_sel - 2;
-    if (app < 0 || to < 0 || to >= NCAT || s_apps[app].cat == to) {
-        opt_close();
-        return;
-    }
-    s_apps[app].cat = (char)to;
-    s_apps[app].user_cat = (char)to;
-    save_user_cats();
+/* after a change to the lists: keep the cursor in range */
+static void lists_changed(void) {
     s_item_cat[s_selected] = s_item;
     build_lists();
     s_item = s_item_cat[s_selected];
     if (s_item >= s_list_n[s_selected]) s_item = s_list_n[s_selected] ? s_list_n[s_selected] - 1 : 0;
     anim_snap(&s_item_anim, (float)s_item);
-    xs_log("moved %s to %d", s_apps[app].id, to);
-    opt_close();
+    dump_apps();
+}
+
+static void opt_apply(void) {
+    int app = s_opt_app, r = s_opt_sel;
+    switch (s_opt_mode) {
+    case OPT_MENU:
+        if (r == 0) { /* Start */
+            opt_close();
+            mark_played(app);
+            save_state();
+            launch_app(app, 1);
+        } else if (r == 1) {
+            opt_set_mode(OPT_INFO);
+        } else if (r == 2) {
+            opt_set_mode(OPT_MOVE);
+        } else { /* Hide */
+            s_apps[app].hidden = 1;
+            save_user_cats();
+            lists_changed();
+            xs_log("hid %s", s_apps[app].id);
+            opt_close();
+        }
+        return;
+    case OPT_INFO:
+        opt_set_mode(OPT_MENU);
+        return;
+    case OPT_MOVE:
+        if (app >= 0 && r >= 0 && r < NCAT && s_apps[app].cat != r) {
+            s_apps[app].cat = (char)r;
+            s_apps[app].user_cat = (char)r;
+            save_user_cats();
+            lists_changed();
+            xs_log("moved %s to %d", s_apps[app].id, r);
+        }
+        opt_close();
+        return;
+    case OPT_CFG:
+        if (r < 6) {
+            int c = k_cfg_cats[r];
+            s_cat_hidden[c] = !s_cat_hidden[c];
+            save_settings();
+            s_layout_gen++; /* the bar closes up / opens */
+            opt_draw();
+        } else {
+            opt_set_mode(OPT_HIDDEN);
+        }
+        return;
+    case OPT_HIDDEN: {
+        int h = hidden_app(r);
+        if (h >= 0) {
+            s_apps[h].hidden = 0;
+            save_user_cats();
+            lists_changed();
+            xs_log("unhid %s", s_apps[h].id);
+            int n = hidden_count();
+            if (s_opt_sel >= n) s_opt_sel = n ? n - 1 : 0;
+            opt_draw();
+        }
+        return;
+    }
+    }
+}
+
+/* Circle: back one level, or close */
+static void opt_back(void) {
+    if (s_opt_mode == OPT_INFO || s_opt_mode == OPT_MOVE) {
+        int m = s_opt_mode == OPT_MOVE ? 2 : 1;
+        opt_set_mode(OPT_MENU);
+        s_opt_sel = m;
+        opt_draw();
+    } else if (s_opt_mode == OPT_HIDDEN) {
+        opt_set_mode(OPT_CFG);
+        s_opt_sel = 6;
+        opt_draw();
+    } else {
+        opt_close();
+    }
 }
 
 /* D-pad with key repeat when held; X launches. */
@@ -1175,15 +1376,12 @@ static void handle_input(void) {
     old_buttons = pad.buttons;
     /* a launch is under way (or its error dialog is up): the buttons belong to it */
     if (s_launch_frames) return;
-    if (s_opt_open && s_opt_info) {
-        if (pressed & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) s_opt_info = 0, opt_draw();
-        return;
-    }
     if (s_opt_open) {
         if (pressed & SCE_CTRL_CROSS) opt_apply();
-        else if (pressed & (SCE_CTRL_CIRCLE | SCE_CTRL_TRIANGLE)) opt_close();
+        else if (pressed & SCE_CTRL_CIRCLE) opt_back();
+        else if (pressed & SCE_CTRL_TRIANGLE) opt_close();
         else if (pressed & SCE_CTRL_UP && s_opt_sel > 0) s_opt_sel--, opt_draw();
-        else if (pressed & SCE_CTRL_DOWN && s_opt_sel < NCAT + 1) s_opt_sel++, opt_draw();
+        else if (pressed & SCE_CTRL_DOWN && s_opt_sel < opt_count() - 1) s_opt_sel++, opt_draw();
         return;
     }
     if (pressed & SCE_CTRL_TRIANGLE) {
@@ -1230,13 +1428,14 @@ static void handle_input(void) {
     }
     s_rest_frames = 0;
     if (dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) {
-        int sel = s_selected + ((dir & SCE_CTRL_RIGHT) ? 1 : -1);
+        int step = (dir & SCE_CTRL_RIGHT) ? 1 : -1, sel = s_selected + step;
+        while (sel >= 0 && sel < NCAT && s_cat_hidden[sel]) sel += step;
         if (sel < 0 || sel > NCAT - 1) return;
         s_item_cat[s_selected] = s_item;
         s_selected = sel;
         s_item = s_item_cat[sel];
         anim_snap(&s_item_anim, (float)s_item);
-        anim_go(&s_cat_anim, (float)sel, CAT_ANIM_MS);
+        anim_go(&s_cat_anim, (float)cat_vpos(sel), CAT_ANIM_MS);
         save_state();
         set_label();
     } else {
@@ -1355,6 +1554,7 @@ static void frame(void *arg) {
     static int frames, boot_done;
     if (s_bubbles_hidden && !boot_done && ++frames >= 30) {
         boot_done = 1;
+        load_settings();
         scan_apps();
         load_state();
         start_cache_thread();
@@ -1697,7 +1897,7 @@ static void open_page(void) {
     for (int i = 0; i < NCAT; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
     s_label_shadow = (ui::Text *)s_page->FindChild("xmb_cat_label_shadow");
-    anim_snap(&s_cat_anim, (float)s_selected);
+    anim_snap(&s_cat_anim, (float)cat_vpos(s_selected));
     s_opt_bg = s_page->FindChild("xmb_opt_bg");
     s_opt_title = (ui::Text *)s_page->FindChild("xmb_opt_title");
     for (int k = 0; k < OPT_ROWS; k++) {
