@@ -963,7 +963,13 @@ static void launch_app(int app, int direct) {
 static float s_scroll;
 static void set_label(void);
 #define STATE_PATH "ux0:data/xmbshell/state.txt"
+/* category steps only mark the state dirty; frame() writes it once the XMB
+ * has been still for a moment (no file write on the UI thread per press) */
+static int s_state_dirty;
+static uint64_t s_state_t; /* time of the last move */
+#define STATE_FLUSH_US 1500000
 static void save_state(void) {
+    s_state_dirty = 0;
     char b[32];
     int n = sceClibSnprintf(b, sizeof b, "%d %d\n", s_selected, s_item);
     SceUID fd = sceIoOpen(STATE_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
@@ -1425,6 +1431,7 @@ static void handle_input(void) {
         return;
     }
     s_rest_frames = 0;
+    s_state_t = t; /* any move postpones a pending state write */
     if (dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) {
         int step = (dir & SCE_CTRL_RIGHT) ? 1 : -1, sel = s_selected + step;
         while (sel >= 0 && sel < NCAT && s_cat_hidden[sel]) sel += step;
@@ -1434,7 +1441,7 @@ static void handle_input(void) {
         s_item = s_item_cat[sel];
         anim_snap(&s_item_anim, (float)s_item);
         anim_go(&s_cat_anim, (float)cat_vpos(sel), CAT_ANIM_MS);
-        save_state();
+        s_state_dirty = 1; /* written by frame() once still (launch paths save at once) */
         set_label();
     } else {
         int it = s_item + ((dir & SCE_CTRL_DOWN) ? 1 : -1);
@@ -1661,6 +1668,8 @@ static void frame(void *arg) {
         xs_log("status bar input %s", owned ? "off" : "on");
     }
     s_input_owned = owned;
+    /* debounced state.txt write: XMB in front and ~1.5 s without a move */
+    if (s_state_dirty && s_xmb_front && now_us() - s_state_t > STATE_FLUSH_US) save_state();
     uint64_t lt0 = now_us();
     layout_bar();
     layout_items();
