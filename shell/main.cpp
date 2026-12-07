@@ -729,14 +729,18 @@ static graph::Surface *app_icon(int app) {
 
 static int s_items_shown = 1;
 
+static int s_layout_gen; /* bumped when the page is opened again: redraw everything */
 static void layout_items(void) {
     static int bound[ITEM_SLOTS];
-    static int init;
+    static int init, gen = -1;
+    if (gen != s_layout_gen) gen = s_layout_gen, init = 0;
     static float drawn = -1.0f;
     static int drawn_cat = -1;
     if (!init) {
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
         init = 1;
+        drawn = -1.0f;
+        drawn_cat = -1;
     }
     s_item_scroll = anim_val(&s_item_anim);
     int show = s_list_n[s_selected] > 0;
@@ -930,6 +934,8 @@ static void set_label(void) {
  * on the PSP. */
 static void layout_bar(void) {
     static float drawn = -1.0f; /* position last applied to the widgets */
+    static int gen = -1;
+    if (gen != s_layout_gen) gen = s_layout_gen, drawn = -1.0f;
     s_scroll = anim_val(&s_cat_anim);
     if (s_scroll == drawn) return; /* nothing moved: leave the widgets alone */
     drawn = s_scroll;
@@ -1084,9 +1090,11 @@ static void opt_apply(void) {
     if (s_opt_sel == 0) { /* Start */
         int app = s_opt_app;
         opt_close();
-        launch_app(app, 1);
         mark_played(app);
         save_state();
+        /* memory back to SceShell before the app starts (Adrenaline) */
+        s_pending_launch = app;
+        xmb_unload();
         return;
     }
     if (s_opt_sel == 1) { /* Information */
@@ -1252,6 +1260,19 @@ static int on_home_page(void) {
     return pos_x(strip->GetChild(0)) > -480.0f;
 }
 
+/* ---------- give the texture memory back while away from home ----------
+ * Even 1.5 MB kept in SceShell stopped Adrenaline (the PSP emulator needs a
+ * big block when it starts). So whenever the home screen has been gone for a
+ * moment (LiveArea, an app, a game), the XMB's paf plugin is unloaded with
+ * all its textures, and loaded again when the home screen comes back. */
+static void xmb_unload(void);
+static void xmb_reload(void);
+static int s_reloading;      /* LoadAsync in flight */
+static int s_pending_launch = -1; /* Options > Start: launch once unloaded */
+static int s_launch_hold;    /* after a launch: no reload until home was left, or timeout */
+static int s_last_vis = -1;
+static int s_theme_loaded;
+
 static void frame(void *arg) {
     (void)arg;
     if (!s_bubbles_hidden && s_home) {
@@ -1267,51 +1288,66 @@ static void frame(void *arg) {
             xs_log("bubbles hidden (dots %p)", dots);
         }
     }
-    /* theme icons a moment after the home screen is up */
-    static int frames, theme_done;
-    if (s_bubbles_hidden && !theme_done && ++frames >= 30) {
-        theme_done = 1;
-        load_theme_icons();
+    /* first boot: the lists, a moment after the home screen is up */
+    static int frames, boot_done;
+    if (s_bubbles_hidden && !boot_done && ++frames >= 30) {
+        boot_done = 1;
         scan_apps();
         load_state();
         start_cache_thread();
-        xs_stage("theme done");
-        sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
     }
-    if (s_page && s_home) {
-        /* test: does SceShell mark the home scene invisible under a LiveArea? */
-        static int last_vis = -1, vis_frames;
+    /* theme icons whenever the page is (re)opened */
+    if (boot_done && s_page && !s_theme_loaded) {
+        s_theme_loaded = 1;
+        load_theme_icons();
+        if (!s_reloading) {
+            xs_stage("theme done");
+            sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
+        }
+    }
+    if (!s_home) return;
+    int home_shown = s_home->IsVisible() && on_home_page();
+    static int away, back;
+    away = home_shown ? 0 : away + 1;
+    back = home_shown ? back + 1 : 0;
+
+    if (!s_page) {
+        /* unloaded */
+        if (s_input_owned && s_statusbar) s_statusbar->SetActivate(true), s_input_owned = 0;
+        if (s_pending_launch >= 0 && !s_plugin) {
+            int app = s_pending_launch;
+            s_pending_launch = -1;
+            s_launch_hold = 1;
+            launch_app(app, 1);
+        }
+        if (s_launch_hold) {
+            if (!home_shown) s_launch_hold = 0;          /* the app took over */
+            else if (++s_launch_hold > 240) s_launch_hold = 0; /* it never started */
+        }
+        if (!s_plugin && !s_reloading && !s_launch_hold && boot_done && back > 5) xmb_reload();
+        return;
+    }
+    /* loaded: away from home for ~1/3 s -> give the memory back */
+    if (away > 20 && s_pending_launch < 0) {
+        xmb_unload();
+        return;
+    }
+    {
         /* home scene shown, and its strip on the bubble page (not a LiveArea) */
-        int vis = s_home->IsVisible() && on_home_page() && !s_overlays && !quick_menu_open();
+        static int vis_frames;
+        int vis = home_shown && !s_overlays && !quick_menu_open();
         /* a launch that never left home (failed): show the XMB again */
         if (s_launch_frames && vis && ++s_launch_frames > 240) {
             s_launch_frames = 0;
             s_page->Show();
         }
-        if (vis != last_vis) {
+        if (vis != s_last_vis) {
             if (!vis) s_launch_frames = 0;
-            /* back home: apps installed or removed meanwhile? */
-            if (vis && last_vis == 0 && s_apps && count_dirs("ux0:app") != s_ux0_dirs) {
-                int app = cur_app(s_item);
-                char keep[10] = {0};
-                if (app >= 0) sceClibMemcpy(keep, s_apps[app].id, 10);
-                scan_apps();
-                /* app indices changed: forget which icon belonged to which */
-                if (s_icon_surf)
-                    for (int i = 0; i < ICON_CACHE; i++) s_icon_app[i] = -1;
-                s_item = 0;
-                for (int i = 0; i < s_list_n[s_selected]; i++)
-                    if (sceClibStrcmp(s_apps[s_list[s_selected][i]].id, keep) == 0) s_item = i;
-                anim_snap(&s_item_anim, (float)s_item);
-                s_cache_done = 0;
-                start_cache_thread();
-                xs_log("apps changed: list refreshed");
-            }
             xs_log("home visible %d", vis);
             /* the XMB belongs to the home screen only: off over apps and LiveAreas */
             if (vis) s_page->Show();
             else s_page->Hide();
-            last_vis = vis;
+            s_last_vis = vis;
             vis_frames = 0;
         }
         /* input only on the home screen, never under a LiveArea or a game */
@@ -1325,6 +1361,7 @@ static void frame(void *arg) {
             xs_log("status bar input %s", owned ? "off" : "on");
         }
         s_input_owned = owned;
+        if (!s_page) return; /* Options > Start unloaded it */
         layout_bar();
         layout_items();
         update_background();
@@ -1609,8 +1646,13 @@ static void plugin_start_cb(Plugin *plugin) {
     s_plugin = plugin;
     xs_log("plugin started: own surface pool %p", surface_pool());
     open_page();
-    xs_stage("register frame");
-    common::MainThreadCallList::Register(frame, NULL);
+    s_layout_gen++;
+    static int registered;
+    if (!registered) {
+        registered = 1;
+        xs_stage("register frame");
+        common::MainThreadCallList::Register(frame, NULL);
+    }
 }
 
 /* paf gives a plugin small default memory: textures ran out after 4 theme
@@ -1660,6 +1702,71 @@ static void plugin_load(void) {
     xs_stage("plugin load");
     Plugin::LoadSync(param);
     xs_stage("plugin load returned");
+}
+
+static void unload_done(const char *name) {
+    (void)name;
+    xs_log("xmb unloaded");
+}
+
+static void xmb_unload(void) {
+    if (!s_plugin) return;
+    /* our references to textures first: they live in the plugin's pool */
+    if (s_icon_surf)
+        for (int i = 0; i < ICON_CACHE; i++) {
+            s_icon_surf[i] = intrusive_ptr<graph::Surface>();
+            s_icon_app[i] = -1;
+        }
+    if (s_bg_surf) *s_bg_surf = intrusive_ptr<graph::Surface>();
+    s_bg_app = -1;
+    s_bg_drawn = -1.0f;
+    s_opt_open = s_opt_info = 0;
+    for (int i = 0; i < NCAT; i++) s_cat[i] = NULL;
+    for (int k = 0; k < ITEM_SLOTS; k++) s_items[k] = NULL, s_item_icons[k] = NULL;
+    for (int k = 0; k < OPT_ROWS; k++) s_opt_rows[k] = NULL;
+    s_label = s_label_shadow = NULL;
+    s_opt_title = NULL;
+    s_opt_bg = s_bg = NULL;
+    s_page = NULL;
+    Plugin *pl = s_plugin;
+    s_plugin = NULL;
+    s_theme_loaded = 0;
+    s_last_vis = -1;
+    Plugin::PageCloseParam pcp;
+    pl->PageClose("xmb_page", pcp);
+    Plugin::UnloadAsync(pl, unload_done, 0);
+    xs_log("xmb unloading (memory back to SceShell)");
+}
+
+static void reload_done(Plugin *plugin) {
+    (void)plugin;
+    s_reloading = 0;
+}
+
+static void xmb_reload(void) {
+    s_reloading = 1;
+    /* apps installed or removed meanwhile? */
+    if (s_apps && count_dirs("ux0:app") != s_ux0_dirs) {
+        int app = cur_app(s_item);
+        char keep[10] = {0};
+        if (app >= 0) sceClibMemcpy(keep, s_apps[app].id, 10);
+        scan_apps();
+        s_item = 0;
+        for (int i = 0; i < s_list_n[s_selected]; i++)
+            if (sceClibStrcmp(s_apps[s_list[s_selected][i]].id, keep) == 0) s_item = i;
+        anim_snap(&s_item_anim, (float)s_item);
+        s_cache_done = 0;
+        start_cache_thread();
+        xs_log("apps changed: list refreshed");
+    }
+    Plugin::InitParam param;
+    param.name = "xmbshell_plugin";
+    param.resource_file = RCO_PATH;
+    param.caller_name = "__main__";
+    param.start_func = plugin_start_cb;
+    param.set_param_func = plugin_set_param;
+    Plugin::LoadAsync(param, reload_done);
+    xs_log("xmb reloading");
 }
 
 /* ---------- called from boot.c (hooks live in C: TAI_CONTINUE is C-only) ---------- */
