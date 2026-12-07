@@ -27,6 +27,7 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/touch.h>
 #include <stdarg.h>
 
 #include "png.h"
@@ -1818,6 +1819,133 @@ static void opt_back(void) {
     }
 }
 
+/* one category left (-1) or right (+1), skipping hidden ones; 1 if it moved */
+static int move_cat(int step) {
+    int sel = s_selected + step;
+    while (sel >= 0 && sel < NCAT && s_cat_hidden[sel]) sel += step;
+    if (sel < 0 || sel > NCAT - 1) return 0;
+    s_item_cat[s_selected] = s_item;
+    s_selected = sel;
+    s_item = s_item_cat[sel];
+    anim_snap(&s_item_anim, (float)s_item);
+    anim_go(&s_cat_anim, (float)cat_vpos(sel), CAT_ANIM_MS);
+    s_state_dirty = 1; /* written by frame() once still (launch paths save at once) */
+    set_label();
+    return 1;
+}
+
+/* list cursor to it (clamped); 1 if it moved */
+static int move_item(int it) {
+    int n = view_n();
+    if (it > n - 1) it = n - 1;
+    if (it < 0) it = 0;
+    if (it == s_item) return 0;
+    s_item = it;
+    anim_go(&s_item_anim, (float)it, ITEM_ANIM_MS);
+    return 1;
+}
+
+/* ---------- front touch panel: swipe and tap ----------
+ * Horizontal drag: a category per 70 px. Vertical drag: a row per row
+ * height, and a flick carries on. Tap: the selected row launches, another
+ * row or a category icon is selected. In a folder, a drag to the right or a
+ * tap on the breadcrumb goes back. The top 32 px stay the system's (tray). */
+#define TOUCH_CAT_PX 70
+#define TOUCH_ROW_PX ITEM_STEP /* screen px per row */
+static void touch_input(void) {
+    static int down, sx, sy, ly, axis, applied, start_item;
+    static uint64_t t0, tl;
+    static float vy; /* px/s, smoothed */
+    SceTouchData td;
+    sce_paf_memset(&td, 0, sizeof td);
+    if (sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1) < 0) return;
+    int on = td.reportNum > 0;
+    int x = on ? td.report[0].x / 2 : 0, y = on ? td.report[0].y / 2 : 0; /* panel 1920x1088 -> screen */
+    uint64_t now = now_us();
+    if (on && !down) {
+        if (y < 32) { /* the status bar's edge: not ours */
+            down = 2;
+            return;
+        }
+        down = 1, sx = x, sy = ly = y, axis = 0, applied = 0, start_item = s_item, t0 = tl = now, vy = 0.0f;
+        static int logged;
+        if (!logged) logged = 1, xs_log("touch: first press at %d,%d", x, y);
+        return;
+    }
+    if (down == 2) {
+        if (!on) down = 0;
+        return;
+    }
+    if (!down) return;
+    if (on) {
+        int dx = x - sx, dy = y - sy;
+        int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+        if (!axis && (ax > 18 || ay > 18)) axis = ax > ay ? 1 : 2;
+        if (now > tl) {
+            float inst = (float)(y - ly) * 1e6f / (float)(now - tl);
+            vy = vy * 0.6f + inst * 0.4f;
+        }
+        ly = y, tl = now;
+        if (axis == 1) {
+            if (s_open_folder) {
+                if (dx > TOUCH_CAT_PX) folder_close(), down = 2; /* drag right: back */
+                return;
+            }
+            int want = -dx / TOUCH_CAT_PX; /* finger left = next category */
+            while (applied < want) move_cat(1), applied++;
+            while (applied > want) move_cat(-1), applied--;
+            s_rest_frames = 0, s_state_t = now;
+        } else if (axis == 2) {
+            move_item(start_item + (int)(-dy / TOUCH_ROW_PX)); /* finger up = further down the list */
+            s_rest_frames = 0, s_state_t = now;
+        }
+        return;
+    }
+    /* released */
+    down = 0;
+    if (axis == 2) {
+        if (now - tl > 80000) vy = 0.0f; /* the finger stopped before lifting */
+        if (vy > 700.0f || vy < -700.0f) {
+            int extra = (int)(-vy / 500.0f);
+            if (extra > 12) extra = 12;
+            if (extra < -12) extra = -12;
+            move_item(s_item + extra);
+        }
+        return;
+    }
+    if (axis || now - t0 > 400000) return; /* a drag, or a long press: no tap */
+    /* tap, in screen px (paf y up -> screen y down) */
+    float bar_y = 272.0f - BAR_Y, sel_x = SEL_X + 480.0f;
+    float row_sel = 272.0f - ITEM_SEL_Y, row_below1 = 272.0f - ITEM_BELOW1_Y, row_above = 272.0f - ITEM_ABOVE_Y;
+    if (s_open_folder && x < 250) { /* the breadcrumb */
+        folder_close();
+        return;
+    }
+    if (y > bar_y - 45.0f && y < bar_y + 45.0f) { /* the category bar */
+        if (s_open_folder) {
+            folder_close();
+            return;
+        }
+        float f = ((float)x - sel_x) / STEP_X;
+        int steps = (int)(f + (f >= 0 ? 0.5f : -0.5f));
+        for (; steps > 0; steps--) move_cat(1);
+        for (; steps < 0; steps++) move_cat(-1);
+        return;
+    }
+    if (x < sel_x - 60.0f) return; /* left of the list */
+    if (y > row_sel - 30.0f && y < row_sel + 30.0f) {
+        launch_selected();
+        return;
+    }
+    if (y > row_sel + 30.0f) {
+        float f = ((float)y - row_below1) / TOUCH_ROW_PX;
+        move_item(s_item + 1 + (int)(f + (f >= 0 ? 0.5f : -0.5f)));
+    } else if (y > row_above - 25.0f && y < row_above + 25.0f) {
+        move_item(s_item - 1);
+    }
+    s_rest_frames = 0, s_state_t = now;
+}
+
 /* D-pad with key repeat when held; X launches. */
 static void handle_input(void) {
     static unsigned held, old_buttons;
@@ -1842,6 +1970,8 @@ static void handle_input(void) {
         opt_open();
         return;
     }
+    touch_input();
+    if (s_launch_frames) return; /* a tap launched */
     if (pressed & s_btn_ok) launch_selected();
     if (pressed & s_btn_back && s_open_folder) {
         folder_close();
@@ -1903,23 +2033,8 @@ static void handle_input(void) {
         if (dir & SCE_CTRL_LEFT) folder_close(); /* left goes back, as on the PS3 */
         return;
     }
-    if (dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) {
-        int step = (dir & SCE_CTRL_RIGHT) ? 1 : -1, sel = s_selected + step;
-        while (sel >= 0 && sel < NCAT && s_cat_hidden[sel]) sel += step;
-        if (sel < 0 || sel > NCAT - 1) return;
-        s_item_cat[s_selected] = s_item;
-        s_selected = sel;
-        s_item = s_item_cat[sel];
-        anim_snap(&s_item_anim, (float)s_item);
-        anim_go(&s_cat_anim, (float)cat_vpos(sel), CAT_ANIM_MS);
-        s_state_dirty = 1; /* written by frame() once still (launch paths save at once) */
-        set_label();
-    } else {
-        int it = s_item + ((dir & SCE_CTRL_DOWN) ? 1 : -1);
-        if (it < 0 || it >= view_n()) return;
-        s_item = it;
-        anim_go(&s_item_anim, (float)it, ITEM_ANIM_MS);
-    }
+    if (dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) move_cat((dir & SCE_CTRL_RIGHT) ? 1 : -1);
+    else move_item(s_item + ((dir & SCE_CTRL_DOWN) ? 1 : -1));
 }
 
 static int s_overlays; /* pages open over the home screen */

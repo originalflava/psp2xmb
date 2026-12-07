@@ -22,6 +22,7 @@ target_link_libraries(xmbshell
   SceKernelThreadMgr_stub
   SceIofilemgr_stub
   SceCtrl_stub
+  SceTouch_stub     # front panel swipe/tap (approved new library)
   SceRegistryMgr_stub
   SceAppMgr_stub
   SceDriverUser_stub
