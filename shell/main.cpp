@@ -119,7 +119,9 @@ static const wchar_t *const k_cat_names[NCAT] = {L"Settings", L"Photo", L"Music"
 #define BAR_Y PS3_Y(289.0f)            /* CAT_Y: inactive icon centre */
 #define BAR_Y_ACTIVE PS3_Y(279.0f)     /* active icon 10 px higher */
 #define STEP_X (203.0f * 0.5f)         /* CAT_SPACING */
-#define CAT_LABEL_Y PS3_Y(342.0f)
+/* label ~15 px under the active icon's edge: the PS3's icon art has more
+ * padding than ours, so its 342 sat on top of our icon */
+#define CAT_LABEL_Y (BAR_Y_ACTIVE - 42.0f - 24.0f)
 #define CAT_ICON_PX 96.0f              /* our category plane */
 #define CAT_SCALE_ACTIVE (84.0f / CAT_ICON_PX)   /* CAT_ICON_ACTIVE 168 */
 #define CAT_SCALE_INACTIVE (58.5f / CAT_ICON_PX) /* CAT_ICON_INACTIVE 117 */
@@ -561,7 +563,7 @@ static const char *system_uri(const wchar_t *t) {
 }
 
 #define CAT_GAME 4
-#define ITEM_TEXT_X PS3_X(683.0f)  /* left edge of the item names */
+#define ITEM_TEXT_X (SEL_X + 78.0f) /* left edge of the item names: clear of the selected icon (90 px) */
 #define ITEM_W 600.0f
 #define ITEM_SEL_Y PS3_Y(515.0f)        /* ITEM_FOCUS_Y */
 #define ITEM_BELOW1_Y PS3_Y(515.0f + 87.0f + 80.0f) /* + ITEM_ACTIVE_PAD + ITEM_SPACING */
