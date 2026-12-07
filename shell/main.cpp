@@ -238,6 +238,11 @@ static void anim_snap(Anim *a, float v) {
     a->t = now_us();
 }
 static Anim s_cat_anim = {4.0f, 0.0f, 4.0f, 0, 0.0f}, s_item_anim;
+/* C2: 0..1 while the Options panel is open: dims the background and fades
+ * everything but the selected item, category and the panel itself */
+static float s_dim;
+static int s_opt_open; /* the Options / XMB Settings panel is up */
+#define DIM_FADE 0.65f /* unselected icons/text keep 35% of their alpha at full dim */
 
 /* ---------- Game: installed apps (ux0:app) ---------- */
 
@@ -868,6 +873,7 @@ static void layout_items(void) {
     if (gen != s_layout_gen) gen = s_layout_gen, init = 0;
     static float drawn = -1.0f;
     static int drawn_cat = -1;
+    static float drawn_dim = -1.0f;
     if (!init) {
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
         init = 1;
@@ -886,8 +892,9 @@ static void layout_items(void) {
     if (drawn_cat != s_selected) {
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
     }
-    if (drawn == s_item_scroll && drawn_cat == s_selected) return;
+    if (drawn == s_item_scroll && drawn_cat == s_selected && drawn_dim == s_dim) return;
     drawn = s_item_scroll;
+    drawn_dim = s_dim;
     drawn_cat = s_selected;
 
     for (int k = 0; k < ITEM_SLOTS; k++) {
@@ -932,6 +939,7 @@ static void layout_items(void) {
         else if (d <= 2.0f) alpha = 0.8f - 0.3f * (d - 1.0f);
         else if (d <= 3.0f) alpha = 0.5f - 0.2f * (d - 2.0f);
         else alpha = 0.3f;
+        if (pos != s_item) alpha *= 1.0f - DIM_FADE * s_dim;
         if (t) {
             float ts = 1.0f + (ITEM_TEXT_ACTIVE - 1.0f) * f;
             /* scaling is about the widget's centre: keep the left edge put */
@@ -1195,8 +1203,10 @@ static void layout_bar(void) {
     static int gen = -1;
     if (gen != s_layout_gen) gen = s_layout_gen, drawn = -1.0f;
     s_scroll = anim_val(&s_cat_anim);
-    if (s_scroll == drawn) return; /* nothing moved: leave the widgets alone */
+    static float drawn_dim = -1.0f;
+    if (s_scroll == drawn && s_dim == drawn_dim) return; /* nothing moved: leave the widgets alone */
     drawn = s_scroll;
+    drawn_dim = s_dim;
     for (int i = 0; i < NCAT; i++) {
         if (!s_cat[i]) continue;
         if (s_cat_hidden[i]) {
@@ -1210,6 +1220,7 @@ static void layout_bar(void) {
         float y = BAR_Y + (BAR_Y_ACTIVE - BAR_Y) * f;
         /* firmware alpha tiers: active 1, within 2 0.9, further 0.25 */
         float alpha = d <= 1.0f ? 0.9f + 0.1f * f : d <= 2.0f ? 0.9f : d <= 3.0f ? 0.9f - 0.65f * (d - 2.0f) : 0.25f;
+        if (i != s_selected) alpha *= 1.0f - DIM_FADE * s_dim;
         s_cat[i]->SetPos(SEL_X + (vi - s_scroll) * STEP_X, y, 0.0f);
         s_cat[i]->SetScale(scale, scale, 1.0f);
         s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, alpha);
@@ -1225,6 +1236,23 @@ static int s_bg_app = -1;     /* app whose picture is on s_bg */
 static float s_bg_alpha, s_bg_drawn = -1.0f;
 static int s_rest_frames;     /* frames the selection has not moved */
 static int s_bg_wait_gen = -1, s_bg_wait_app = -1;
+
+static ui::Widget *s_dim_plane;
+static void update_dim(void) {
+    static uint64_t t_last;
+    static float drawn = -1.0f;
+    uint64_t now = now_us();
+    float dt = t_last ? (now - t_last) * 1e-6f : 0.0f;
+    t_last = now;
+    if (dt > 0.05f) dt = 0.05f;
+    float target = s_opt_open ? 1.0f : 0.0f;
+    s_dim += (target - s_dim) * (1.0f - exp_neg(dt * (1.0f / 0.07f))); /* tau 70 ms */
+    if (fabs_(target - s_dim) < 0.01f) s_dim = target;
+    if (s_dim_plane && s_dim != drawn) {
+        drawn = s_dim;
+        s_dim_plane->SetColor(0.0f, 0.0f, 0.0f, 0.45f * s_dim);
+    }
+}
 
 static void update_background(void) {
     if (!s_bg) return;
@@ -1272,7 +1300,7 @@ static void update_background(void) {
 #define OPT_ROWS 10 /* Start, Information, Move to x8 */
 static ui::Widget *s_opt_bg;
 static ui::Text *s_opt_title, *s_opt_rows[OPT_ROWS];
-static int s_opt_open, s_opt_sel, s_opt_app = -1;
+static int s_opt_sel, s_opt_app = -1; /* s_opt_open: declared with s_dim */
 
 void w_copy(wchar_t *d, int n, const wchar_t *a) {
     int i = 0;
@@ -1850,6 +1878,7 @@ static void frame(void *arg) {
     s_input_owned = owned;
     /* debounced state.txt write: XMB in front and ~1.5 s without a move */
     if (s_state_dirty && s_xmb_front && now_us() - s_state_t > STATE_FLUSH_US) save_state();
+    update_dim();
     uint64_t lt0 = now_us();
     layout_bar();
     layout_items();
@@ -2087,6 +2116,8 @@ static void open_page(void) {
     }
     opt_draw(); /* hidden */
     s_bg = s_page->FindChild("xmb_bg");
+    s_dim_plane = s_page->FindChild("xmb_dim");
+    if (s_dim_plane) s_dim_plane->SetColor(0.0f, 0.0f, 0.0f, 0.0f), s_dim_plane->SetPos(0.0f, 0.0f, 0.0f);
     if (s_bg) {
         s_bg->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
         s_bg->SetPos(0.0f, 0.0f, 0.0f);

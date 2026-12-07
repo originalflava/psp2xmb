@@ -10,6 +10,10 @@
         <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_bg">
           <layout_hint size="960, 544" />
         </plane>
+        <!-- C2: dims the background behind the Options panel -->
+        <plane style="xmb_style_panel" id="xmb_dim">
+          <layout_hint size="960, 544" />
+        </plane>
         <!-- category bar; code places the icons around the selected one -->
         <plane style="xmb_style_icon" texture="tex_cat_settings" id="xmb_cat_0">
           <layout_hint size="96, 96" />
