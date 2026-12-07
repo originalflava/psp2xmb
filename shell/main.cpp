@@ -1180,13 +1180,11 @@ static void launch_selected(void) {
     save_state();
 }
 
-static ui::Text *s_label_shadow;
 /* s_scroll: animated position of the bar, in icons (declared above) */
 
 static void set_label(void) {
     paf::wstring name(k_cat_names[s_selected]);
     if (s_label) s_label->SetString(name);
-    if (s_label_shadow) s_label_shadow->SetString(name);
 }
 
 /* Called every frame: eases the bar toward the selected category. The
@@ -1217,7 +1215,6 @@ static void layout_bar(void) {
         s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, alpha);
     }
     if (s_label) s_label->SetPos(snapf(SEL_X), snapf(CAT_LABEL_Y), 0.0f);
-    if (s_label_shadow) s_label_shadow->SetPos(snapf(SEL_X) + 2.0f, snapf(CAT_LABEL_Y) - 2.0f, 0.0f);
 }
 
 /* ---------- PS3-style background: the selected game's pic0 ---------- */
@@ -2077,7 +2074,6 @@ static void open_page(void) {
     static const char *const ids[NCAT] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5", "xmb_cat_6", "xmb_cat_7"};
     for (int i = 0; i < NCAT; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
-    s_label_shadow = (ui::Text *)s_page->FindChild("xmb_cat_label_shadow");
     anim_snap(&s_cat_anim, (float)cat_vpos(s_selected));
     s_opt_bg = s_page->FindChild("xmb_opt_bg");
     s_opt_title = (ui::Text *)s_page->FindChild("xmb_opt_title");
