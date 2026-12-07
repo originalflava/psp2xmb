@@ -802,7 +802,8 @@ static void layout_items(void) {
         else alpha = 0.3f;
         if (t) {
             float ts = 1.0f + (ITEM_TEXT_ACTIVE - 1.0f) * f;
-            t->SetPos(ITEM_TEXT_X + ITEM_W / 2, y, 0.0f);
+            /* scaling is about the widget's centre: keep the left edge put */
+            t->SetPos(ITEM_TEXT_X + ITEM_W / 2 * ts, y, 0.0f);
             t->SetScale(ts, ts, 1.0f);
             t->SetColor(1.0f, 1.0f, 1.0f, alpha);
         }
@@ -1269,6 +1270,9 @@ static int on_home_page(void) {
  * all its textures, and loaded again when the home screen comes back. */
 static void xmb_reload(void);
 static int s_reloading;      /* LoadAsync in flight */
+static volatile int s_rescanning; /* app check thread running */
+static void start_rescan(void);
+static void finish_rescan(void);
 static int s_launch_hold;    /* after a launch: no reload until home was left, or timeout */
 static int s_last_vis = -1;
 static int s_theme_loaded;
@@ -1324,11 +1328,15 @@ static void frame(void *arg) {
             if (!home_shown) s_launch_hold = 0;          /* the app took over */
             else if (++s_launch_hold > 240) s_launch_hold = 0; /* it never started */
         }
-        if (!s_plugin && !s_reloading && !s_launch_hold && boot_done && back > 5) xmb_reload();
+        /* check for new/removed apps as soon as home is back, before reloading */
+        if (back == 30 && !s_rescanning) start_rescan();
+        if (!s_plugin && !s_reloading && !s_launch_hold && boot_done && back > 60 && !s_rescanning) xmb_reload();
         return;
     }
     /* loaded: away from home for ~1/3 s -> give the memory back */
-    if (away > 20 && s_pending_launch < 0) {
+    /* ~1 s: Adrenaline restarts itself while starting and the home screen
+     * shows for a moment in between; that must not count */
+    if (away > 60 && s_pending_launch < 0) {
         xmb_unload();
         return;
     }
@@ -1351,7 +1359,7 @@ static void frame(void *arg) {
             vis_frames = 0;
         }
         /* input only on the home screen, never under a LiveArea or a game */
-        if (vis && ++vis_frames > 30) handle_input();
+        if (vis && ++vis_frames > 30 && !s_rescanning) handle_input();
         /* While the XMB has the buttons, SceShell's status bar is off for
          * input (as the hidden bubbles are): the D-pad selected the
          * notification corner under the XMB. */
@@ -1362,6 +1370,7 @@ static void frame(void *arg) {
         }
         s_input_owned = owned;
         if (!s_page) return; /* Options > Start unloaded it */
+        finish_rescan();
         layout_bar();
         layout_items();
         update_background();
@@ -1743,22 +1752,47 @@ static void reload_done(Plugin *plugin) {
     s_reloading = 0;
 }
 
+/* Apps installed or removed while away? Checked on a thread of its own: file
+ * access on SceShell's main thread right after Adrenaline exits hung the
+ * shell. The main thread leaves the lists alone while s_rescanning. */
+static char s_rescan_keep[10];
+static volatile int s_rescan_result; /* 1 = lists rebuilt */
+
+static int rescan_thread(SceSize, void *) {
+    if (count_dirs("ux0:app") != s_ux0_dirs) {
+        scan_apps();
+        s_rescan_result = 1;
+    }
+    s_rescanning = 0;
+    return sceKernelExitDeleteThread(0);
+}
+
+static void start_rescan(void) {
+    int app = cur_app(s_item);
+    sce_paf_memset(s_rescan_keep, 0, sizeof s_rescan_keep);
+    if (app >= 0) sceClibMemcpy(s_rescan_keep, s_apps[app].id, 10);
+    s_rescanning = 1;
+    SceUID t = sceKernelCreateThread("xmbshell_rescan", rescan_thread, 0xA0, 0x8000, 0, 0, NULL);
+    if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) s_rescanning = 0;
+}
+
+/* main thread: after a rescan, put the cursor back on the same app */
+static void finish_rescan(void) {
+    if (!s_rescan_result || s_rescanning) return;
+    s_rescan_result = 0;
+    if (s_icon_surf)
+        for (int i = 0; i < ICON_CACHE; i++) s_icon_surf[i] = intrusive_ptr<graph::Surface>(), s_icon_app[i] = -1;
+    s_item = 0;
+    for (int i = 0; i < s_list_n[s_selected]; i++)
+        if (sceClibStrcmp(s_apps[s_list[s_selected][i]].id, s_rescan_keep) == 0) s_item = i;
+    anim_snap(&s_item_anim, (float)s_item);
+    s_cache_done = 0;
+    start_cache_thread();
+    xs_log("apps changed: list refreshed");
+}
+
 static void xmb_reload(void) {
     s_reloading = 1;
-    /* apps installed or removed meanwhile? */
-    if (s_apps && count_dirs("ux0:app") != s_ux0_dirs) {
-        int app = cur_app(s_item);
-        char keep[10] = {0};
-        if (app >= 0) sceClibMemcpy(keep, s_apps[app].id, 10);
-        scan_apps();
-        s_item = 0;
-        for (int i = 0; i < s_list_n[s_selected]; i++)
-            if (sceClibStrcmp(s_apps[s_list[s_selected][i]].id, keep) == 0) s_item = i;
-        anim_snap(&s_item_anim, (float)s_item);
-        s_cache_done = 0;
-        start_cache_thread();
-        xs_log("apps changed: list refreshed");
-    }
     Plugin::InitParam param;
     param.name = "xmbshell_plugin";
     param.resource_file = RCO_PATH;
