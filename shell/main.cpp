@@ -1172,6 +1172,9 @@ static void frame(void *arg) {
                 char keep[10] = {0};
                 if (app >= 0) sceClibMemcpy(keep, s_apps[app].id, 10);
                 scan_apps();
+                /* app indices changed: forget which icon belonged to which */
+                if (s_icon_surf)
+                    for (int i = 0; i < ICON_CACHE; i++) s_icon_app[i] = -1;
                 s_item = 0;
                 for (int i = 0; i < s_list_n[s_selected]; i++)
                     if (sceClibStrcmp(s_apps[s_list[s_selected][i]].id, keep) == 0) s_item = i;
