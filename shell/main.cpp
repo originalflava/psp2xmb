@@ -193,32 +193,49 @@ static void write_file(const char *path, const char *buf, int len) {
 
 static float fabs_(float v) { return v < 0 ? -v : v; }
 
-/* ---------- PS3 motion: time-based slides, easeOutCubic (fast start, no bounce) ---------- */
+/* ---------- PS3 motion: time-based critically damped spring (no overshoot) ----------
+ * A new target keeps the current velocity, so a held D-pad glides instead of
+ * restarting a slide on every step. Stepped from now_us(), so the speed does not
+ * depend on the frame rate. */
 static uint64_t now_us(void) { return sceKernelGetProcessTimeWide(); }
 struct Anim {
-    float from, to;
-    uint64_t t0;
-    int ms;
+    float pos, vel, to;
+    uint64_t t;
+    float w; /* stiffness, 1/s: ~99% of the way after 6500/w ms */
 };
-static float anim_val(const Anim *a) {
-    if (a->ms <= 0) return a->to;
-    float t = (float)(now_us() - a->t0) / (a->ms * 1000.0f);
-    if (t >= 1.0f) return a->to;
-    if (t <= 0.0f) return a->from;
-    float u = 1.0f - t;
-    return a->from + (a->to - a->from) * (1.0f - u * u * u);
+/* e^-y for y >= 0 without libm: 1/(1+y+y²/2+y³/6), < 0.2% off for y <= 0.5 */
+static float exp_neg(float y) { return 1.0f / (1.0f + y + y * y * 0.5f + y * y * y * (1.0f / 6.0f)); }
+static float anim_val(Anim *a) {
+    uint64_t now = now_us();
+    if (a->w <= 0 || !a->t) return a->t = now, a->pos;
+    uint64_t dus = now - a->t;
+    a->t = now;
+    if (dus > 100000) { /* hidden for a while (game, overlay): just arrive */
+        a->pos = a->to, a->vel = 0;
+        return a->pos;
+    }
+    float dt = dus * 1e-6f;
+    while (dt > 0) { /* closed-form step, sliced so exp_neg stays accurate */
+        float h = dt > 0.016f ? 0.016f : dt;
+        dt -= h;
+        float x = a->pos - a->to, e = exp_neg(a->w * h), k = (a->vel + a->w * x) * h;
+        a->pos = a->to + (x + k) * e;
+        a->vel = (a->vel - a->w * k) * e;
+    }
+    if (fabs_(a->pos - a->to) < 0.0005f && fabs_(a->vel) < 0.01f) a->pos = a->to, a->vel = 0;
+    return a->pos;
 }
 static void anim_go(Anim *a, float to, int ms) {
-    a->from = anim_val(a);
+    anim_val(a); /* bring pos/vel up to now; velocity carries over */
     a->to = to;
-    a->t0 = now_us();
-    a->ms = ms;
+    a->w = 6500.0f / (float)(ms > 0 ? ms : 1); /* 99% there after ms, like the old ease-out */
 }
 static void anim_snap(Anim *a, float v) {
-    a->from = a->to = v;
-    a->ms = 0;
+    a->pos = a->to = v;
+    a->vel = 0;
+    a->t = now_us();
 }
-static Anim s_cat_anim = {4.0f, 4.0f, 0, 0}, s_item_anim;
+static Anim s_cat_anim = {4.0f, 0.0f, 4.0f, 0, 0.0f}, s_item_anim;
 
 /* ---------- Game: installed apps (ux0:app) ---------- */
 
