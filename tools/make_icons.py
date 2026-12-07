@@ -12,8 +12,10 @@ def canvas():
     im = Image.new("RGBA", (N * S, N * S), (0, 0, 0, 0))
     return im, ImageDraw.Draw(im)
 
+OUT = 64  # stored size: 16 KB of texture memory each (drawn at up to 84 px)
+
 def save(im, path):
-    im.resize((N, N), Image.LANCZOS).save(path)
+    im.resize((OUT, OUT), Image.LANCZOS).save(path)
 
 W = (255, 255, 255, 255)
 
@@ -67,10 +69,18 @@ def utilities(d):  # toolbox with a handle
     d.rectangle([12 * S, 48 * S, 84 * S, 53 * S], fill=(0, 0, 0, 0))
     d.rounded_rectangle([42 * S, 44 * S, 54 * S, 58 * S], radius=2 * S, fill=W)
 
+def emulators(d):  # game cartridge
+    d.rounded_rectangle([20 * S, 12 * S, 76 * S, 84 * S], radius=6 * S, fill=W)
+    d.rectangle([28 * S, 22 * S, 68 * S, 50 * S], fill=(0, 0, 0, 0))
+    for i in range(5):
+        x = 26 + i * 10
+        d.rectangle([x * S, 70 * S, (x + 5) * S, 84 * S], fill=(0, 0, 0, 0))
+    d.rectangle([20 * S, 60 * S, 76 * S, 64 * S], fill=(0, 0, 0, 0))
+
 out = sys.argv[1] if len(sys.argv) > 1 else "shell/rco/texture"
 os.makedirs(out, exist_ok=True)
 for name, fn in [("settings", settings), ("photo", photo), ("music", music), ("video", video),
-                 ("game", game), ("network", network), ("utilities", utilities)]:
+                 ("game", game), ("network", network), ("utilities", utilities), ("emulators", emulators)]:
     im, d = canvas()
     fn(d)
     save(im, os.path.join(out, f"cat_{name}.png"))

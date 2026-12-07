@@ -32,6 +32,9 @@
         <plane style="xmb_style_icon" texture="tex_cat_utilities" id="xmb_cat_6">
           <layout_hint size="96, 96" />
         </plane>
+        <plane style="xmb_style_icon" texture="tex_cat_emulators" id="xmb_cat_7">
+          <layout_hint size="96, 96" />
+        </plane>
         <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_0">
           <layout_hint size="80, 80" />
         </plane>
@@ -126,6 +129,9 @@
         <text style="xmb_style_item" id="xmb_opt_8">
           <layout_hint size="340, 44" />
         </text>
+        <text style="xmb_style_item" id="xmb_opt_9">
+          <layout_hint size="340, 44" />
+        </text>
       </plane>
     </page>
   </pagetable>
@@ -161,6 +167,7 @@
     <texture src="texture/cat_game.png" type="texture/png" id="tex_cat_game" />
     <texture src="texture/cat_network.png" type="texture/png" id="tex_cat_network" />
     <texture src="texture/cat_utilities.png" type="texture/png" id="tex_cat_utilities" />
+    <texture src="texture/cat_emulators.png" type="texture/png" id="tex_cat_emulators" />
   </texturetable>
   <filetable />
 </resource>

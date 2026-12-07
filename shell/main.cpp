@@ -101,14 +101,15 @@ extern "C" void xs_stage(const char *step) {
 
 static Plugin *s_plugin;
 static ui::Scene *s_page;
-#define NCAT 7 /* Settings Photo Music Video Game Network Utilities */
+#define NCAT 8 /* Settings Photo Music Video Game Network Utilities Emulators
+                (indices stay put: categories.txt stores them) */
 static ui::Widget *s_cat[NCAT];
 static ui::Text *s_label;
 static ui::Widget *volatile s_home; /* SceShell's home scene */
 static int s_bubbles_hidden;
 static int s_selected = 4; /* Game */
 
-static const wchar_t *const k_cat_names[NCAT] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Network", L"Utilities"};
+static const wchar_t *const k_cat_names[NCAT] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Network", L"Utilities", L"Emulators"};
 
 /* XMB geometry from the PS3's own (firmware / RPCS3-measured values, as
  * collected by xmb-web), 1920x1080 scaled to 960x544, in paf coordinates
@@ -345,6 +346,26 @@ static int count_dirs(const char *base) {
     return n;
 }
 
+/* where an installed app goes by default (the user's Move to wins): emulators
+ * and utilities by name or title ID, everything else Game */
+#define CAT_UTILITIES 6
+#define CAT_EMULATORS 7
+static int homebrew_cat(const char *id, const wchar_t *t) {
+    static const char *const emu[] = {"retroarch", "adrenaline", "mgba", "gpsp", "ppsspp", "daedalus", "emu", "snes",
+                                      "pcsx", "fceu", "gambatte", "yabause", "scummvm", "mame", "fba", "neogeo",
+                                      "dosbox", "retroflow", "gb vita", "vitagb", NULL};
+    static const char *const util[] = {"vitashell", "autoplugin", "pkgj", "neovitadb", "yamt", "shell", "ftp",
+                                       "downloader", "manager", "plugin", "tool", "installer", "backup", "checkpoint",
+                                       "savemgr", "account", "browser", "explorer", NULL};
+    if (!sceClibStrncmp(id, "RETROVITA", 9) || !sceClibStrncmp(id, "PSPEMUCFW", 9) || !sceClibStrncmp(id, "RETROLNCR", 9))
+        return CAT_EMULATORS;
+    for (int i = 0; emu[i]; i++)
+        if (wcontains(t, emu[i])) return CAT_EMULATORS;
+    for (int i = 0; util[i]; i++)
+        if (wcontains(t, util[i])) return CAT_UTILITIES;
+    return 4; /* Game */
+}
+
 static void scan_dir(const char *base, int system) {
     SceUID d = sceIoDopen(base);
     if (d < 0) {
@@ -379,7 +400,7 @@ static void scan_dir(const char *base, int system) {
         }
         a->system = (char)system;
         a->user_cat = -1;
-        a->cat = (char)(system ? system_cat(a->title) : 4);
+        a->cat = (char)(system ? system_cat(a->title) : homebrew_cat(a->id, a->title));
         s_app_count++;
         added++;
     }
@@ -1026,7 +1047,7 @@ static void update_background(void) {
 
 /* ---------- Options panel (Triangle): "Move to" a category ---------- */
 
-#define OPT_ROWS 9 /* Start, Information, Move to x7 */
+#define OPT_ROWS 10 /* Start, Information, Move to x8 */
 static ui::Widget *s_opt_bg;
 static ui::Text *s_opt_title, *s_opt_rows[OPT_ROWS];
 static int s_opt_open, s_opt_sel, s_opt_app = -1;
@@ -1437,7 +1458,7 @@ static void frame(void *arg) {
 /* ---------- user theme icons ---------- */
 
 static const char *const k_theme_icons[NCAT] = {"tex_system", "tex_photo", "tex_music",
-                                             "tex_video", "tex_game", "tex_network", "tex_utilities"};
+                                             "tex_video", "tex_game", "tex_network", "tex_utilities", "tex_emulators"};
 
 /* Texture pool: our plugin has none of its own (NULL, which crashed the
  * decoder), so use paf's shared pool, as SceShell's own plugins do. */
@@ -1672,7 +1693,7 @@ static void open_page(void) {
         return;
     }
     s_page->Hide(); /* shown once laid out (no icons piled in the middle) */
-    static const char *const ids[NCAT] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5", "xmb_cat_6"};
+    static const char *const ids[NCAT] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5", "xmb_cat_6", "xmb_cat_7"};
     for (int i = 0; i < NCAT; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
     s_label_shadow = (ui::Text *)s_page->FindChild("xmb_cat_label_shadow");
