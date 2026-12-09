@@ -482,6 +482,7 @@ static int wequal_ci(const wchar_t *a, const wchar_t *b) {
 
 /* XMB category of a system app, from its (English) name */
 static int system_cat(const wchar_t *t) {
+    if (wcontains(t, "troph")) return 4; /* Trophy Collection: Game, on top (PS3) */
     if (wcontains(t, "settings") || wcontains(t, "content manager") || wcontains(t, "parental")) return 0;
     if (wcontains(t, "photo") || wcontains(t, "camera")) return 1;
     if (wcontains(t, "music")) return 2;
@@ -669,6 +670,8 @@ static int s_running_app = -1;
 /* list order: most recently used first, then by title */
 static int app_before(int a, int b) {
     if ((s_apps[a].system == 2) != (s_apps[b].system == 2)) return s_apps[a].system == 2; /* XMB Settings on top */
+    int ta = s_apps[a].system == 1 && wcontains(s_apps[a].title, "troph"), tb = s_apps[b].system == 1 && wcontains(s_apps[b].title, "troph");
+    if (ta != tb) return ta; /* Trophy Collection always first, as on the PS3 */
     if ((a == s_running_app) != (b == s_running_app)) return a == s_running_app;
     if (!s_sort_az && s_apps[a].played != s_apps[b].played) return s_apps[a].played > s_apps[b].played;
     return wless(s_apps[a].title, s_apps[b].title);
@@ -775,6 +778,8 @@ static void scan_apps(void) {
     load_user_cats();
     load_played();
     build_lists();
+    for (int i = 0; i < s_app_count; i++)
+        if (s_apps[i].system == 1 && wcontains(s_apps[i].title, "troph")) xs_log("trophies: %s in category %d", s_apps[i].id, s_apps[i].cat);
     dump_apps();
     xs_log("lists: settings %d photo %d music %d video %d game %d network %d utilities %d emulators %d", s_list_n[0], s_list_n[1],
            s_list_n[2], s_list_n[3], s_list_n[4], s_list_n[5], s_list_n[6], s_list_n[7]);
