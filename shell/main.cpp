@@ -1178,13 +1178,11 @@ static void layout_items(void) {
             t->SetScale(ts, ts, 1.0f);
             t->SetColor(1.0f, 1.0f, 1.0f, alpha);
             if (s_title_glow && pos == s_item) {
-                static int glow_entry = -2, glow_gen = -1;
-                if (i != glow_entry || s_lists_gen != glow_gen) {
-                    paf::wstring ws;
-                    t->GetString(ws);
-                    s_title_glow->SetString(ws);
-                    glow_entry = i, glow_gen = s_lists_gen;
-                }
+                /* copied on every pass: settings rows change their text in place
+                 * (Volume Low -> High), a cached copy showed the old value under it */
+                paf::wstring ws;
+                t->GetString(ws);
+                s_title_glow->SetString(ws);
                 s_title_glow->SetPos(snapf(ITEM_TEXT_X + ITEM_W / 2 * ts + xo), snapf(y), 0.0f);
                 s_title_glow->SetScale(ts, ts, 1.0f);
                 s_title_glow->SetColor(1.0f, 1.0f, 1.0f, f * f * (1.0f - DIM_FADE * s_dim));
