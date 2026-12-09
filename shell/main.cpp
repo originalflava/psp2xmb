@@ -2172,12 +2172,46 @@ static int quick_menu_open(void) {
 }
 
 static ui::Widget *s_strip; /* found again whenever SceShell opens a new home page */
+/* PS on home opens SceShell's app switcher. From that press the XMB is
+ * hidden and takes no input or touch (no snapping either), until PS again,
+ * the strip leaving for a LiveArea / app, or the strip resting back at home
+ * (x 0) for 400 ms after it had moved. */
+static int s_ps_switch;
+static void ps_switch_poll(float x0) {
+    static unsigned old;
+    static int moved;
+    static uint64_t home_t;
+    SceCtrlData pad;
+    sce_paf_memset(&pad, 0, sizeof pad);
+    sceCtrlPeekBufferPositive(0, &pad, 1);
+    unsigned ps = pad.buttons & 0x00010000u, edge = ps & ~old;
+    old = ps;
+    uint64_t now = now_us();
+    if (edge) {
+        s_ps_switch = !s_ps_switch, moved = 0, home_t = now;
+        xs_log("ps: switcher %s (strip x %d)", s_ps_switch ? "on, XMB hidden" : "off", (int)x0);
+        return;
+    }
+    if (!s_ps_switch) return;
+    if (x0 <= -480.0f || !s_home->IsVisible()) {
+        s_ps_switch = 0;
+        xs_log("ps: switcher off (left home)");
+    } else if (x0 <= -3.0f) {
+        moved = 1, home_t = now;
+    } else if (moved && now - home_t > 400000) {
+        s_ps_switch = 0;
+        xs_log("ps: switcher off (back home)");
+    }
+}
+
 static int on_home_page(void) {
     if (!s_home) return 0;
     if (!s_strip) s_strip = find_hash(s_home, HASH_HOME_SCROLL, 0);
     ui::Widget *strip = s_strip;
     if (!strip || strip->GetChildrenNum() < 1) return 1;
     float x0 = pos_x(strip->GetChild(0));
+    ps_switch_poll(x0);
+    if (s_ps_switch) return 0;
     if (x0 <= -480.0f) return 0; /* scrolled to a LiveArea */
     /* SceShell's app switcher (PS on home: glowing Home + fanned cards)
      * keeps page 0 near x 0, so also: pages packed closer than a screen,
