@@ -159,7 +159,7 @@ static int s_selected = 4; /* Game */
 static const wchar_t *const k_cat_names[NCAT] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Network", L"Utilities", L"Emulators"};
 /* categories the user hid (XMB Settings); Settings and Game always stay */
 static char s_cat_hidden[NCAT];
-static int s_start_last = 1; /* XMB Settings: start in the last used category (else Game) */
+static int s_start_cat = -1; /* XMB Settings "Start in": -1 the last used category, else that category */
 static int s_sort_az;      /* XMB Settings "Sort": 0 recently played first, 1 A-Z */
 static int s_vol_level = 2; /* XMB Settings "Sound volume": 0 low, 1 mid, 2 high */
 static int s_bat_on = 1;   /* XMB Settings "Battery %" next to the clock */
@@ -1267,7 +1267,7 @@ static void load_state(void) {
     build_lists(); /* folders on top, their apps out of the category lists */
     /* the cursor (first line), as before */
     if (c < 0 || c >= NCAT) return;
-    if (!s_start_last) c = 4, it = 0; /* Game, most recently played on top */
+    if (s_start_cat >= 0) c = s_start_cat, it = 0; /* the chosen category, top row */
     if (s_cat_hidden[c]) c = 4;
     s_selected = c;
     s_item = it < s_list_n[c] ? it : 0;
@@ -1707,7 +1707,7 @@ static void save_settings(void) {
     int n = 0;
     for (int c = 0; c < NCAT; c++)
         if (s_cat_hidden[c]) n += sceClibSnprintf(b + n, sizeof b - n, "hide %d\n", c);
-    n += sceClibSnprintf(b + n, sizeof b - n, "start_last %d\n", s_start_last);
+    n += sceClibSnprintf(b + n, sizeof b - n, "start_cat %d\n", s_start_cat);
     n += sceClibSnprintf(b + n, sizeof b - n, "wave %s\n", wave_preset_key(s_wave_preset));
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\n", s_sort_az, s_vol_level, s_bat_on);
@@ -1725,7 +1725,8 @@ static void load_settings(void) {
             l[5] != '0' && l[5] != '4')
             s_cat_hidden[l[5] - '0'] = 1;
     for (char *l = b; *l; l++)
-        if (sceClibStrncmp(l, "start_last ", 11) == 0) s_start_last = l[11] != '0';
+        if (sceClibStrncmp(l, "start_last 0", 12) == 0) s_start_cat = 4; /* old key: Game */
+        else if (sceClibStrncmp(l, "start_cat ", 10) == 0) s_start_cat = l[10] >= '0' && l[10] < '0' + NCAT ? l[10] - '0' : -1;
     for (char *l = b; *l; l++)
         if (sceClibStrncmp(l, "sfx ", 4) == 0) s_sfx_on = l[4] != '0';
     for (char *l = b; *l; l++) {
@@ -1777,11 +1778,19 @@ static int opt_count(void) {
     return 0;
 }
 
+/* Last used -> each shown category in bar order -> Last used */
+static void start_cat_next(void) {
+    do s_start_cat = s_start_cat >= NCAT - 1 ? -1 : s_start_cat + 1;
+    while (s_start_cat >= 0 && s_cat_hidden[s_start_cat]);
+    xs_log("settings: start in %d", s_start_cat);
+}
+
 static void cfg_line(int r, wchar_t *line) {
     line[0] = 0;
     if (r == 0) {
         w_copy(line, 64, L"Start in:  ");
-        w_cat_ascii(line, 64, s_start_last ? "Last used" : "Game");
+        if (s_start_cat < 0) w_cat_ascii(line, 64, "Last used");
+        else for (const wchar_t *c = k_cat_names[s_start_cat]; *c; c++) { char a[2] = {(char)*c, 0}; w_cat_ascii(line, 64, a); }
     } else if (r == 1) {
         w_copy(line, 64, L"Wave:  ");
         w_cat_ascii(line, 64, wave_preset_name(s_wave_preset));
@@ -1958,7 +1967,7 @@ static void wave_preview(void) {
 /* X on an in-place XMB Settings row */
 static void cfg_activate(int r) {
     if (r == 0) {
-        s_start_last = !s_start_last;
+        start_cat_next();
         save_settings();
     } else if (r == 1) { /* the Colour panel: swatches, live preview */
         s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
@@ -2096,7 +2105,7 @@ static void opt_apply(void) {
         return;
     case OPT_CFG:
         if (r == 0) {
-            s_start_last = !s_start_last;
+            start_cat_next();
             save_settings();
             opt_draw();
         } else if (r == 1) { /* next colorway, blended in live */
