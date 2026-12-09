@@ -1,19 +1,17 @@
 # CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 
-Pushed 2026-12-09, untested on hw. Confirmed on hw: PS button works again
-(strip never deactivated, CLAUDE rule 11), glow found.
+Pushed 2026-12-09, untested on hw. Confirmed on hw: PS button, ABM titles, glow.
 
 ## In this build
-- Icons: circle crop again (user), cache `_round64b` (old files reused).
-- SFO: text read up to max_len; UTF-16 detected at in_len >= 2. Any 1-char title
-  logs `sfo <path>: 1-char title, len L max M bytes ...`.
-- Swipe (user wants XMB only): during a sideways drag, if strip page-0 x < -1,
-  strip_to_home() every 100 ms; log `swipe: strip followed to x N`.
-  Previous log showed the strip never moved during swipes, so the user's
-  "swipe controls both" is not explained yet: ask what else moved.
+- on_home_page(): also 0 when strip page 1 sits < 600 px after page 0 (gap), or
+  page 0 rests at x <= -3 for 250 ms. Reason: SceShell's app switcher (PS on home)
+  keeps page 0 at x -5/-23 and the XMB stayed live under it, taking swipes.
+  RISK: if `gap` is small in normal home the XMB never shows. Check log
+  `strip: x N, gap G, ...` lines at x 0.
+- Icons: wants_circle() per icon at conversion; cache `_auto64` (all re-made once).
+  Log: `cache thread: ... N kept as drawn, M circle-cropped`.
 
 ## Next session
-1. Log: any `swipe:` lines? any `sfo ... 1-char title`? ABM titles right?
-2. If swipe confusion persists without `swipe:` lines: ask the user exactly what
-   moves (categories + what?). Maybe our own vertical/horizontal axis lock.
+1. Verify gap at normal home (~960 expected) and in the switcher (< 600?).
+2. Icon shapes OK? Email round, PS1/NFSU2 rectangular, Taiko as drawn.
 3. Then Step 4 (waveparam): offsets needed from a probe or Ghidra; ask first.

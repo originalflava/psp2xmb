@@ -1,15 +1,14 @@
 # NOW (for you; overwritten each session)
 
 **Date:** 2026-12-09
-**Your last build:** glow and rounded icons work. PS button was broken by my swipe
-fix (frozen card view with the XMB still in control).
+**Confirmed working:** PS button, ABM titles, focus glow.
 
 **New build:**
-- PS: I no longer touch SceShell's home strip at all, which is how PS worked
-  in the Step 1 build. One PS tap should go to the LiveArea and the XMB hides.
-- Swipe: the strip may peek a little while you swipe; when you let go it snaps
-  back home. A swipe can't land you on the LiveArea anymore.
-- The log now records the strip position and button bits, so if PS still
-  misbehaves the next log shows exactly what SceShell did.
+- App switcher (PS on home): the XMB now hides and lets go of input there,
+  so swipes only move SceShell's cards. Back on home it returns.
+- Icons: each icon keeps its own shape. Round/transparent ones as drawn, Email-style
+  circles on a black square get cropped round, PS1/NFS-style art stays rectangular.
+  All icons are re-made once after boot (give it a few seconds).
 
-**Please test:** PS tap on home (a few times), swipe left/right, then send the log.
+**If the XMB doesn't show at all on home**, hold L at boot to skip plugins and
+send the log: the new switcher check would be misreading the home screen.

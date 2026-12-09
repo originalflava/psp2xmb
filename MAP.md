@@ -14,9 +14,9 @@
 | Icons with game suspended | TESTING | Step 2 evicts off-screen icons |
 | Memory headroom | KNOWN | heap 2.3-2.5 MB free; texture pools nearly full |
 | Wave ribbon tuning | TODO | Step 4 |
-| Circle icons + focus glow | OK / TESTING | user reverted rounded square |
-| ABM titles | TESTING | max_len fix |
-| Swipe = XMB only | TESTING | strip snapped home during drag |
+| Icon shape per icon + glow | TESTING | cache _auto64 |
+| ABM titles | OK | max_len fix |
+| Swipe = XMB only / switcher | TESTING | XMB hides in app switcher |
 | PS button -> LiveArea | OK | strip never deactivated |
 | New Rodin font | TODO | Step 6 |
 | Level-2 menus | TODO | Step 7 |
