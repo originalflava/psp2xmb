@@ -10,6 +10,7 @@
 - Build (8 s, same as CI): `bash scripts/build.sh` (or `bash scripts/build.sh probe`)
 - Map: `python scripts/map_repo.py` after every code change; commit CODE_MAP.md with it.
 - Ship: commit straight to `main` and push; CI uploads the `xmbshell` artifact the user tests.
+- Local gate: `.git/hooks/pre-push` (local only, not in git) builds shell + probe; a failed build cancels the push.
 - Deploy (user does it): `xmbshell.suprx` -> `ur0:tai/`, `xmbshell.rco` -> `ur0:data/xmbshell/`.
 - Log: user attaches `ur0:data/xmbshell/xmbshell.log` (mirror: `ux0:data/xmbshell.log`).
   Summarise logs with a script; never paste them back.
