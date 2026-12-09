@@ -2689,8 +2689,34 @@ static void hide_boot_notice(void) {
     }
 }
 
+/* Real frame rate: time between paf frames while the XMB is in front,
+ * logged every 10 s (our own work is timed separately by "layout:"). */
+static void fps_count(void) {
+    static uint64_t last, t0;
+    static int n, slow, worst;
+    uint64_t t = now_us();
+    if (!s_xmb_front || !last) {
+        last = t, t0 = t, n = slow = worst = 0;
+        return;
+    }
+    int d = (int)(t - last);
+    last = t;
+    if (d > 500000) { /* paused (sleep, app): start over */
+        t0 = t, n = slow = worst = 0;
+        return;
+    }
+    n++;
+    if (d > worst) worst = d;
+    if (d > 20000) slow++; /* a missed 60 Hz frame */
+    if (t - t0 >= 10000000 && n) {
+        xs_log("fps: %d.%d avg, worst %d ms, %d of %d frames late", (int)(n * 10000000ull / (t - t0)) / 10, (int)(n * 10000000ull / (t - t0)) % 10, worst / 1000, slow, n);
+        t0 = t, n = slow = worst = 0;
+    }
+}
+
 static void frame(void *arg) {
     (void)arg;
+    fps_count();
     hide_boot_notice();
     hide_bubbles("in frame");
     /* first boot: the lists, a moment after the home screen is up */
