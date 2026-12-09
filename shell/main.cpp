@@ -1573,10 +1573,12 @@ static int s_opt_mode, s_opt_top; /* s_opt_top: first row shown (scrolling lists
 
 /* (s_cat_hidden: declared with the category bar) */
 #define XS_SETTINGS_PATH "ux0:data/xmbshell/settings.txt"
-/* Step 4: wave presets (wave.cpp). 0 = PS3 Black (default), see k_presets */
+/* wave colorways (wave.cpp k_tints): 0 = Silver (default); XMB Settings > Wave */
 extern "C" int wave_apply(int preset, float secs);
 extern "C" int wave_preset_count(void);
 extern "C" const char *wave_preset_key(int i);
+extern "C" const char *wave_preset_name(int i);
+extern "C" int wave_preset_stock(int i);
 static int s_wave_preset;
 static void save_settings(void) {
     char b[128];
@@ -1624,7 +1626,7 @@ static int hidden_app(int k) { /* k-th hidden app */
 
 /* the XMB Settings rows: categories that can be hidden, then the hidden apps */
 static const int k_cfg_cats[6] = {1, 2, 3, 5, 6, 7};
-#define CFG_ROWS 8 /* Start in, 6 categories, Hidden apps */
+#define CFG_ROWS 9 /* Start in, Wave, 6 categories, Hidden apps */
 
 static int opt_count(void) {
     switch (s_opt_mode) {
@@ -1673,8 +1675,11 @@ static void opt_line(int r, wchar_t *line) {
         if (r == 0) {
             w_copy(line, 64, L"Start in:  ");
             w_cat_ascii(line, 64, s_start_last ? "Last used" : "Game");
-        } else if (r < 7) {
-            int c = k_cfg_cats[r - 1];
+        } else if (r == 1) {
+            w_copy(line, 64, L"Wave:  ");
+            w_cat_ascii(line, 64, wave_preset_name(s_wave_preset));
+        } else if (r < 8) {
+            int c = k_cfg_cats[r - 2];
             w_copy(line, 64, k_cat_names[c]);
             w_cat_ascii(line, 64, s_cat_hidden[c] ? ":  Hidden" : ":  Shown");
         } else {
@@ -1846,8 +1851,14 @@ static void opt_apply(void) {
             s_start_last = !s_start_last;
             save_settings();
             opt_draw();
-        } else if (r < 7) {
-            int c = k_cfg_cats[r - 1];
+        } else if (r == 1) { /* next colorway, blended in live */
+            s_wave_preset = (s_wave_preset + 1) % wave_preset_count();
+            save_settings();
+            int res = wave_apply(s_wave_preset, 1.5f);
+            xs_log("settings: wave %s (%d)", wave_preset_key(s_wave_preset), res);
+            opt_draw();
+        } else if (r < 8) {
+            int c = k_cfg_cats[r - 2];
             s_cat_hidden[c] = !s_cat_hidden[c];
             save_settings();
             s_layout_gen++; /* the bar closes up / opens */
@@ -2324,7 +2335,7 @@ static void wave_boot_apply(float secs) {
         xs_log("wave: a boot crashed in the wave preset before: presets off (delete " WAVE_LATCH ")");
         return;
     }
-    if (wave_preset_key(s_wave_preset)[0] == 's') return; /* stock */
+    if (wave_preset_stock(s_wave_preset)) return;
     lf = sceIoOpen(WAVE_LATCH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (lf >= 0) sceIoClose(lf);
     xs_stage("wave preset");

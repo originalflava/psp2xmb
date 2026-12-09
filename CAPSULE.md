@@ -13,6 +13,13 @@ Pushed 2026-12-09 (untested on hw), after the 8bbc0e2 log:
 - Font: user says keep the base font (Step 6 dropped). New Rodin can't ship (licence).
 - PS switcher (8bbc0e2) works per log: toggles on PS, off on leaving home.
 
+## Since then
+- Wave colorways (wave.cpp k_tints: silver default, pearl, gold, crimson,
+  emerald, violet, ocean, stock-after-restart). XMB Settings row 1 "Wave" cycles
+  them live (1.5 s blend). Old "wave ps3black" in settings.txt -> default silver.
+- Icon perf (user ask: raw cache, async): log shows steady state 0 frames over
+  8 ms; the jank was cache rebuilds. RULE: don't rename the icon cache again.
+
 ## Next
 - Log check: wave line twice (plugin start + theme done), veil timing, icon trim count.
 - If the wave still shows stock at boot until theme done: hook SceShell's

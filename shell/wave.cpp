@@ -186,18 +186,53 @@ static void preset_ps3_black(WaveParam *w) {
     w->Renderer.camera_chase = 0.106621f;
 }
 
-struct Preset {
-    const char *key; /* settings.txt: "wave <key>" */
-    void (*fill)(WaveParam *); /* NULL: Sony's wave, untouched */
+/* Colorways: one shape (preset_ps3_black: Sony's effects_black geometry and
+ * motion, stock cost), colours from this table. All colour fields of the
+ * SceWaveParam are written, so nothing of Sony's wave shows through. */
+struct Tint {
+    const char *key, *name; /* settings.txt "wave <key>", XMB Settings label */
+    float bg[3];            /* sky and fog: the screen behind the wave */
+    float body[3];          /* ribbon centre and material base */
+    float edge[3];          /* contour lines along the folds */
+    float light[3];         /* highlight / sheen */
 };
-static const Preset k_presets[] = {
-    {"ps3black", preset_ps3_black},
-    {"stock", 0},
+static const Tint k_tints[] = {
+    {"silver", "Silver", {0.00f, 0.00f, 0.00f}, {0.16f, 0.16f, 0.16f}, {0.90f, 0.90f, 0.90f}, {0.75f, 0.75f, 0.75f}},
+    {"pearl", "Pearl", {0.09f, 0.09f, 0.09f}, {0.32f, 0.32f, 0.32f}, {1.00f, 1.00f, 1.00f}, {0.90f, 0.90f, 0.90f}},
+    {"gold", "Gold", {0.00f, 0.00f, 0.00f}, {0.16f, 0.12f, 0.04f}, {0.98f, 0.82f, 0.45f}, {0.85f, 0.70f, 0.40f}},
+    {"crimson", "Crimson", {0.00f, 0.00f, 0.00f}, {0.20f, 0.02f, 0.03f}, {0.98f, 0.45f, 0.45f}, {0.85f, 0.35f, 0.35f}},
+    {"emerald", "Emerald", {0.00f, 0.00f, 0.00f}, {0.02f, 0.15f, 0.07f}, {0.55f, 0.95f, 0.65f}, {0.45f, 0.85f, 0.55f}},
+    {"violet", "Violet", {0.00f, 0.00f, 0.00f}, {0.11f, 0.04f, 0.19f}, {0.78f, 0.62f, 0.98f}, {0.65f, 0.50f, 0.90f}},
+    {"ocean", "Ocean", {0.00f, 0.00f, 0.00f}, {0.02f, 0.07f, 0.19f}, {0.55f, 0.78f, 1.00f}, {0.45f, 0.65f, 0.95f}},
+    {"stock", "Stock (after restart)", {0}, {0}, {0}, {0}},
 };
-#define NPRESETS (int)(sizeof k_presets / sizeof k_presets[0])
+#define NPRESETS (int)(sizeof k_tints / sizeof k_tints[0])
+#define STOCK(p) (k_tints[p].key[0] == 's' && k_tints[p].key[1] == 't')
+
+static inline Col T(const float *c, float k, float a) { return C(c[0] * k, c[1] * k, c[2] * k, a); }
+static void fill_tint(WaveParam *w, const Tint *t) {
+    preset_ps3_black(w); /* shape, motion, light angles, densities */
+    w->selecter[0] = T(t->body, 1.0f, 1.0f);
+    w->selecter[1] = T(t->edge, 1.0f, 1.0f);
+    w->Material.color = T(t->body, 1.0f, 1.0f);
+    w->Light.ambient_color = T(t->body, 0.5f, 0.2f);
+    w->Light.diffuse_color = T(t->light, 1.0f, 1.0f);
+    for (int i = 0; i < 2; i++) {
+        w->Fog[i].color = T(t->bg, 1.0f, 1.0f);
+        w->Fog[i].light_color = T(t->bg, 1.0f, i ? 0.8f : 1.0f);
+    }
+    w->Sky.sun_color = T(t->light, 1.0f, 1.0f);
+    w->Sky.zenith_color = T(t->bg, 1.0f, 1.0f);
+    w->Sky.horizon_color = T(t->bg, 1.0f, 1.0f);
+    w->Sky.wave_fog_alpha = 0.0f;
+    w->Inst.center_color = T(t->body, 1.0f, 0.8f);
+    w->Inst.edge_color = T(t->edge, 1.0f, 0.8f);
+}
 
 extern "C" int wave_preset_count(void) { return NPRESETS; }
-extern "C" const char *wave_preset_key(int i) { return i >= 0 && i < NPRESETS ? k_presets[i].key : ""; }
+extern "C" const char *wave_preset_key(int i) { return i >= 0 && i < NPRESETS ? k_tints[i].key : ""; }
+extern "C" const char *wave_preset_name(int i) { return i >= 0 && i < NPRESETS ? k_tints[i].name : ""; }
+extern "C" int wave_preset_stock(int i) { return i < 0 || i >= NPRESETS || STOCK(i); }
 
 /* ---------- ScePaf internals (psp2wpp's CEX offsets) ---------- */
 
@@ -238,7 +273,7 @@ static int resolve(void) {
  * preset. If a wave is already showing, it is shown again (secs: blend).
  * Returns the number of slots set, or < 0. Main thread only. */
 extern "C" int wave_apply(int p, float secs) {
-    if (p < 0 || p >= NPRESETS || !k_presets[p].fill) return -2; /* stock */
+    if (wave_preset_stock(p)) return -2;
     if (resolve() < 0) return -1;
     void *ctx = s_graphics_ctx();
     if (!ctx || !*(void **)ctx) return xs_log("wave: no graphics context"), -4;
@@ -248,7 +283,7 @@ extern "C" int wave_apply(int p, float secs) {
     int ok = 0, bad = 0;
     for (unsigned i = 0; i < 0x20; i++) {
         sceClibMemset(&w, 0, sizeof w);
-        k_presets[p].fill(&w);
+        fill_tint(&w, &k_tints[p]);
         w.magic = WAVE_MAGIC, w.version = 1, w.color_index = i, w.unk_0x0C = 0;
         if (s_wave_set(*(void **)info, k_wave_names[i], &w) < 0) bad++; else ok++;
     }
@@ -257,6 +292,6 @@ extern "C" int wave_apply(int p, float secs) {
         scePafGraphicsCurrentWave = 0x20;
         scePafGraphicsUpdateCurrentWave(cur, secs);
     }
-    xs_log("wave: %s on %d/32 slots (%d failed), current wave %u, %d ms", k_presets[p].key, ok, bad, cur, (int)(secs * 1000.0f));
+    xs_log("wave: %s on %d/32 slots (%d failed), current wave %u, %d ms", k_tints[p].key, ok, bad, cur, (int)(secs * 1000.0f));
     return ok ? ok : -6;
 }

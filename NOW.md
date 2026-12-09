@@ -7,4 +7,8 @@
 - Category bar: smaller icons (76/53 px), more room under the category name.
 - Font: staying with the base font.
 
+- NEW: XMB Settings > **Wave**: press X to cycle Silver, Pearl, Gold, Crimson,
+  Emerald, Violet, Ocean, Stock (Stock needs a restart). Silver is now neutral
+  and much brighter.
+
 **Please send:** the log + photos of the boot, the wave, and a game list with a wide icon.
