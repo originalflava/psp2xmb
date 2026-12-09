@@ -2337,6 +2337,7 @@ static void handle_input(void) {
 }
 
 static int s_overlays; /* pages open over the home screen */
+static void notice_probe(ui::Widget *home);
 static void load_theme_icons(void);
 static void start_cache_thread(void);
 
@@ -2709,6 +2710,7 @@ static void frame(void *arg) {
         if (!vis) s_launch_frames = 0;
         if (vis) read_button_assign(); /* the setting may have changed */
         xs_log("home visible %d", vis);
+        if (vis) notice_probe(s_home);
         log_mem(vis ? "home" : "away", 1);
         s_mem_due[0] = now_us() + 2000000, s_mem_due[1] = now_us() + 10000000;
         if (s_lt_count) {
@@ -3218,6 +3220,40 @@ extern "C" void xs_page_closing(uint32_t hash) {
     } else if (hash == 0xFFD7E3F0u) {
         xs_log("status bar closing");
         s_statusbar = NULL;
+    }
+}
+
+/* Boot notice probe (user: "Health and Safety" on every boot): once, the
+ * scenes beside the home page, and the text inside page 9910C239 (opened
+ * before our hooks, closed when the user dismisses it). Read-only. */
+static void notice_text(ui::Widget *w, int depth, int *lines) {
+    if (!w || depth > 10 || *lines >= 40) return;
+    paf::wstring s;
+    if (w->GetString(s) >= 0 && s.c_str() && s.c_str()[0]) {
+        char b[72];
+        int n = 0;
+        for (const wchar_t *c = s.c_str(); *c && n < 70; c++) b[n++] = *c >= 0x20 && *c < 0x7F ? (char)*c : (*c == 10 ? '|' : '?');
+        b[n] = 0;
+        xs_log("notice %*s%08X \"%s\"", depth * 2, "", (unsigned)w->GetName().GetIDHash(), b);
+        (*lines)++;
+    }
+    int k = w->GetChildrenNum();
+    for (int i = 0; i < k; i++) notice_text(w->GetChild(i), depth + 1, lines);
+}
+static void notice_probe(ui::Widget *home) {
+    static int done;
+    if (done || !home) return;
+    done = 1;
+    ui::Widget *root = home->GetParent();
+    if (!root) return xs_log("notice probe: no root");
+    int n = root->GetChildrenNum(), lines = 0;
+    xs_log("notice probe: %d scenes beside home", n);
+    for (int i = 0; i < n; i++) {
+        ui::Widget *sc = root->GetChild(i);
+        if (!sc) continue;
+        uint32_t h = (uint32_t)sc->GetName().GetIDHash();
+        xs_log("scene %08X visible %d kids %d", (unsigned)h, sc->IsVisible() ? 1 : 0, sc->GetChildrenNum());
+        if (h == 0x9910C239u) notice_text(sc, 0, &lines);
     }
 }
 
