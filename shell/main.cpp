@@ -852,17 +852,6 @@ static int s_icon_gen[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
 static float s_icon_ar[ICON_CACHE]; /* width / height of the cached icon */
 static float s_row_ar[ITEM_SLOTS];  /* aspect of what each row shows (0 = square) */
-/* width / height from a PNG's IHDR (bytes 16..23); 1 if unreadable */
-static float png_aspect(const char *path) {
-    uint8_t b[24];
-    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
-    if (fd < 0) return 1.0f;
-    int n = sceIoRead(fd, b, sizeof b);
-    sceIoClose(fd);
-    if (n != 24 || b[12] != 'I' || b[13] != 'H' || b[14] != 'D' || b[15] != 'R') return 1.0f;
-    int w = b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19], h = b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23];
-    return w > 0 && h > 0 ? (float)w / (float)h : 1.0f;
-}
 static float icon_aspect(int app) {
     for (int i = 0; i < ICON_CACHE; i++)
         if (s_icon_app[i] == app && s_icon_surf && s_icon_surf[i].get()) return s_icon_ar[i];
@@ -937,11 +926,6 @@ static graph::Surface *app_icon(int app) {
             if (ev >= 0) s_icon_surf[ev] = intrusive_ptr<graph::Surface>(), s_icon_app[ev] = -1;
         }
         s_icon_surf[victim] = load_cached(cache);
-        if (s_icon_surf[victim].get()) {
-            char full[96];
-            sceClibSnprintf(full, sizeof full, CACHE_DIR "%s", cache);
-            s_icon_ar[victim] = png_aspect(full);
-        }
         if (!s_icon_surf[victim].get() && s_cache_done) {
             /* texture memory full: drop every icon that isn't on screen, try once more */
             int freed = 0;
@@ -1096,7 +1080,7 @@ static void layout_items(void) {
         float f = d > 1.0f ? 0.0f : 1.0f - d; /* 1 = selected */
         float box = ITEM_BOX_UNFOCUS + (ITEM_BOX_FOCUS - ITEM_BOX_UNFOCUS) * f;
         float scale = box / ITEM_ICON_PX; /* the glow: the square box */
-        float ar = s_row_ar[k] > 0.0f ? s_row_ar[k] : 1.0f;
+        float ar = 1.0f; /* every icon the same round shape in the PS3 box */
         float sx = (ar >= 1.0f ? box : box * ar) / ITEM_ICON_PX, sy = (ar >= 1.0f ? box / ar : box) / ITEM_ICON_PX;
         /* firmware alpha tiers: focus 1, +-1 0.8, +-2 0.5, further 0.3; above the bar 0.48 */
         float alpha;
@@ -2777,7 +2761,20 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
  *    on black): circle crop
  *  - anything else (PS1 covers, NFS U2): kept square/rectangular
  * Returns 1 when the circle crop applies. */
-static int s_icons_kept, s_icons_trimmed;
+static int s_icons_kept;
+/* the bubbles' round crop, with a 1.5 px soft edge (restored from 106452b^) */
+static void round_mask(uint8_t *px, int w, int h) {
+    float cx = (w - 1) * 0.5f, cy = (h - 1) * 0.5f, r = (w < h ? w : h) * 0.5f;
+    float lo = (r - 1.5f) * (r - 1.5f), hi = r * r;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            float dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
+            if (d2 <= lo) continue;
+            float a = d2 >= hi ? 0.0f : 1.0f - (d2 - lo) / (hi - lo); /* linear in d2, no sqrt */
+            uint8_t *q = px + (y * w + x) * 4;
+            q[3] = (uint8_t)(q[3] * a);
+        }
+}
 static int s_convert_round; /* set by the caller for icons */
 
 static int convert_to_cache(const char *path, const char *cache_name, int shrink) {
@@ -2804,23 +2801,7 @@ static int convert_to_cache(const char *path, const char *cache_name, int shrink
         return 0;
     }
     if (s_convert_round) {
-        /* every icon as drawn, no crop; a fully transparent border is
-         * trimmed so letterboxed art keeps its own aspect on screen */
-        int x0 = w, y0 = h, x1 = -1, y1 = -1;
-        for (int y = 0; y < h; y++)
-            for (int x = 0; x < w; x++)
-                if (px[(y * w + x) * 4 + 3] > 8) {
-                    if (x < x0) x0 = x;
-                    if (x > x1) x1 = x;
-                    if (y < y0) y0 = y;
-                    if (y > y1) y1 = y;
-                }
-        if (x1 >= x0 && (x0 > 0 || y0 > 0 || x1 < w - 1 || y1 < h - 1)) {
-            int nw = x1 - x0 + 1, nh = y1 - y0 + 1;
-            for (int y = 0; y < nh; y++) sceClibMemmove(px + y * nw * 4, px + ((y + y0) * w + x0) * 4, nw * 4);
-            w = nw, h = nh;
-            s_icons_trimmed++;
-        }
+        round_mask(px, w, h); /* the bubble circle, as before the rounded-square change (106452b^) */
         s_icons_kept++;
     }
     int r = png_write_rgba(cache, px, w, h);
@@ -2838,7 +2819,7 @@ static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
 
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
-static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_fit64.png" /* as drawn, transparent border trimmed */, s_apps[app].id); }
+static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_round64b.png" /* the bubble circle (106452b^ name: old caches reused) */, s_apps[app].id); }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
 static int cache_thread(SceSize, void *) {
@@ -2868,7 +2849,7 @@ static int cache_thread(SceSize, void *) {
             sceKernelDelayThread(2000); /* stay out of the UI's way */
         }
     s_cache_done = 1;
-    xs_log("cache thread: %d files checked (new icons: %d as drawn, %d trimmed to their art)", made, s_icons_kept, s_icons_trimmed);
+    xs_log("cache thread: %d files checked (new icons: %d, circle-cropped)", made, s_icons_kept);
     return sceKernelExitDeleteThread(0);
 }
 
