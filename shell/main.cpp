@@ -1701,7 +1701,7 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
 /* ---------- the side panel: Options (Triangle) and XMB Settings ----------
  * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
-enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE };
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME };
 /* OPT_MENU rows depend on what Triangle was pressed on */
 enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
@@ -1725,53 +1725,17 @@ static int folders_in_cat(void) {
     for (int i = 0; i < MAX_FOLDERS; i++) n += s_folder_name[i][0] && s_folder_cat[i] == s_selected;
     return n;
 }
-/* Folder naming with the Vita keyboard: a hidden paf text_box (RCO
- * xmb_name_box) in edit mode opens SceShell's own IME. Polled from
- * handle_input (which yields while it is up); cancelled or empty keeps the
- * name (new folders: "Folder N"). No text box (old RCO): preset cycling. */
-static ui::TextBox *s_name_box;
-static int s_name_folder, s_name_seen; /* folder being named; IME seen open */
-static uint64_t s_name_t0;
+/* Folder naming: the XMB's own on-screen keyboard in the side panel
+ * (OPT_NAME). SceShell has no text_box widget (RCO and factory both 0x0 on
+ * hardware), so its IME can't be opened from here. */
+static int s_name_folder; /* folder being named, 0 = keyboard down */
+#define OSK_MAX 20
+static char s_osk_buf[OSK_MAX + 1];
+static int s_osk_len, s_osk_col, s_osk_upper;
+static const char *const k_osk[5] = {"ABCDEFGHI", "JKLMNOPQR", "STUVWXYZ.", "123456789", "0-'&!?/+:"};
+static const char *const k_osk_keys[4] = {"Space", "a / A", "Delete", "Done"};
+static int osk_cols(int r) { return r < 5 ? 9 : 4; }
 static void lists_changed(void);
-static int name_edit_begin(int id) {
-    if (!s_name_box || !folder_exists(id) || id == FOLDER_CFG) return 0;
-    wchar_t w[FOLDER_NAME];
-    int i = 0;
-    for (; s_folder_name[id - 1][i] && i < FOLDER_NAME - 1; i++) w[i] = (wchar_t)(unsigned char)s_folder_name[id - 1][i];
-    w[i] = 0;
-    s_name_box->SetString(paf::wstring(w));
-    s_name_box->SetMaxLength(FOLDER_NAME - 1);
-    int r = s_name_box->BeginEdit();
-    xs_log("folder %d: keyboard open 0x%08X", id, r);
-    if (r < 0) return 0;
-    s_name_folder = id, s_name_seen = 0, s_name_t0 = now_us();
-    return 1;
-}
-static void name_edit_poll(void) {
-    if (s_name_box->IsEditing()) {
-        s_name_seen = 1;
-        return;
-    }
-    if (!s_name_seen && now_us() - s_name_t0 < 1500000) return; /* the IME is still opening */
-    int id = s_name_folder;
-    s_name_folder = 0;
-    paf::wstring ws;
-    s_name_box->GetString(ws);
-    char b[FOLDER_NAME];
-    int n = 0;
-    const wchar_t *w = ws.c_str();
-    for (int i = 0; w && w[i] && n < FOLDER_NAME - 1; i++) {
-        wchar_t c = w[i];
-        if (c == ' ' && n == 0) continue; /* leading spaces */
-        b[n++] = c >= 0x20 && c < 0x7F ? (char)c : '?';
-    }
-    while (n > 0 && b[n - 1] == ' ') n--;
-    b[n] = 0;
-    if (n) folder_rename(id, b);
-    lists_changed();
-    xs_log("folder %d named \"%s\"%s", id, s_folder_name[id - 1], n ? "" : " (kept)");
-}
-
 /* Rename cycles the preset names: "Folder N", Games, Homebrew, PSP / PS1, Favorites */
 static void folder_cycle_name(int id) {
     static const char *const presets[] = {"Games", "Homebrew", "PSP / PS1", "Favorites"};
@@ -1870,6 +1834,7 @@ static int opt_count(void) {
     case OPT_CFG: return CFG_ROWS;
     case OPT_HIDDEN: return hidden_count();
     case OPT_WAVE: return wave_preset_count();
+    case OPT_NAME: return 6;
     }
     return 0;
 }
@@ -1974,6 +1939,25 @@ static void opt_line(int r, wchar_t *line) {
         if (app >= 0) w_copy(line, 64, s_apps[app].title);
         break;
     }
+    case OPT_NAME: { /* the key under the cursor in [ ] */
+        char b[64];
+        int n = 0;
+        for (int k = 0; k < osk_cols(r); k++) {
+            int sel = r == s_opt_sel && k == s_osk_col;
+            b[n++] = sel ? '[' : ' ';
+            if (r < 5) {
+                char c = k_osk[r][k];
+                b[n++] = !s_osk_upper && c >= 'A' && c <= 'Z' ? (char)(c + 32) : c;
+            } else {
+                for (const char *q = k_osk_keys[k]; *q; q++) b[n++] = *q;
+            }
+            b[n++] = sel ? ']' : ' ';
+            if (r == 5) b[n++] = ' ';
+        }
+        b[n] = 0;
+        w_cat_ascii(line, 64, b);
+        break;
+    }
     }
 }
 
@@ -1998,7 +1982,15 @@ static void opt_draw(void) {
         s_opt_title->SetPos(480.0f - 190.0f, 200.0f, 0.0f);
         s_opt_title->SetColor(1.0f, 1.0f, 1.0f, a); /* header: pure white, a little larger */
         s_opt_title->SetScale(1.15f, 1.15f, 1.0f);
-        s_opt_title->SetString(paf::wstring(titles[s_opt_mode]));
+        if (s_opt_mode == OPT_NAME) {
+            wchar_t t[48];
+            w_copy(t, 48, L"Name:  ");
+            w_cat_ascii(t, 48, s_osk_buf);
+            w_cat_ascii(t, 48, "_");
+            s_opt_title->SetString(paf::wstring(t));
+        } else {
+            s_opt_title->SetString(paf::wstring(titles[s_opt_mode]));
+        }
     }
     int n = opt_count();
     float glow_y = -1000.0f, glow_x = 0.0f;
@@ -2077,6 +2069,7 @@ static void cfg_open(void) {
 
 static void opt_close(void) {
     s_opt_open = 0;
+    s_name_folder = 0;
     opt_draw();
 }
 
@@ -2146,6 +2139,76 @@ static void lists_changed(void) {
     dump_apps();
 }
 
+static int name_edit_begin(int id) {
+    if (!folder_exists(id) || id == FOLDER_CFG) return 0;
+    const char *cur = s_folder_name[id - 1];
+    s_osk_len = 0;
+    if (sceClibStrncmp(cur, "Folder ", 7)) /* "Folder N" starts empty */
+        for (; cur[s_osk_len] && s_osk_len < OSK_MAX; s_osk_len++) s_osk_buf[s_osk_len] = cur[s_osk_len];
+    s_osk_buf[s_osk_len] = 0;
+    s_osk_upper = s_osk_len == 0;
+    s_osk_col = 0;
+    s_name_folder = id;
+    s_opt_app = -1, s_opt_folder = id, s_opt_open = 1;
+    opt_set_mode(OPT_NAME);
+    xs_log("folder %d: keyboard open", id);
+    return 1;
+}
+static void osk_finish(int keep) {
+    int id = s_name_folder;
+    while (s_osk_len > 0 && s_osk_buf[s_osk_len - 1] == ' ') s_osk_buf[--s_osk_len] = 0;
+    const char *b = s_osk_buf;
+    while (*b == ' ') b++;
+    if (keep && *b) folder_rename(id, b);
+    opt_close();
+    lists_changed();
+    xs_log("folder %d named \"%s\"%s", id, s_folder_name[id - 1], keep && *b ? "" : " (kept)");
+}
+static void osk_key(char c) {
+    if (s_osk_len >= OSK_MAX) return;
+    if (s_osk_upper && c >= 'A' && c <= 'Z' && s_osk_len == 0) s_osk_upper = 0; /* capital first letter, then small */
+    else if (!s_osk_upper && c >= 'A' && c <= 'Z') c = (char)(c + 32);
+    s_osk_buf[s_osk_len++] = c;
+    s_osk_buf[s_osk_len] = 0;
+}
+static void osk_back(void) {
+    if (s_osk_len) s_osk_buf[--s_osk_len] = 0;
+}
+/* D-pad moves, X types, Square deletes, Triangle = space, Start = done, Circle = cancel */
+static void osk_input(unsigned pressed) {
+    int r = s_opt_sel, n = osk_cols(r);
+    if (pressed & (SCE_CTRL_UP | SCE_CTRL_DOWN)) {
+        r += pressed & SCE_CTRL_UP ? -1 : 1;
+        if (r < 0 || r > 5) return;
+        s_opt_sel = r;
+        if (s_osk_col >= osk_cols(r)) s_osk_col = osk_cols(r) - 1;
+        sfx_play(SFX_CURSOR);
+    } else if (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) {
+        s_osk_col = (s_osk_col + (pressed & SCE_CTRL_LEFT ? n - 1 : 1)) % n;
+        sfx_play(SFX_CURSOR);
+    } else if (pressed & s_btn_ok) {
+        sfx_play(SFX_DECIDE);
+        if (r < 5) osk_key(k_osk[r][s_osk_col]);
+        else if (s_osk_col == 0) osk_key(' ');
+        else if (s_osk_col == 1) s_osk_upper = !s_osk_upper;
+        else if (s_osk_col == 2) osk_back();
+        else return osk_finish(1);
+    } else if (pressed & SCE_CTRL_SQUARE) {
+        sfx_play(SFX_CURSOR), osk_back();
+    } else if (pressed & SCE_CTRL_TRIANGLE) {
+        sfx_play(SFX_CURSOR), osk_key(' ');
+    } else if (pressed & SCE_CTRL_START) {
+        sfx_play(SFX_OK);
+        return osk_finish(1);
+    } else if (pressed & s_btn_back) {
+        sfx_play(SFX_CANCEL);
+        return osk_finish(0);
+    } else {
+        return;
+    }
+    opt_draw();
+}
+
 static void opt_apply(void) {
     int app = s_opt_app, r = s_opt_sel;
     switch (s_opt_mode) {
@@ -2160,7 +2223,10 @@ static void opt_apply(void) {
             launch_app(app, 1);
             break;
         case A_INFO: opt_set_mode(OPT_INFO); break;
-        case A_MOVE: opt_set_mode(OPT_MOVE); break;
+        case A_MOVE:
+            opt_set_mode(OPT_MOVE);
+            xs_log("move: %s is in %d", s_apps[app].id, s_apps[app].cat);
+            break;
         case A_TO_FOLDER: opt_set_mode(OPT_FOLDER); break;
         case A_OUT_FOLDER:
             folder_assign(app, 0);
@@ -2180,10 +2246,7 @@ static void opt_apply(void) {
             folder_open(f);
             break;
         case A_RENAME:
-            if (name_edit_begin(f)) {
-                opt_close();
-                break;
-            }
+            if (name_edit_begin(f)) break;
             folder_cycle_name(f);
             lists_changed(); /* the row shows the new name */
             opt_draw();
@@ -2234,6 +2297,8 @@ static void opt_apply(void) {
             save_user_cats();
             lists_changed();
             xs_log("moved %s to %d", s_apps[app].id, r);
+        } else {
+            xs_log("move: nothing done (app %d, row %d)", app, r);
         }
         opt_close();
         return;
@@ -2482,12 +2547,12 @@ static void handle_input(void) {
             s_idle_swallow = 0;
         }
     }
-    if (s_name_folder) { /* the keyboard is up: its buttons */
-        name_edit_poll();
-        return;
-    }
     /* a launch is under way (or its error dialog is up): the buttons belong to it */
     if (s_launch_frames) return;
+    if (s_opt_open && s_opt_mode == OPT_NAME) {
+        osk_input(pressed);
+        return;
+    }
     if (s_opt_open) {
         if (pressed & s_btn_ok) sfx_play(s_opt_mode == OPT_WAVE ? SFX_OK : SFX_DECIDE), opt_apply();
         else if (pressed & s_btn_back) sfx_play(SFX_CANCEL), opt_back();
@@ -3414,14 +3479,6 @@ static void open_page(void) {
     s_opt_glow = s_page->FindChild("xmb_opt_glow");
     if (s_opt_glow) s_opt_glow->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     xs_log("row glow %s", s_opt_glow ? "found" : "missing (old rco?)");
-    s_name_box = (ui::TextBox *)s_page->FindChild("xmb_name_box");
-    if (!s_name_box && s_plugin) {
-        /* the RCO text_box never builds (3 hw logs): ask paf's factory for one */
-        s_name_box = (ui::TextBox *)s_plugin->CallFactoryWidget("text_box", s_page);
-        xs_log("name box from factory: %p", s_name_box);
-    }
-    if (s_name_box) s_name_box->SetColor(1.0f, 1.0f, 1.0f, 0.0f); /* never drawn: the IME shows the text */
-    xs_log("name box %s", s_name_box ? "found" : "missing (old rco?)");
     xs_log("text shadow: PS3 25%% grey (rco)");
     xs_log("icon cache: %d slots", ICON_CACHE);
     swatch_draw(); /* hidden now: found after opt_draw, they sat at the centre until the Colour panel */
