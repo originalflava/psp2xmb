@@ -846,7 +846,7 @@ static volatile int s_cache_done; /* all apps processed */
  * keeps the ones around the selection. Zeroed memory is a valid empty
  * intrusive_ptr, so no constructors are needed. */
 #define CACHE_DIR "ux0:data/xmbshell/cache/"
-#define ICON_CACHE 10 /* 64x64 icons, 16 KB each: the 9 rows on screen + 1 ahead (pool holds ~12) */
+#define ICON_CACHE 8 /* 64x64 icons, 16 KB each (user: 32 KB back); the farthest of the 9 rows waits */
 static int s_icon_app[ICON_CACHE];
 static int s_icon_gen[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
@@ -906,6 +906,9 @@ static graph::Surface *app_icon(int app) {
         int d = icon_distance(s_icon_app[i]);
         if (d > far) far = d, victim = i;
     }
+    /* never evict a nearer icon for a farther one: 8 slots, 9 rows on screen
+     * would otherwise swap the last two rows' icons every frame */
+    if (far < (1 << 30) && s_icon_app[victim] >= 0 && icon_distance(app) >= far) return NULL;
     char cache[32];
     icon_cache_name(app, cache, sizeof cache);
     if (s_apps[app].icon_failed) s_icon_surf[victim] = intrusive_ptr<graph::Surface>();
@@ -3076,6 +3079,7 @@ static void open_page(void) {
     if (s_name_box) s_name_box->SetColor(1.0f, 1.0f, 1.0f, 0.0f); /* never drawn: the IME shows the text */
     xs_log("name box %s", s_name_box ? "found" : "missing (old rco?)");
     xs_log("text shadow: PS3 25%% grey (rco)");
+    xs_log("icon cache: %d slots", ICON_CACHE);
     swatch_draw(); /* hidden now: found after opt_draw, they sat at the centre until the Colour panel */
     xs_log("colour swatches %s", s_swatch[0] && s_swatch_sel ? "found" : "missing (old rco?)");
     xs_log("focus glow %s", s_glow ? "found" : "missing (old rco?)");
