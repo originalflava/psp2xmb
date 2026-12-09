@@ -534,6 +534,12 @@ static int homebrew_cat(const char *id, const wchar_t *t) {
         if (wcontains(t, emu[i])) return CAT_EMULATORS;
     for (int i = 0; util[i]; i++)
         if (wcontains(t, util[i])) return CAT_UTILITIES;
+    static const char *const music[] = {"music", "mp3", "audio", "radio", "spotify", "podcast", NULL};
+    static const char *const video[] = {"iptv", "video", "movie", "player", "tube", "stream", "kodi", "anime", "netflix", "twitch", NULL};
+    for (int i = 0; music[i]; i++)
+        if (wcontains(t, music[i])) return 2;
+    for (int i = 0; video[i]; i++)
+        if (wcontains(t, video[i])) return 3;
     return 4; /* Game */
 }
 
@@ -1846,6 +1852,34 @@ static void start_cat_next(void) {
     xs_log("settings: start in %d", s_start_cat);
 }
 
+/* back on the home screen: an app installed or deleted while away (VitaShell,
+ * a store) shows up without a reboot. One directory count per return home;
+ * waits for the first icon pass (the cache thread reads s_apps). */
+static void load_state(void);
+static void opt_close(void);
+static void start_cache_thread(void);
+static void rescan_if_installed(void) {
+    if (!s_app_count || !s_cache_done) return;
+    int n = count_dirs("ux0:app");
+    if (n < 0 || n == s_ux0_dirs) return;
+    xs_log("apps: ux0:app changed (%d -> %d folders), scanning again", s_ux0_dirs, n);
+    if (s_opt_open) opt_close();
+    save_state(); /* folder contents by title ID: indexes move */
+    int sel = s_selected, it = s_item;
+    if (s_icon_surf)
+        for (int i = 0; i < ICON_CACHE; i++) s_icon_surf[i] = intrusive_ptr<graph::Surface>(), s_icon_app[i] = -1;
+    s_running_app = -1;
+    s_open_folder = 0, anim_snap(&s_fold_anim, 0.0f);
+    scan_apps();
+    load_state();
+    s_selected = sel;
+    s_item = it < s_list_n[sel] ? it : 0;
+    anim_snap(&s_item_anim, (float)s_item);
+    set_label();
+    s_cache_done = 0;
+    start_cache_thread(); /* the new app's icon */
+}
+
 /* back on the home screen: which app is suspended (once per return, not per frame) */
 static void update_running_app(void) {
     SceInt32 ids[8];
@@ -3092,6 +3126,7 @@ static void frame(void *arg) {
     if (vis != s_last_vis) {
         if (!vis) s_launch_frames = 0;
         if (vis) read_button_assign(); /* the setting may have changed */
+        if (vis) rescan_if_installed();
         if (vis) update_running_app();
         xs_log("home visible %d", vis);
         if (vis) notice_probe(s_home);
