@@ -2387,7 +2387,7 @@ static void frame(void *arg) {
         s_theme_loaded = 1;
         load_theme_icons();
         xs_stage("theme done");
-        if (s_wave_applied < 0) wave_boot_apply(0.0f); /* the early try at plugin start did not land */
+        wave_boot_apply(0.0f); /* again: SceShell reloads its wave values after plugin start (a4b9f00 log) */
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
         log_mem("boot", 1);
         start_log_thread();
