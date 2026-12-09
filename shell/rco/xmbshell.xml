@@ -43,10 +43,6 @@
         <plane style="xmb_style_icon" texture="tex_focus_glow" id="xmb_focus_glow">
           <layout_hint size="112, 112" />
         </plane>
-        <!-- PS3 focus bloom: a soft white bar behind the selected title (row_glow, stretched to the text) -->
-        <plane style="xmb_style_icon" texture="tex_row_glow" id="xmb_title_bloom">
-          <layout_hint size="64, 16" />
-        </plane>
         <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_0">
           <layout_hint size="80, 80" />
         </plane>
