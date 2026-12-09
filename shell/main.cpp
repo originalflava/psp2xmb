@@ -2517,7 +2517,17 @@ static void livearea_input(int on_la) {
     sceCtrlPeekBufferPositive(0, &pad, 1);
     unsigned pressed = pad.buttons & ~old;
     old = pad.buttons;
-    if (++frames < 20 || s_launch_frames) return;
+    if (++frames < 20) return;
+    /* a start that never left the LiveArea (Adrenaline right after it closed
+     * itself: play returns 0, nothing starts) must not leave X dead here:
+     * the home-visible timeout in frame() never runs on a LiveArea */
+    static int waited;
+    if (s_launch_frames) {
+        if (++waited < 90) return; /* 1.5 s */
+        s_launch_frames = 0, waited = 0;
+        xs_log("livearea: start didn't leave, X armed again");
+    }
+    waited = 0;
     if (pressed & s_btn_ok) {
         xs_log("livearea: start %s", s_apps[s_la_app].id);
         mark_played(s_la_app);
