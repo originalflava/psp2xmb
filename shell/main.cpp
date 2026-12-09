@@ -3250,19 +3250,22 @@ static void notice_text(ui::Widget *w, int depth, int *lines) {
     int k = w->GetChildrenNum();
     for (int i = 0; i < k; i++) notice_text(w->GetChild(i), depth + 1, lines);
 }
+/* v2: the home page has one sibling only (5E9535B3), so 9910C239 is looked
+ * up in the draw list of the plugin that owns the home page (PageOpen hook) */
+static Plugin *s_shell_plugin;
+extern "C" void xs_set_shell_plugin(void *plugin) { s_shell_plugin = (Plugin *)plugin; }
 static void notice_probe(ui::Widget *home) {
     static int done;
     if (done || !home) return;
     done = 1;
-    ui::Widget *root = home->GetParent();
-    if (!root) return xs_log("notice probe: no root");
-    int n = root->GetChildrenNum(), lines = 0;
-    xs_log("notice probe: %d scenes beside home", n);
-    for (int i = 0; i < n; i++) {
-        ui::Widget *sc = root->GetChild(i);
+    if (!s_shell_plugin) return xs_log("notice probe: no shell plugin");
+    int n = (int)s_shell_plugin->draw_order.size(), lines = 0;
+    xs_log("notice probe: shell plugin %p, %d pages", s_shell_plugin, n);
+    for (int i = 0; i < n && i < 24; i++) {
+        ui::Scene *sc = s_shell_plugin->draw_order[i].page;
         if (!sc) continue;
         uint32_t h = (uint32_t)sc->GetName().GetIDHash();
-        xs_log("scene %08X visible %d kids %d", (unsigned)h, sc->IsVisible() ? 1 : 0, sc->GetChildrenNum());
+        xs_log("shell page %08X visible %d kids %d", (unsigned)h, sc->IsVisible() ? 1 : 0, sc->GetChildrenNum());
         if (h == 0x9910C239u) notice_text(sc, 0, &lines);
     }
 }

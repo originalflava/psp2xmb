@@ -25,6 +25,7 @@ void xs_set_home(void *scene);
 void xs_set_statusbar(void *scene);
 void xs_page_event(uint32_t hash, int open);
 void xs_page_closing(uint32_t hash);
+void xs_set_shell_plugin(void *plugin);
 
 static tai_hook_ref_t s_av_ref, s_open_ref, s_close_ref;
 static SceUID s_av_hook = -1, s_open_hook = -1, s_close_hook = -1;
@@ -52,6 +53,7 @@ static void *page_open_patched(void *plugin, const void *id, const void *param) 
         if (scene && h == HASH_STATUS_BAR) xs_set_statusbar(scene);
         if (scene && h == HASH_HOME_PAGE) {
             xs_stage("home page opened");
+            xs_set_shell_plugin(plugin); /* the plugin that owns the home page */
             xs_set_home(scene);
         }
     }
