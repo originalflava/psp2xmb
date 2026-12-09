@@ -115,11 +115,11 @@ uint8_t *png_decode_rgba(const uint8_t *data, int len, int *w_out, int *h_out, i
         if (pw > 0 && ph > 0) raw_size += ph * (1 + (pw * bits + 7) / 8);
     }
 
-    uint8_t *z = (uint8_t *)sce_paf_malloc(idat_total);
-    uint8_t *raw = (uint8_t *)sce_paf_malloc(raw_size);
     int f = shrink > 1 ? shrink : 1; /* keep every f-th pixel */
     int ow = in.w / f, oh = in.h / f;
-    if (ow < 1 || oh < 1) return NULL;
+    if (ow < 1 || oh < 1) return NULL; /* before any allocation: nothing to free */
+    uint8_t *z = (uint8_t *)sce_paf_malloc(idat_total);
+    uint8_t *raw = (uint8_t *)sce_paf_malloc(raw_size);
     uint8_t *out = (uint8_t *)sce_paf_malloc(ow * oh * 4);
     if (!z || !raw || !out) goto fail;
     {
