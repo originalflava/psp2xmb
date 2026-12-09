@@ -342,7 +342,7 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 #define ENTRY_FOLDER(id) (MAX_APPS + (id))
 /* Step 7: XMB Settings opens in place like a folder; its rows are entries */
 #define ENTRY_CFG(r) (MAX_APPS + 64 + (r))
-#define CFG_ROWS 9 /* Start in, Wave, 6 categories, Hidden apps */
+#define CFG_ROWS 10 /* Start in, Wave, 6 categories, Hidden apps, Sounds */
 static int s_cfg_dirty; /* a setting changed: rebind the rows' text */
 static int s_open_folder;      /* folder shown instead of the category list, 0 = none */
 static int s_folder_ret;       /* category list position to return to */
@@ -1471,6 +1471,12 @@ static void update_dim(void) {
  * (which stays: hiding it would touch launch/Quick Menu ordering). Polled
  * every 2 s, SetString only when the minute changes. */
 extern "C" int scePowerGetBatteryLifePercent(void);
+/* sfx.cpp: PS3 sounds, played by their own thread (never blocks a frame) */
+enum { SFX_CURSOR, SFX_DECIDE, SFX_CANCEL, SFX_OPTION, SFX_CATEGORY, SFX_OK, SFX_NG };
+extern "C" void sfx_play(int id);
+extern "C" void sfx_start(void);
+extern "C" void sfx_enable(int on);
+static int s_sfx_on = 1;
 static ui::Text *s_clock;
 static void wave_clock_tick(int month, int day, int hour, int minute);
 static ui::Widget *s_clock_line;
@@ -1683,6 +1689,7 @@ static void save_settings(void) {
         if (s_cat_hidden[c]) n += sceClibSnprintf(b + n, sizeof b - n, "hide %d\n", c);
     n += sceClibSnprintf(b + n, sizeof b - n, "start_last %d\n", s_start_last);
     n += sceClibSnprintf(b + n, sizeof b - n, "wave %s\n", wave_preset_key(s_wave_preset));
+    n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     SceUID fd = sceIoOpen(XS_SETTINGS_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (fd >= 0) sceIoWrite(fd, b, n), sceIoClose(fd);
 }
@@ -1698,6 +1705,9 @@ static void load_settings(void) {
             s_cat_hidden[l[5] - '0'] = 1;
     for (char *l = b; *l; l++)
         if (sceClibStrncmp(l, "start_last ", 11) == 0) s_start_last = l[11] != '0';
+    for (char *l = b; *l; l++)
+        if (sceClibStrncmp(l, "sfx ", 4) == 0) s_sfx_on = l[4] != '0';
+    sfx_enable(s_sfx_on);
     for (char *l = b; *l; l++)
         if (sceClibStrncmp(l, "wave ", 5) == 0)
             for (int i = 0; i < wave_preset_count(); i++) {
@@ -1751,6 +1761,9 @@ static void cfg_line(int r, wchar_t *line) {
         int c = k_cfg_cats[r - 2];
         w_copy(line, 64, k_cat_names[c]);
         w_cat_ascii(line, 64, s_cat_hidden[c] ? ":  Hidden" : ":  Shown");
+    } else if (r == 9) {
+        w_copy(line, 64, L"Sounds:  ");
+        w_cat_ascii(line, 64, s_sfx_on ? "On" : "Off");
     } else {
         char b[32];
         sceClibSnprintf(b, sizeof b, "Hidden apps (%d)", hidden_count());
@@ -1920,6 +1933,11 @@ static void cfg_activate(int r) {
         s_cat_hidden[c] = !s_cat_hidden[c];
         save_settings();
         s_layout_gen++; /* the bar closes up / opens */
+    } else if (r == 9) {
+        s_sfx_on = !s_sfx_on;
+        sfx_enable(s_sfx_on);
+        save_settings();
+        xs_log("settings: sfx %s", s_sfx_on ? "on" : "off");
     } else {
         s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
         opt_set_mode(OPT_HIDDEN);
@@ -2231,21 +2249,28 @@ static void handle_input(void) {
     /* a launch is under way (or its error dialog is up): the buttons belong to it */
     if (s_launch_frames) return;
     if (s_opt_open) {
-        if (pressed & s_btn_ok) opt_apply();
-        else if (pressed & s_btn_back) opt_back();
-        else if (pressed & SCE_CTRL_TRIANGLE) s_opt_mode == OPT_WAVE ? opt_back() : opt_close();
-        else if (pressed & SCE_CTRL_UP && s_opt_sel > 0) s_opt_sel--, opt_draw(), wave_preview();
-        else if (pressed & SCE_CTRL_DOWN && s_opt_sel < opt_count() - 1) s_opt_sel++, opt_draw(), wave_preview();
+        if (pressed & s_btn_ok) sfx_play(s_opt_mode == OPT_WAVE ? SFX_OK : SFX_DECIDE), opt_apply();
+        else if (pressed & s_btn_back) sfx_play(SFX_CANCEL), opt_back();
+        else if (pressed & SCE_CTRL_TRIANGLE) sfx_play(SFX_CANCEL), s_opt_mode == OPT_WAVE ? opt_back() : opt_close();
+        else if (pressed & SCE_CTRL_UP && s_opt_sel > 0) s_opt_sel--, sfx_play(SFX_CURSOR), opt_draw(), wave_preview();
+        else if (pressed & SCE_CTRL_DOWN && s_opt_sel < opt_count() - 1) s_opt_sel++, sfx_play(SFX_CURSOR), opt_draw(), wave_preview();
         return;
     }
     if (pressed & SCE_CTRL_TRIANGLE) {
+        sfx_play(SFX_OPTION);
         opt_open();
         return;
     }
     touch_input();
     if (s_launch_frames) return; /* a tap launched */
-    if (pressed & s_btn_ok) launch_selected();
+    if (pressed & s_btn_ok) {
+        int f0 = s_open_folder, c0 = s_cfg_dirty;
+        launch_selected();
+        /* a folder / XMB Settings opened: the category sound; a settings row toggled: OK */
+        sfx_play(s_open_folder != f0 ? SFX_CATEGORY : s_cfg_dirty != c0 && !s_opt_open ? SFX_OK : SFX_DECIDE);
+    }
     if (pressed & s_btn_back && s_open_folder) {
+        sfx_play(SFX_CANCEL);
         folder_close();
         return;
     }
@@ -2255,7 +2280,7 @@ static void handle_input(void) {
         int it = s_item + ((pressed & SCE_CTRL_RTRIGGER) ? 5 : -5);
         if (it < 0) it = 0;
         if (it > n - 1) it = n > 0 ? n - 1 : 0;
-        if (it != s_item) s_item = it, s_rest_frames = 0, anim_go(&s_item_anim, (float)it, ITEM_ANIM_MS);
+        if (it != s_item) s_item = it, s_rest_frames = 0, anim_go(&s_item_anim, (float)it, ITEM_ANIM_MS), sfx_play(SFX_CURSOR);
         return;
     }
     unsigned dir = pad.buttons & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN);
@@ -2302,11 +2327,13 @@ static void handle_input(void) {
     s_rest_frames = 0;
     s_state_t = t; /* any move postpones a pending state write */
     if ((dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) && s_open_folder) {
-        if (dir & SCE_CTRL_LEFT) folder_close(); /* left goes back, as on the PS3 */
+        if (dir & SCE_CTRL_LEFT) sfx_play(SFX_CANCEL), folder_close(); /* left goes back, as on the PS3 */
         return;
     }
+    int c0 = s_selected, i0 = s_item;
     if (dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) move_cat((dir & SCE_CTRL_RIGHT) ? 1 : -1);
     else move_item(s_item + ((dir & SCE_CTRL_DOWN) ? 1 : -1));
+    if (s_selected != c0 || s_item != i0) sfx_play(SFX_CURSOR); /* at an end: silent, as on the PS3 */
 }
 
 static int s_overlays; /* pages open over the home screen */
@@ -2632,6 +2659,7 @@ static void frame(void *arg) {
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
         log_mem("boot", 1);
         start_log_thread();
+        sfx_start();
     }
     if (!s_page) return; /* the XMB page failed to open */
     if (!s_home) {

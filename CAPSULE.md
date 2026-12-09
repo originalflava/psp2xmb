@@ -26,6 +26,14 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
   behind the selected row, alpha breathes .16-.34 / 1.6 s (opt_glow_pulse per frame).
 - Build: -Tdata=0x81100000 (vita-elf-create overlap). Untested on hw: if the plugin
   fails to load, this is the first suspect.
+- SFX (shell/sfx.cpp, SceAudio_stub): WAVs from ur0:data/xmbshell/sounds/ (user
+  copies; Sony's, never in git). 48 kHz 16-bit. <=16 KB resident (paf heap), rest
+  streamed per 256-frame grain; port opened per sound. sfx_play only signals.
+  cursor/decide/category are the same sound on the PS3 (user confirmed).
+  snd_option.wav absent -> Triangle silent. XMB Settings row 9 "Sounds" (settings `sfx 0/1`).
+- Blue PS3 Black: also wrote SceShell's select_wave_color table (psp2wpp,
+  data+0x12540 on 3.65), log `wave: SceShell colour table found`.
+- PS logic reverted to pre-155bb7c (user).
 ## Icons
 - Circle crop restored (106452b^), cache _round64b (old files reused), one
   square box 97/41, no IHDR reads. ICON_CACHE 10, 1 load/frame, none while
