@@ -1275,17 +1275,11 @@ static void launch_app(int app, int direct) {
     } else if (!sceClibStrncmp(s_apps[app].id, "NPXS", 4)) {
         /* Sony's built-in apps (Friends, Calendar, Email...): psgm:open gives
          * "This operation is temporarily unavailable"; SceShell's own call
-         * opens them, as for Settings. Some (Email, p15b log) land on their
+         * opens them, as for Settings. Some (Email, Calendar) land on their
          * LiveArea: X there must start them, so it is armed for this app.
-         * From that LiveArea (direct): psgm:play first, ForShell again if refused. */
-        if (direct) {
-            sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[app].id);
-            r = try_uri(uri);
-        }
-        if (r < 0) {
-            r = sceAppMgrLaunchAppByName2ForShell(s_apps[app].id, NULL, NULL);
-            xs_log("launch %s ForShell: 0x%08X", s_apps[app].id, r);
-        }
+         * Never psgm:play from that LiveArea: C2-12570-5 (p16, user). */
+        r = sceAppMgrLaunchAppByName2ForShell(s_apps[app].id, NULL, NULL);
+        xs_log("launch %s ForShell%s: 0x%08X", s_apps[app].id, direct ? " (from its LiveArea)" : "", r);
         if (r < 0 && !direct) {
             sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[app].id);
             r = try_uri(uri);
