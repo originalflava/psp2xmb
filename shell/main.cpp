@@ -1971,11 +1971,16 @@ static volatile int s_uninst_state; /* 0 idle, 1 running, 2 finished */
 static volatile int s_uninst_res;
 static char s_uninst_id[12];
 static int uninst_thread(SceSize, void *) {
+    /* each step logged: p177 got 0x80103A07 twice without knowing from which */
     int r = sceSysmoduleLoadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL);
-    int loaded = r >= 0;
-    if (r >= 0) r = scePromoterUtilityInit();
-    if (r >= 0) {
+    xs_log("delete %s: load promoter 0x%08X", s_uninst_id, r);
+    int loaded = r >= 0; /* SceShell may have it loaded already: try anyway */
+    int ri = scePromoterUtilityInit();
+    xs_log("delete %s: init 0x%08X", s_uninst_id, ri);
+    r = ri;
+    if (ri >= 0) {
         r = scePromoterUtilityDeletePkg(s_uninst_id);
+        xs_log("delete %s: delete 0x%08X", s_uninst_id, r);
         scePromoterUtilityExit();
     }
     if (loaded) sceSysmoduleUnloadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL);
