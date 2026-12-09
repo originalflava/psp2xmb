@@ -164,6 +164,9 @@ static int s_sort_az;      /* XMB Settings "Sort": 0 recently played first, 1 A-
 static int s_vol_level = 2; /* XMB Settings "Sound volume": 0 low, 1 mid, 2 high */
 static int s_bat_on = 1;   /* XMB Settings "Battery %" next to the clock */
 static int s_clock_force;  /* redraw the clock line now */
+static int s_idle_opt = 1; /* XMB Settings "Idle dim": index into k_idle_s */
+static const int k_idle_s[5] = {0, 30, 60, 300, 600};
+static const char *const k_idle_name[5] = {"Off", "30 seconds", "1 minute", "5 minutes", "10 minutes"};
 
 /* confirm / back follow the system setting (Japan: Circle confirms) */
 extern "C" int sceRegMgrGetKeyInt(const char *category, const char *name, int *buf);
@@ -353,7 +356,7 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 #define ENTRY_FOLDER(id) (MAX_APPS + (id))
 /* Step 7: XMB Settings opens in place like a folder; its rows are entries */
 #define ENTRY_CFG(r) (MAX_APPS + 64 + (r))
-#define CFG_ROWS 13 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery */
+#define CFG_ROWS 14 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim */
 static int s_cfg_dirty; /* a setting changed: rebind the rows' text */
 static int s_open_folder;      /* folder shown instead of the category list, 0 = none */
 static int s_folder_ret;       /* category list position to return to */
@@ -1802,7 +1805,7 @@ static void save_settings(void) {
     n += sceClibSnprintf(b + n, sizeof b - n, "start_cat %d\n", s_start_cat);
     n += sceClibSnprintf(b + n, sizeof b - n, "wave %s\n", wave_preset_key(s_wave_preset));
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
-    n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\n", s_sort_az, s_vol_level, s_bat_on);
+    n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\nidle %d\n", s_sort_az, s_vol_level, s_bat_on, s_idle_opt);
     SceUID fd = sceIoOpen(XS_SETTINGS_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (fd >= 0) sceIoWrite(fd, b, n), sceIoClose(fd);
 }
@@ -1825,6 +1828,7 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "sort ", 5) == 0) s_sort_az = l[5] == '1';
         if (sceClibStrncmp(l, "volume ", 7) == 0 && l[7] >= '0' && l[7] <= '2') s_vol_level = l[7] - '0';
         if (sceClibStrncmp(l, "battery ", 8) == 0) s_bat_on = l[8] != '0';
+        if (sceClibStrncmp(l, "idle ", 5) == 0 && l[5] >= '0' && l[5] <= '4') s_idle_opt = l[5] - '0';
     }
     sfx_enable(s_sfx_on);
     sfx_volume(s_vol_level);
@@ -1922,6 +1926,9 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 12) {
         w_copy(line, 64, L"Battery %:  ");
         w_cat_ascii(line, 64, s_bat_on ? "Shown" : "Hidden");
+    } else if (r == 13) {
+        w_copy(line, 64, L"Idle dim:  ");
+        w_cat_ascii(line, 64, k_idle_name[s_idle_opt]);
     } else {
         char b[32];
         sceClibSnprintf(b, sizeof b, "Hidden apps (%d)", hidden_count());
@@ -2116,6 +2123,10 @@ static void cfg_activate(int r) {
         s_clock_force = 1;
         save_settings();
         xs_log("settings: battery %d", s_bat_on);
+    } else if (r == 13) {
+        s_idle_opt = (s_idle_opt + 1) % 5;
+        save_settings();
+        xs_log("settings: idle dim %d s", k_idle_s[s_idle_opt]);
     } else {
         s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
         opt_set_mode(OPT_HIDDEN);
@@ -2425,7 +2436,6 @@ static void touch_input(void) {
 static uint64_t s_bounce_t;
 /* PS3 idle dim: after 30 s without input the icons and text fade out and
  * only the wave moves; the press that wakes it does nothing else */
-#define IDLE_US 30000000ull
 static uint64_t s_last_input;
 static int s_idle, s_idle_swallow;
 static ui::Widget *s_root;
@@ -2436,9 +2446,9 @@ static void idle_tick(int active) {
     float dt = t ? (float)(now - t) * 1e-6f : 0.0f;
     t = now;
     if (!active || s_opt_open || s_name_folder || !s_last_input) s_last_input = now, s_idle = 0;
-    if (!s_idle && now - s_last_input > IDLE_US) {
+    if (!s_idle && k_idle_s[s_idle_opt] && now - s_last_input > (uint64_t)k_idle_s[s_idle_opt] * 1000000ull) {
         s_idle = 1;
-        xs_log("idle: XMB dimmed after 30 s");
+        xs_log("idle: XMB dimmed after %d s", k_idle_s[s_idle_opt]);
     }
     if (!active) a = 1.0f; /* away: back at once */
     else if (s_idle) a -= dt / 1.0f; /* 1 s out */
