@@ -11,6 +11,10 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 - Look: title glow REMOVED (user: bloom bar = ugly rectangle; shadow copy invisible).
   Don't retry a title glow without asking. Alphas: cats 50%/.92,
   rows 55% even then fade, icons x0.92. Needs new RCO.
+- p17: ForShell from a LiveArea only re-opens it (new app id each time); probe
+  `la ...` dumps the LiveArea tree on first X (find the Start gate next). Folder view:
+  bar stays at 50%, crumb/chevron on ITEM_SEL_Y. Wave: sun + Fog0 light = zenith (haze).
+  Veil 1.5 s, boot lists after 8 frames. App Delete via promoter (weak stubs).
 - p16: NPXS LiveArea X -> ForShell only (psgm:play = C2-12570-5 for Email/Calendar);
   result unknown yet. Icon loads held 0.8 s after home return (442 ms read seen).
 - p15c: NPXS apps arm s_la_app (Email lands on its LiveArea). Stock wave can't be restored live (no getter): labelled 'after restart'.
