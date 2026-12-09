@@ -180,11 +180,32 @@ static void read_button_assign(void) {
     s_btn_back = v == 0 ? SCE_CTRL_CROSS : SCE_CTRL_CIRCLE;
 }
 /* position on the bar, counting only shown categories */
+/* the user's category order (XMB Settings > Arrange categories): rank =
+ * place on the bar, saved as "order 01234567" */
+static uint8_t s_cat_rank[NCAT] = {0, 1, 2, 3, 4, 5, 6, 7};
 static int cat_vpos(int c) {
     int v = 0;
-    for (int i = 0; i < c && i < NCAT; i++) v += !s_cat_hidden[i];
+    for (int i = 0; i < NCAT; i++) v += i != c && !s_cat_hidden[i] && s_cat_rank[i] < s_cat_rank[c];
     return v;
 }
+static int cat_at_rank(int r) {
+    for (int i = 0; i < NCAT; i++)
+        if (s_cat_rank[i] == r) return i;
+    return -1;
+}
+/* the next shown category left (-1) or right (+1) of c on the bar, or -1 */
+static int cat_next(int c, int step) {
+    for (int r = s_cat_rank[c] + step; r >= 0 && r < NCAT; r += step) {
+        int n = cat_at_rank(r);
+        if (n >= 0 && !s_cat_hidden[n]) return n;
+    }
+    return -1;
+}
+static int s_arrange; /* 0 off, 1 choosing, 2 carrying the selected category */
+static float s_cat_slide[NCAT]; /* swap animation: offset in bar steps, eased to 0 */
+static uint64_t s_swap_t;
+static void arrange_begin(void);
+static void w_cat_ascii(wchar_t *d, int n, const char *a);
 static const char *const k_cat_names_a[NCAT] = {"Settings", "Photo", "Music", "Video", "Game", "Network", "Utilities", "Emulators"};
 
 /* XMB geometry from the PS3's own (firmware / RPCS3-measured values, as
@@ -358,7 +379,7 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 #define ENTRY_FOLDER(id) (MAX_APPS + (id))
 /* Step 7: XMB Settings opens in place like a folder; its rows are entries */
 #define ENTRY_CFG(r) (MAX_APPS + 64 + (r))
-#define CFG_ROWS 14 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim */
+#define CFG_ROWS 15 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange */
 static int s_cfg_dirty; /* a setting changed: rebind the rows' text */
 static int s_open_folder;      /* folder shown instead of the category list, 0 = none */
 static int s_folder_ret;       /* category list position to return to */
@@ -1530,8 +1551,11 @@ static void launch_selected(void) {
 /* s_scroll: animated position of the bar, in icons (declared above) */
 
 static void set_label(void) {
-    paf::wstring name(k_cat_names[s_selected]);
-    if (s_label) s_label->SetString(name);
+    wchar_t w[48];
+    if (s_arrange == 2) w_copy(w, 48, L"<  "), w_cat_ascii(w, 48, k_cat_names_a[s_selected]), w_cat_ascii(w, 48, "  >");
+    else if (s_arrange == 1) w_copy(w, 48, L"Arrange: "), w_cat_ascii(w, 48, k_cat_names_a[s_selected]);
+    else w_copy(w, 48, k_cat_names[s_selected]);
+    if (s_label) s_label->SetString(paf::wstring(w));
 }
 
 /* Called every frame: eases the bar toward the selected category. The
@@ -1544,6 +1568,15 @@ static void layout_bar(void) {
     s_scroll = anim_val(&s_cat_anim);
     static float drawn_dim = -1.0f, drawn_fa = -1.0f;
     float fa = anim_val(&s_fold_anim);
+    /* a swap in Arrange: the neighbour slides across in 150 ms */
+    float sk = 0.0f;
+    if (s_swap_t) {
+        float t = (float)(now_us() - s_swap_t) / 150000.0f;
+        if (t >= 1.0f) s_swap_t = 0, drawn = -1.0f;
+        else sk = 1.0f - t * t * (3.0f - 2.0f * t), drawn = -1.0f;
+    }
+    static int drawn_arr = -1;
+    if (s_arrange != drawn_arr) drawn_arr = s_arrange, drawn = -1.0f;
     if (s_scroll == drawn && s_dim == drawn_dim && fa == drawn_fa) return; /* nothing moved: leave the widgets alone */
     drawn = s_scroll;
     drawn_dim = s_dim;
@@ -1554,7 +1587,7 @@ static void layout_bar(void) {
             s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
             continue;
         }
-        float vi = (float)cat_vpos(i);
+        float vi = (float)cat_vpos(i) + s_cat_slide[i] * sk;
         float d = fabs_(vi - s_scroll);
         float f = d > 1.0f ? 0.0f : 1.0f - d; /* 1 = selected */
         float scale = CAT_SCALE_INACTIVE + (CAT_SCALE_ACTIVE - CAT_SCALE_INACTIVE) * f;
@@ -1566,6 +1599,8 @@ static void layout_bar(void) {
         if (i != s_selected) alpha *= (1.0f - DIM_FADE * s_dim) * (1.0f - 0.5f * fa);
         float fx = 0.0f; /* in a folder: the category steps 128 px left, 0.83x */
         if (i == s_selected) fx = -128.0f * fa, scale *= 1.0f - 0.17f * fa;
+        if (s_arrange == 2 && i == s_selected) scale *= 1.15f, y += 8.0f, alpha = 1.0f; /* lifted: being carried */
+        else if (s_arrange && i != s_selected) alpha *= 0.7f;
         s_cat[i]->SetPos(SEL_X + (vi - s_scroll) * STEP_X + fx, y, 0.0f);
         s_cat[i]->SetScale(scale, scale, 1.0f);
         s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, alpha);
@@ -1804,6 +1839,9 @@ static void save_settings_now(void) {
     n += sceClibSnprintf(b + n, sizeof b - n, "wave %s\n", wave_preset_key(s_wave_preset));
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\nidle %d\n", s_sort_az, s_vol_level, s_bat_on, s_idle_opt);
+    n += sceClibSnprintf(b + n, sizeof b - n, "order ");
+    for (int r = 0; r < NCAT; r++) b[n++] = (char)('0' + cat_at_rank(r));
+    b[n++] = '\n';
     SceUID fd = sceIoOpen(XS_SETTINGS_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (fd >= 0) sceIoWrite(fd, b, n), sceIoClose(fd);
 }
@@ -1827,6 +1865,16 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "volume ", 7) == 0 && l[7] >= '0' && l[7] <= '2') s_vol_level = l[7] - '0';
         if (sceClibStrncmp(l, "battery ", 8) == 0) s_bat_on = l[8] != '0';
         if (sceClibStrncmp(l, "idle ", 5) == 0 && l[5] >= '0' && l[5] <= '4') s_idle_opt = l[5] - '0';
+        if (sceClibStrncmp(l, "order ", 6) == 0) { /* a permutation of 0..7, or ignored */
+            uint8_t rk[NCAT];
+            int seen = 0, ok = 1;
+            for (int r = 0; r < NCAT && ok; r++) {
+                int c = l[6 + r] - '0';
+                if (c < 0 || c >= NCAT || (seen & (1 << c))) ok = 0;
+                else seen |= 1 << c, rk[c] = (uint8_t)r;
+            }
+            if (ok) sceClibMemcpy(s_cat_rank, rk, NCAT);
+        }
     }
     sfx_enable(s_sfx_on);
     sfx_volume(s_vol_level);
@@ -1956,6 +2004,8 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 13) {
         w_copy(line, 64, L"Idle dim:  ");
         w_cat_ascii(line, 64, k_idle_name[s_idle_opt]);
+    } else if (r == 14) {
+        w_copy(line, 64, L"Arrange categories");
     } else {
         char b[32];
         sceClibSnprintf(b, sizeof b, "Hidden apps (%d)", hidden_count());
@@ -2217,6 +2267,8 @@ static void cfg_activate(int r) {
         s_idle_opt = (s_idle_opt + 1) % 5;
         save_settings();
         xs_log("settings: idle dim %d s", k_idle_s[s_idle_opt]);
+    } else if (r == 14) {
+        arrange_begin();
     } else {
         s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
         opt_set_mode(OPT_HIDDEN);
@@ -2474,9 +2526,8 @@ static void opt_back(void) {
 
 /* one category left (-1) or right (+1), skipping hidden ones; 1 if it moved */
 static int move_cat(int step) {
-    int sel = s_selected + step;
-    while (sel >= 0 && sel < NCAT && s_cat_hidden[sel]) sel += step;
-    if (sel < 0 || sel > NCAT - 1) return 0;
+    int sel = cat_next(s_selected, step);
+    if (sel < 0) return 0;
     s_item_cat[s_selected] = s_item;
     s_selected = sel;
     s_item = s_item_cat[sel];
@@ -2652,6 +2703,48 @@ static unsigned panel_repeat(unsigned buttons, unsigned pressed) {
     held = dir;
     return fire;
 }
+/* Arrange categories: Left/Right picks one, X lifts it, Left/Right then
+ * carries it along the bar (swapping, no list rebuild), X sets it down,
+ * Circle / Triangle / Start finish. The order is saved with the settings. */
+static void arrange_begin(void) {
+    if (s_open_folder) folder_close();
+    s_arrange = 1;
+    set_label();
+    xs_log("arrange: on");
+}
+static void arrange_input(unsigned pressed) {
+    if (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) {
+        int step = pressed & SCE_CTRL_LEFT ? -1 : 1;
+        if (s_arrange == 1) {
+            if (move_cat(step)) sfx_play(SFX_CURSOR);
+        } else {
+            int n = cat_next(s_selected, step);
+            if (n < 0) return;
+            uint8_t t = s_cat_rank[n];
+            s_cat_rank[n] = s_cat_rank[s_selected], s_cat_rank[s_selected] = t;
+            for (int i = 0; i < NCAT; i++) s_cat_slide[i] = 0.0f;
+            s_cat_slide[n] = (float)step; /* drawn from where it was, sliding over */
+            s_swap_t = now_us();
+            anim_go(&s_cat_anim, (float)cat_vpos(s_selected), 150);
+            sfx_play(SFX_CURSOR);
+        }
+        set_label();
+    } else if (pressed & s_btn_ok) {
+        s_arrange = s_arrange == 1 ? 2 : 1;
+        if (s_arrange == 1) save_settings();
+        sfx_play(SFX_DECIDE);
+        set_label();
+    } else if (pressed & (s_btn_back | SCE_CTRL_TRIANGLE | SCE_CTRL_START)) {
+        s_arrange = 0;
+        save_settings();
+        sfx_play(SFX_CANCEL);
+        set_label();
+        char o[NCAT + 1];
+        for (int r = 0; r < NCAT; r++) o[r] = (char)('0' + cat_at_rank(r));
+        o[NCAT] = 0;
+        xs_log("arrange: done, order %s", o);
+    }
+}
 static void handle_input(void) {
     static unsigned held, old_buttons;
     static uint64_t next_repeat;
@@ -2691,6 +2784,14 @@ static void handle_input(void) {
         else if (pressed & SCE_CTRL_TRIANGLE) sfx_play(SFX_CANCEL), s_opt_mode == OPT_WAVE ? opt_back() : opt_close();
         else if (pressed & SCE_CTRL_UP && s_opt_sel > 0) s_opt_sel--, sfx_play(SFX_CURSOR), opt_draw(), wave_preview();
         else if (pressed & SCE_CTRL_DOWN && s_opt_sel < opt_count() - 1) s_opt_sel++, sfx_play(SFX_CURSOR), opt_draw(), wave_preview();
+        return;
+    }
+    if (s_arrange) {
+        arrange_input(pressed | panel_repeat(pad.buttons, pressed));
+        return;
+    }
+    if ((pressed & SCE_CTRL_SELECT) && !s_open_folder) { /* shortcut: Select on the bar */
+        arrange_begin();
         return;
     }
     if (pressed & SCE_CTRL_TRIANGLE) {
