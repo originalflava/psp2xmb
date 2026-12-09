@@ -14,6 +14,7 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/threadmgr.h>
+#include <psp2/kernel/processmgr.h>
 #include <stdint.h>
 #include <stddef.h>
 
@@ -48,6 +49,12 @@ extern "C" void sfx_volume(int level) { /* 0 low, 1 mid, 2 high */
 
 extern "C" void sfx_play(int id) {
     if (id < 0 || id >= SFX_N) return;
+    if (id == SFX_CURSOR) { /* fast scrolling: one click per 60 ms at most */
+        static SceUInt64 last;
+        SceUInt64 t = sceKernelGetProcessTimeWide();
+        if (t - last < 60000) return;
+        last = t;
+    }
     id = alias(id);
     if (!s_on || s_sema < 0 || !s_snd[id].ok) return;
     s_req = id;
@@ -126,7 +133,7 @@ static int sfx_thread(SceSize, void *) {
                 if (fd >= 0) sceIoLseek(fd, s.data_off, SCE_SEEK_SET);
             }
             uint32_t frame_bytes = s.ch * 2u, frames = s.bytes / frame_bytes, pos = 0;
-            int next = -1;
+            int next = -1, fading = 0;
             int16_t tmp[GRAIN * 2]; /* one streamed grain (1 KB, on the thread's stack) */
             while (pos < frames) {
                 uint32_t k = frames - pos < GRAIN ? frames - pos : GRAIN;
@@ -135,14 +142,19 @@ static int sfx_thread(SceSize, void *) {
                 for (uint32_t f = 0; f < GRAIN; f++) { /* to stereo, zero-padded to a full grain */
                     int16_t l = 0, r = 0;
                     if (f < k) l = src[f * s.ch], r = src[f * s.ch + (s.ch - 1)];
+                    if (fading) { /* cut by a new sound: ~5 ms ramp to 0, no click, no overlap */
+                        int g = GRAIN - (int)f;
+                        l = (int16_t)(l * g / GRAIN), r = (int16_t)(r * g / GRAIN);
+                    }
                     buf[f * 2] = l, buf[f * 2 + 1] = r;
                 }
                 int out = sceAudioOutOutput(port, buf); /* blocks this thread only */
                 if (out < 0 && plays <= 4) xs_log("sfx: output 0x%08X", out);
                 pos += k;
-                if (s_req >= 0) { /* newest wins */
+                if (fading) break;
+                if (s_req >= 0) { /* newest wins: this one fades out over one grain first */
                     next = s_req, s_req = -1;
-                    break;
+                    fading = 1;
                 }
             }
             if (fd >= 0) sceIoClose(fd);
