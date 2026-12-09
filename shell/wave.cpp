@@ -95,47 +95,48 @@ static inline V4 Q(float x, float y, float z, float w) { V4 v = {x, y, z, w}; re
 
 /* ---------- presets ---------- */
 
-/* PS3 Black: Sony's own effects_black wave (stock shape, motion, camera:
- * same cost as any stock wave) with only colours and light changed: no blue
- * fog, black sky, charcoal body, silver edges and a grey highlight. */
+/* PS3 Black: Sony's own effects_black shape, motion and FFT (stock 60 fps
+ * cost) with every colour and light replaced by a near-monochrome slate
+ * palette (#05060A sky .. #343640 highlights): no saturated blue anywhere,
+ * brightest value 0.25 (soft grey, never white). */
 static void preset_ps3_black(WaveParam *w) {
     w->selecter[0] = C(0.10f, 0.10f, 0.10f, 1.0f);
     w->selecter[1] = C(0.87f, 0.87f, 0.87f, 1.0f);
 
-    w->Material.color = C(0.10f, 0.10f, 0.10f, 1.0f);
-    w->Material.diffuse_coeff = 0.214284f;
-    w->Material.specular_coeff = 0.429940f;
-    w->Material.specular_power = 4.342855f;
+    w->Material.color = C(0.043f, 0.051f, 0.082f, 1.0f); /* dark charcoal base */
+    w->Material.diffuse_coeff = 0.12f; /* low: no flat grey wash */
+    w->Material.specular_coeff = 0.60f; /* broad satin sheen */
+    w->Material.specular_power = 8.0f;   /* soft, not mirror hotspots */
     w->Material.fresnel_front = 0.0f;
     w->Material.fresnel_control = 0.223180f;
-    w->Material.fresnel_coeff = 0.512249f;
+    w->Material.fresnel_coeff = 0.60f;  /* grazing upper folds catch light */
     w->Material.refraction_coeff = 2.082463f;
-    w->Material.refraction_amount = 0.196427f;
-    w->Material.second_reflection = 0.0f;
+    w->Material.refraction_amount = 0.10f; /* layered depth */
+    w->Material.second_reflection = 0.10f;
 
     w->Light.theta_phi[0] = 1.430546f, w->Light.theta_phi[1] = 2.468394f;
     w->Light.attn = Q(1.0f, 0.0f, 0.0f, 0.0f);
-    w->Light.ambient_color = C(0.14f, 0.14f, 0.14f, 0.2f);
-    w->Light.diffuse_color = C(0.42f, 0.42f, 0.42f, 1.0f);
+    w->Light.ambient_color = C(0.020f, 0.024f, 0.039f, 0.2f);
+    w->Light.diffuse_color = C(0.204f, 0.212f, 0.251f, 1.0f); /* soft grey from above */
     w->Light.distance = 1.504362f;
     w->Light.fade = 0.919642f;
 
     /* Fog0, Fog1: black, no light wash */
-    w->Fog[0].color = C(0, 0, 0, 1.0f);
-    w->Fog[0].density = Q(0.170787f, 0.201081f, 0.496180f, 10.0f);
-    w->Fog[0].light_color = C(0, 0, 0, 1.0f);
+    w->Fog[0].color = C(0.020f, 0.024f, 0.039f, 1.0f);
+    w->Fog[0].density = Q(0.085393f, 0.100541f, 0.248090f, 10.0f); /* half stock: no milky fog */
+    w->Fog[0].light_color = C(0.043f, 0.051f, 0.082f, 1.0f);
     w->Fog[0].d_scale = 1.686795f, w->Fog[0].d_offset = 3.051757f;
-    w->Fog[1].color = C(0, 0, 0, 1.0f);
-    w->Fog[1].density = Q(0.201081f, 0.212022f, 0.223403f, 10.0f);
-    w->Fog[1].light_color = C(0, 0, 0, 0.8f);
+    w->Fog[1].color = C(0.020f, 0.024f, 0.039f, 1.0f);
+    w->Fog[1].density = Q(0.100541f, 0.106011f, 0.111701f, 10.0f); /* half stock: no milky fog */
+    w->Fog[1].light_color = C(0.043f, 0.051f, 0.082f, 0.8f);
     w->Fog[1].d_scale = 1.985993f, w->Fog[1].d_offset = 3.051757f;
 
     w->Sky.theta_phi[0] = 2.440341f, w->Sky.theta_phi[1] = -0.336599f;
-    w->Sky.sun_color = C(0.88f, 0.88f, 0.88f, 1.0f);
-    w->Sky.zenith_color = C(0, 0, 0, 0);
-    w->Sky.horizon_color = C(0, 0, 0, 0);
+    w->Sky.sun_color = C(0.204f, 0.212f, 0.251f, 1.0f);
+    w->Sky.zenith_color = C(0.020f, 0.024f, 0.039f, 1.0f);  /* #05060A */
+    w->Sky.horizon_color = C(0.043f, 0.051f, 0.082f, 1.0f); /* #0B0D15 */
     w->Sky.distance = 40.216381f;
-    w->Sky.sun_power = 21.564348f;
+    w->Sky.sun_power = 6.0f; /* low */
     w->Sky.sun_control = 0.035714f;
     w->Sky.wave_fog_alpha = 0.0f;
     w->Sky.radius = 8.363738f;
@@ -161,8 +162,8 @@ static void preset_ps3_black(WaveParam *w) {
     w->Inst.translation = Q(0.000371f, -0.009445f, -2.550751f, 0.0f);
     w->Inst.rotation = Q(-0.439656f, 0.0f, 0.0f, 0.898165f);
     w->Inst.scale = Q(0.498530f, 0.450897f, 0.435805f, 0.0f);
-    w->Inst.center_color = C(0.045f, 0.045f, 0.045f, 0.8f);
-    w->Inst.edge_color = C(0.87f, 0.87f, 0.87f, 0.8f);
+    w->Inst.center_color = C(0.082f, 0.090f, 0.125f, 0.8f); /* #151720 translucent body */
+    w->Inst.edge_color = C(0.204f, 0.212f, 0.251f, 0.8f);   /* #343640 soft grey contour */
     w->Inst.cross_section = Q(0.199972f, 0.253692f, -0.241464f, 2.056981f);
     w->Inst.cross_section_flat = Q(0.169096f, 0.109336f, -0.307033f, 1.053961f);
     w->Inst.distortion_scale = 0.120587f;

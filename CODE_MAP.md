@@ -27,12 +27,12 @@ Use: find the symbol here, then read ~40 lines around file:line. Never read whol
 ## shell/png.h (11 lines)
 - **defines**: XMBSHELL_PNG_H:2
 
-## shell/wave.cpp (261 lines)
-- **types**: Col:23, V4:24, WaveParam:26, Preset:188
-- **functions**: C:93, Q:94, preset_ps3_black:101, wave_preset_count:198, wave_preset_key:199, resolve:208, wave_apply:239
-- **globals**: k_wave_names:84, k_presets:192, s_resolved:206
-- **defines**: WAVE_MAGIC 0x61776976:81, NPRESETS (int)(sizeof k_presets / sizeo:196
-- **log tags**: wave:213
+## shell/wave.cpp (262 lines)
+- **types**: Col:23, V4:24, WaveParam:26, Preset:189
+- **functions**: C:93, Q:94, preset_ps3_black:102, wave_preset_count:199, wave_preset_key:200, resolve:209, wave_apply:240
+- **globals**: k_wave_names:84, k_presets:193, s_resolved:207
+- **defines**: WAVE_MAGIC 0x61776976:81, NPRESETS (int)(sizeof k_presets / sizeo:197
+- **log tags**: wave:214
 
 ## probe/kernel.c (41 lines)
 - **functions**: xmbpRead:15, module_start:31, module_stop:37
