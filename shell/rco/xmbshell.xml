@@ -43,10 +43,10 @@
         <plane style="xmb_style_icon" texture="tex_focus_glow" id="xmb_focus_glow">
           <layout_hint size="112, 112" />
         </plane>
-        <!-- PS3 focus bloom: a copy of the selected title with a white halo, under it -->
-        <text style="xmb_style_glow" id="xmb_item_glow">
-          <layout_hint size="600, 44" />
-        </text>
+        <!-- PS3 focus bloom: a soft white bar behind the selected title (row_glow, stretched to the text) -->
+        <plane style="xmb_style_icon" texture="tex_row_glow" id="xmb_title_bloom">
+          <layout_hint size="64, 16" />
+        </plane>
         <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_0">
           <layout_hint size="80, 80" />
         </plane>
@@ -224,9 +224,6 @@
     </style_text>
     <style_text textobj="xmb_sub_obj" id="xmb_style_sub">
       <textobj font_size="15" color="1, 1, 1, 1" align_x="0" align_y="1" text_align="0" word_wrap="0" shadow="12" shadow_color="0.25, 0.25, 0.25, 1" id="xmb_sub_obj" />
-    </style_text>
-    <style_text textobj="xmb_glow_obj" id="xmb_style_glow">
-      <textobj font_size="19" color="1, 1, 1, 1" align_x="0" align_y="1" text_align="0" word_wrap="0" shadow="12" shadow_color="1, 1, 1, 1" id="xmb_glow_obj" />
     </style_text>
     <style_text textobj="xmb_item_obj" id="xmb_style_item">
       <textobj font_size="19" color="1, 1, 1, 1" align_x="0" align_y="1" text_align="0" word_wrap="0" shadow="12" shadow_color="0.25, 0.25, 0.25, 1" id="xmb_item_obj" />

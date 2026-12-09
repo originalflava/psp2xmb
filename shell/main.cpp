@@ -365,7 +365,7 @@ static int s_flist_n;
 static ui::Text *s_items[ITEM_SLOTS];
 static ui::Widget *s_item_icons[ITEM_SLOTS];
 static ui::Widget *s_glow; /* soft glow behind the selected icon (RCO xmb_focus_glow) */
-static ui::Text *s_title_glow; /* the selected title again, white halo (RCO xmb_item_glow) */
+static ui::Widget *s_title_glow; /* PS3 bloom behind the selected title (RCO xmb_title_bloom, row_glow) */
 static ui::Text *s_sub, *s_empty; /* PS3 grey line under the selected item; empty-list message */
 static float s_item_scroll;
 
@@ -1184,14 +1184,16 @@ static void layout_items(void) {
             t->SetScale(ts, ts, 1.0f);
             t->SetColor(1.0f, 1.0f, 1.0f, alpha);
             if (s_title_glow && pos == s_item) {
-                /* copied on every pass: settings rows change their text in place
-                 * (Volume Low -> High), a cached copy showed the old value under it */
+                /* sized to the title on every pass (settings rows change text in
+                 * place): ~0.55 em per character at the focused size, plus margin */
                 paf::wstring ws;
                 t->GetString(ws);
-                s_title_glow->SetString(ws);
-                s_title_glow->SetPos(snapf(ITEM_TEXT_X + ITEM_W / 2 * ts + xo), snapf(y), 0.0f);
-                s_title_glow->SetScale(ts, ts, 1.0f);
-                s_title_glow->SetColor(1.0f, 1.0f, 1.0f, f * f * (1.0f - DIM_FADE * s_dim));
+                int len = 0;
+                for (const wchar_t *c = ws.c_str(); c && c[len] && len < 64; len++) {}
+                float w = len * 19.0f * ts * 0.55f + 36.0f; /* the bar's soft ends sit outside the text */
+                s_title_glow->SetPos(snapf(ITEM_TEXT_X - 18.0f + w / 2 + xo), snapf(y), 0.0f);
+                s_title_glow->SetScale(w / 64.0f, 40.0f / 16.0f, 1.0f);
+                s_title_glow->SetColor(1.0f, 1.0f, 1.0f, 0.30f * f * f * (1.0f - DIM_FADE * s_dim));
                 title_glow_set = 1;
             }
         }
@@ -3589,7 +3591,7 @@ static void open_page(void) {
     s_bg = s_page->FindChild("xmb_bg");
     s_glow = s_page->FindChild("xmb_focus_glow");
     s_root = s_page->FindChild("xmb_root");
-    s_title_glow = (ui::Text *)s_page->FindChild("xmb_item_glow");
+    s_title_glow = s_page->FindChild("xmb_title_bloom");
     if (s_title_glow) s_title_glow->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     xs_log("title glow %s", s_title_glow ? "found" : "missing (old rco?)");
     s_sub = (ui::Text *)s_page->FindChild("xmb_item_sub");
