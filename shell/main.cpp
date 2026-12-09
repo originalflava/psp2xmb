@@ -2095,32 +2095,27 @@ static uint64_t s_lt_sum;
 
 /* Step 1 measurement (read only, allocates nothing): free memory at boot, on
  * every leave/return home (+2 s and +10 s later), and every 10 s on the XMB
- * when something moved by 32 KB or more. */
-static int s_mem_last[6];
+ * when something moved by 32 KB or more. (System free memory was dropped:
+ * in SceShell it is global, in 1 MiB steps, and goes negative.) */
+static int s_mem_last[3];
 static void log_mem(const char *tag, int force) {
-    SceKernelFreeMemorySizeInfo m;
-    sceClibMemset(&m, 0, sizeof m);
-    m.size = sizeof m;
-    int r = sceKernelGetFreeMemorySize(&m);
     Framework *fw = Framework::Instance();
     memory::HeapAllocator *g = memory::GetGlobalHeapAllocator();
     graph::SurfacePool *own = s_plugin ? s_plugin->surface_pool : NULL;
     graph::SurfacePool *sh = fw ? fw->surface_pool : NULL;
-    int v[6] = {
-        r < 0 ? -1 : (int)(m.size_user >> 10), r < 0 ? -1 : (int)(m.size_cdram >> 10),
-        r < 0 ? -1 : (int)(m.size_phycont >> 10), g ? (int)(g->GetFreeSize() >> 10) : -1,
+    int v[3] = {
+        g ? (int)(g->GetFreeSize() >> 10) : -1,
         own ? (int)(own->GetFreeSize() >> 10) : -1,
         sh && sh != own ? (int)(sh->GetFreeSize() >> 10) : -1,
     };
     int moved = force;
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < 3; i++) {
         int d = v[i] - s_mem_last[i];
         if (d >= 32 || d <= -32) moved = 1;
     }
     if (!moved) return;
     sceClibMemcpy(s_mem_last, v, sizeof v);
-    xs_log("mem %s: user %d cdram %d phycont %d | paf heap %d | pool own %d shared %d KB", tag, v[0], v[1], v[2], v[3],
-           v[4], v[5]);
+    xs_log("mem %s: paf heap %d | pool own %d shared %d KB", tag, v[0], v[1], v[2]);
 }
 static uint64_t s_mem_due[2]; /* +2 s and +10 s samples after a home change */
 static uint64_t s_mem_tick;
