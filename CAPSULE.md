@@ -1,19 +1,19 @@
 # CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 
-Pushed 2026-12-09, untested on hw. Step 3 on hw: glow found, rounded icons OK.
-PS bug: both builds that SetActivate'd the home strip froze SceShell's PS scroll
-(screenshot: cards fanned out, XMB on top keeping input). Now: strip never touched
-(CLAUDE rule 11). After a sideways drag on the XMB: strip_to_home() if it moved.
+Pushed 2026-12-09, untested on hw. Confirmed on hw: PS button works again
+(strip never deactivated, CLAUDE rule 11), glow found.
 
-## New diagnostics in the log
-- `strip: x N, P pages, home H, xmb V`: strip page-0 x whenever it moves >= 16 px.
-- `buttons extra 0x...`: button bits above 0xFFFF (does SceShell see PS?).
+## In this build
+- Icons: circle crop again (user), cache `_round64b` (old files reused).
+- SFO: text read up to max_len; UTF-16 detected at in_len >= 2. Any 1-char title
+  logs `sfo <path>: 1-char title, len L max M bytes ...`.
+- Swipe (user wants XMB only): during a sideways drag, if strip page-0 x < -1,
+  strip_to_home() every 100 ms; log `swipe: strip followed to x N`.
+  Previous log showed the strip never moved during swipes, so the user's
+  "swipe controls both" is not explained yet: ask what else moved.
 
 ## Next session
-1. From the log: does PS move the strip (x to about -960) and hide the XMB?
-   If PS shows the card view with x unchanged, the XMB needs another "not home"
-   signal: use the strip log + `buttons extra` to pick one (no guessed offsets).
-2. Swipe: does the strip peek / snap back? `strip type` + `strip snap` lines.
-3. Boot hitch seen: layout worst 270 ms during the one-time icon re-conversion
-   (rounded icons). Expected once; recheck on a normal boot.
-4. Then Step 4 (waveparam): needs offsets from a probe or Ghidra; ask the user.
+1. Log: any `swipe:` lines? any `sfo ... 1-char title`? ABM titles right?
+2. If swipe confusion persists without `swipe:` lines: ask the user exactly what
+   moves (categories + what?). Maybe our own vertical/horizontal axis lock.
+3. Then Step 4 (waveparam): offsets needed from a probe or Ghidra; ask first.

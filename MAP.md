@@ -14,8 +14,10 @@
 | Icons with game suspended | TESTING | Step 2 evicts off-screen icons |
 | Memory headroom | KNOWN | heap 2.3-2.5 MB free; texture pools nearly full |
 | Wave ribbon tuning | TODO | Step 4 |
-| Rounded icons + focus glow | TESTING | Step 3 |
-| PS button -> LiveArea | TESTING | strip freeze fixed |
+| Circle icons + focus glow | OK / TESTING | user reverted rounded square |
+| ABM titles | TESTING | max_len fix |
+| Swipe = XMB only | TESTING | strip snapped home during drag |
+| PS button -> LiveArea | OK | strip never deactivated |
 | New Rodin font | TODO | Step 6 |
 | Level-2 menus | TODO | Step 7 |
 | Coldboot | TODO | Step 8 |
