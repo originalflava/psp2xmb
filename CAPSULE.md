@@ -4,7 +4,12 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 ## 2026-12-09 late (untested on hw)
 - Boot WARNING notice = coldboot_plugin page 9910C239: SetMetaAlpha 0 when seen.
 - NPXS apps launch via sceAppMgrLaunchAppByName2ForShell (psgm:open = "temporarily unavailable").
-- Keyboard: text_box via CallFactoryWidget fallback; log `name box from factory`.
+- Keyboard: SceShell has NO text_box (RCO + factory 0x0 on hw). Now OPT_NAME: our own
+  on-screen keyboard in the side panel (0291d8a). Log `folder N: keyboard open`/`named`.
+- Rescan on home return when ux0:app folder count changes (rescan_if_installed);
+  homebrew titles with iptv/video/player/... default to Video, music words to Music.
+- HW p14: sounds work (user), icons back, touch mask on, idle dim fired, Move to had
+  no log line -> now logged (`move: ...`). Vita IPTV wanted in Video.
 - Icons: raw cache <id>_r64.raw (XR01 + RGBA), new Surface + Copy; ICON_CACHE 8.
 - XMB Settings rows 10-12: Sort, Sound volume, Battery %; Start in cycles categories
   (start_cat); Delete Folder needs two presses; suspended app first in its category.
@@ -35,8 +40,6 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
   psp2wpp: custom waves use 0x1F only -> now 0x1F. preset_ps3_black all R==G==B.
 - Triangle panel tinted to the colorway: opt_panel.png RGB x4, SetColor 0.25 grey
   (Black/Original) or the colorway's horizon x0.9 (the previewed one in Colour).
-- Keyboard: hw log said `name box missing` -> RCO not copied, or text_box failed to
-  build from style_text; awaiting user.
 - PS from a LiveArea: s_ps_switch = 2 (hidden, not cleared by "left home"), clears
   only when the strip rests at home 400 ms; on_home_page also returns 0 when strip
   or page 0 scale (m_scale, Widget+0x38, unverified) is a plausible zoom 0.2..0.98.
@@ -64,10 +67,5 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 - Battery %: done (user-approved ScePower_stub), "  85%" after the clock, log `clock: battery N%`.
 - 7967cb6: boot square = swatch planes visible before swatch_draw (now hidden at init);
   PS3 Black strictly R==G==B (black sky, grey ribbon).
-- Folder naming (user chose option A): RCO text_box xmb_name_box (style xmb_style_item,
-  alpha 0) -> name_edit_begin(id): SetString, BeginEdit; handle_input yields to
-  name_edit_poll until !IsEditing (1.5 s grace), ASCII-only, empty = kept. New folder,
-  Rename, and "new folder" while moving all open it; no box -> preset cycle.
-  Log: `name box found`, `folder N: keyboard open 0x..`, `folder N named "x"`.
 - Raw icon cache: ask the user before starting.
 - PS3 layout tables: user sends xmb_plugin_normal.rco XML next; values /2.
