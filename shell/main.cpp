@@ -1700,13 +1700,14 @@ static void opt_line(int r, wchar_t *line) {
 static void opt_draw(void) {
     float a = s_opt_open ? 1.0f : 0.0f;
     if (s_opt_bg) {
-        s_opt_bg->SetPos(480.0f - 190.0f, 0.0f, 0.0f);
-        s_opt_bg->SetColor(0.0f, 0.0f, 0.0f, 0.75f * a); /* SetColor replaces the style colour */
+        s_opt_bg->SetPos(480.0f - 210.0f, 0.0f, 0.0f); /* 420 wide: right edge on the screen's */
+        s_opt_bg->SetColor(1.0f, 1.0f, 1.0f, a); /* the texture carries the panel's own alpha */
     }
     if (s_opt_title) {
         static const wchar_t *const titles[6] = {L"Options", L"Information", L"Move to", L"XMB Settings", L"Hidden apps", L"Move to Folder"};
         s_opt_title->SetPos(480.0f - 190.0f, 200.0f, 0.0f);
-        s_opt_title->SetColor(1.0f, 1.0f, 1.0f, a * 0.7f);
+        s_opt_title->SetColor(1.0f, 1.0f, 1.0f, a); /* header: pure white, a little larger */
+        s_opt_title->SetScale(1.15f, 1.15f, 1.0f);
         s_opt_title->SetString(paf::wstring(titles[s_opt_mode]));
     }
     int n = opt_count();
@@ -1726,7 +1727,7 @@ static void opt_draw(void) {
         t->SetString(paf::wstring(line));
         int sel = s_opt_mode != OPT_INFO && r == s_opt_sel;
         t->SetPos(480.0f - 190.0f + (sel ? 12.0f : 0.0f), 140.0f - k * 40.0f, 0.0f);
-        t->SetColor(1.0f, 1.0f, 1.0f, s_opt_mode == OPT_INFO ? (r == 0 ? 1.0f : 0.75f) : sel ? 1.0f : 0.5f);
+        t->SetColor(1.0f, 1.0f, 1.0f, s_opt_mode == OPT_INFO ? (r == 0 ? 1.0f : 0.8f) : sel ? 1.0f : 0.8f); /* PS3: rows at 80% */
     }
 }
 

@@ -11,4 +11,7 @@
   Emerald, Violet, Ocean, Stock (Stock needs a restart). Silver is now neutral
   and much brighter.
 
+- NEW: Triangle panel is a PS3 side panel (gradient, glowing left slit, cast + inner
+  shadow). Copy BOTH xmbshell.suprx and xmbshell.rco this time.
+
 **Please send:** the log + photos of the boot, the wave, and a game list with a wide icon.

@@ -118,8 +118,10 @@
           <layout_hint size="220, 1" />
         </plane>
         <!-- Options panel (Triangle) -->
-        <plane style="xmb_style_panel" id="xmb_opt_bg">
-          <layout_hint size="380, 544" />
+        <!-- PS3 side panel: gradient, slit, cast + inner shadow baked by tools/make_panel.py
+             (380 px panel + 40 px of shadow on its left) -->
+        <plane style="xmb_style_icon" texture="tex_opt_panel" id="xmb_opt_bg">
+          <layout_hint size="420, 544" />
         </plane>
         <text style="xmb_style_item" id="xmb_opt_title">
           <layout_hint size="340, 44" />
@@ -191,6 +193,7 @@
     <texture src="texture/cat_utilities.png" type="texture/png" id="tex_cat_utilities" />
     <texture src="texture/cat_emulators.png" type="texture/png" id="tex_cat_emulators" />
     <texture src="texture/focus_glow.png" type="texture/png" id="tex_focus_glow" />
+    <texture src="texture/opt_panel.png" type="texture/png" id="tex_opt_panel" />
     <texture src="texture/folder.png" type="texture/png" id="tex_folder" />
   </texturetable>
   <filetable />
