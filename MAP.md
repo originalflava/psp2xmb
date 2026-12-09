@@ -14,7 +14,7 @@
 | Icons with game suspended | TESTING | Step 2 evicts off-screen icons |
 | Memory headroom | KNOWN | heap 2.3-2.5 MB free; texture pools nearly full |
 | Wave ribbon tuning | TODO | Step 4 |
-| Rounded icons | TESTING | Step 3; glow waits for user OK |
+| Rounded icons + focus glow | TESTING | Step 3 |
 | PS button -> LiveArea | TESTING | strip freeze fixed |
 | New Rodin font | TODO | Step 6 |
 | Level-2 menus | TODO | Step 7 |

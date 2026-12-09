@@ -11,6 +11,7 @@ Pushed 2026-12-09, untested on hw: Step 2 tested OK (worst 14-28 ms), then
    swipe left/right only moves categories, new icons have rounded corners.
 2. If PS still breaks: drop the strip SetActivate entirely and accept the swipe,
    or ask the user for an xmbprobe run of the strip during PS.
-3. Focus glow: needs the user's OK (16 KB = 1 icon of the own pool, 15 KB free).
+3. Focus glow BUILT: s_glow (RCO xmb_focus_glow, tools/make_glow.py), ICON_CACHE 10.
+   Check log for "focus glow found". Needs the NEW .rco installed too.
 4. Then Step 4: waveparam ribbon tuning (needs offsets: probe or Ghidra, ask first).
 5. H9 ring slots only if hitches > 16 ms come back.

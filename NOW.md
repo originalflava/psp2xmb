@@ -10,5 +10,4 @@
 - Swipe left/right still only moves categories.
 - Icons: rounded squares instead of circles (all icons get re-made once, at boot).
 
-**Question for you:** a soft focus glow behind the selected icon costs one icon
-of texture memory (the list keeps about 12 icons loaded instead of 13). Want it?
+- Soft glow behind the selected icon. **Copy the new xmbshell.rco too** (the glow lives in it).
