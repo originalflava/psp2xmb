@@ -1166,6 +1166,16 @@ static void launch_app(int app, int direct) {
         if (r < 0) r = try_uri("settings_dlg:");
     } else if (sys) {
         r = try_uri(sys);
+    } else if (!sceClibStrncmp(s_apps[app].id, "NPXS", 4)) {
+        /* Sony's built-in apps (Friends, Calendar...): psgm:open gives "This
+         * operation is temporarily unavailable"; SceShell's own call starts
+         * them, as for Settings */
+        r = sceAppMgrLaunchAppByName2ForShell(s_apps[app].id, NULL, NULL);
+        xs_log("launch %s ForShell: 0x%08X", s_apps[app].id, r);
+        if (r < 0) {
+            sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[app].id);
+            r = try_uri(uri);
+        }
     } else {
         if (!direct) {
             sceClibSnprintf(uri, sizeof uri, "psgm:open?titleid=%s", s_apps[app].id);
