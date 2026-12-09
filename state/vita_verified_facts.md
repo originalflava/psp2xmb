@@ -11,6 +11,7 @@ Tag: [log] seen in device log, [code] in working code, [user] stated by user and
 - Texture pool: paf shared pool; plugin's own pool is tiny. 512 KB icon budget. [code][log]
 - Shared pool fills while a game is suspended: "texture memory full, 0 freed". [log 2026-12-09]
 - SceShell USER_RW partition about 50 MiB; plugin budget < 2 MiB; ScePaf heap 131-260 KB free. [user] Unmeasured, Build Step 1.
+- Approved imports: SceTouch (C3 era), SceSysmem (Step 1, 2026-12-09).
 - No SceAvPlayer or video decode inside SceShell. [user]
 - Launch: `psgm:open?titleid=` (LiveArea), `psgm:play?titleid=` (start). Both return 0. [log]
 - Settings: `sceAppMgrLaunchAppByName2ForShell` returns 0x000X0004 (fine). [log]

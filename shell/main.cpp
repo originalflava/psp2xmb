@@ -2188,6 +2188,53 @@ volatile int s_xmb_front; /* the XMB is on screen: background work may run */
 static unsigned s_lt_count, s_lt_worst, s_lt_over8;
 static uint64_t s_lt_sum;
 
+/* Step 1 measurement (read only, allocates nothing): free memory at boot, on
+ * every leave/return home (+2 s and +10 s later), and every 10 s on the XMB
+ * when something moved by 32 KB or more. */
+static int s_mem_last[6];
+static void log_mem(const char *tag, int force) {
+    SceKernelFreeMemorySizeInfo m;
+    sceClibMemset(&m, 0, sizeof m);
+    m.size = sizeof m;
+    int r = sceKernelGetFreeMemorySize(&m);
+    Framework *fw = Framework::Instance();
+    memory::HeapAllocator *g = memory::GetGlobalHeapAllocator();
+    graph::SurfacePool *own = s_plugin ? s_plugin->surface_pool : NULL;
+    graph::SurfacePool *sh = fw ? fw->surface_pool : NULL;
+    int v[6] = {
+        r < 0 ? -1 : (int)(m.size_user >> 10), r < 0 ? -1 : (int)(m.size_cdram >> 10),
+        r < 0 ? -1 : (int)(m.size_phycont >> 10), g ? (int)(g->GetFreeSize() >> 10) : -1,
+        own ? (int)(own->GetFreeSize() >> 10) : -1,
+        sh && sh != own ? (int)(sh->GetFreeSize() >> 10) : -1,
+    };
+    int moved = force;
+    for (int i = 0; i < 6; i++) {
+        int d = v[i] - s_mem_last[i];
+        if (d >= 32 || d <= -32) moved = 1;
+    }
+    if (!moved) return;
+    sceClibMemcpy(s_mem_last, v, sizeof v);
+    xs_log("mem %s: user %d cdram %d phycont %d | paf heap %d | pool own %d shared %d KB", tag, v[0], v[1], v[2], v[3],
+           v[4], v[5]);
+}
+static uint64_t s_mem_due[2]; /* +2 s and +10 s samples after a home change */
+static uint64_t s_mem_tick;
+
+/* one-time list of the hidden bubble tree: hash, children, all widgets below */
+static int count_widgets(ui::Widget *w, int depth) {
+    if (!w || depth > 16) return 0;
+    int n = w->GetChildrenNum(), t = 1;
+    for (int i = 0; i < n; i++) t += count_widgets(w->GetChild(i), depth + 1);
+    return t;
+}
+static void bubble_dump(ui::Widget *w, int depth, int *lines) {
+    if (!w || depth > 3 || *lines >= 40) return;
+    int n = w->GetChildrenNum();
+    xs_log("bub %*s%08X kids %d widgets %d", depth * 2, "", (unsigned)w->GetName().GetIDHash(), n, count_widgets(w, 0));
+    (*lines)++;
+    for (int i = 0; i < n; i++) bubble_dump(w->GetChild(i), depth + 1, lines);
+}
+
 static void frame(void *arg) {
     (void)arg;
     if (!s_bubbles_hidden && s_home) {
@@ -2201,6 +2248,8 @@ static void frame(void *arg) {
             if (dots) dots->Hide();
             s_bubbles_hidden = 1;
             xs_log("bubbles hidden (dots %p)", dots);
+            int lines = 0;
+            bubble_dump(bubbles, 0, &lines);
         }
     }
     /* first boot: the lists, a moment after the home screen is up */
@@ -2218,6 +2267,7 @@ static void frame(void *arg) {
         load_theme_icons();
         xs_stage("theme done");
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
+        log_mem("boot", 1);
     }
     if (!s_page) return; /* the XMB page failed to open */
     if (!s_home) {
@@ -2229,6 +2279,7 @@ static void frame(void *arg) {
             s_last_vis = 0;
             s_show_next = 0;
             xs_log("home visible 0 (no home page)");
+            log_mem("no home", 1);
         }
         /* the status bar lives on: give it its input back */
         if (s_input_owned && s_statusbar) s_statusbar->SetActivate(true), set_focus_tree(s_statusbar, true, 0);
@@ -2254,6 +2305,8 @@ static void frame(void *arg) {
         if (!vis) s_launch_frames = 0;
         if (vis) read_button_assign(); /* the setting may have changed */
         xs_log("home visible %d", vis);
+        log_mem(vis ? "home" : "away", 1);
+        s_mem_due[0] = now_us() + 2000000, s_mem_due[1] = now_us() + 10000000;
         if (s_lt_count) {
             /* Step 0: cost of layout_bar() + layout_items() while the XMB was up */
             xs_log("layout: %u frames, avg %u us, worst %u us, %u over 8 ms", s_lt_count, (unsigned)(s_lt_sum / s_lt_count),
@@ -2269,6 +2322,18 @@ static void frame(void *arg) {
         vis_frames = 0;
     }
     s_xmb_front = vis && !s_launch_frames;
+    {
+        uint64_t t = now_us();
+        for (int i = 0; i < 2; i++)
+            if (s_mem_due[i] && t >= s_mem_due[i]) {
+                s_mem_due[i] = 0;
+                log_mem(vis ? (i ? "home +10s" : "home +2s") : (i ? "away +10s" : "away +2s"), 1);
+            }
+        if (vis && t >= s_mem_tick) {
+            s_mem_tick = t + 10000000;
+            log_mem("xmb", 0);
+        }
+    }
     /* input only on the home screen, never under a LiveArea or a game */
     if (vis && ++vis_frames > 30) handle_input();
     /* While the XMB has the buttons, SceShell's status bar is off for

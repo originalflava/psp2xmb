@@ -26,6 +26,7 @@ target_link_libraries(xmbshell
   SceRegistryMgr_stub
   SceAppMgr_stub
   SceDriverUser_stub
+  SceSysmem_stub    # sceKernelGetFreeMemorySize, Step 1 (approved 2026-12-09)
   gcc)
 vita_create_self(xmbshell.suprx xmbshell UNSAFE CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/xmbshell.yml)
 

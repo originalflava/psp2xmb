@@ -1,26 +1,21 @@
 # CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 
-Last code commit: 9b097ad (touch). Step 0 (workflow docs) committed 2026-12-09.
-Hardware state (log 2026-12-09, user rebooted between boots): build 9b097ad runs.
-Boot, folders, touch, launches and LiveArea all work. Open problems: hitches up to
-231 ms, and icons fail when a suspended game fills the shared texture pool.
+Last code commit: Step 1 memory probe (see git log -1). Waiting on the user's log.
 
-## Next: Build Step 1, memory probe (measure only, no behaviour change)
-Goal: one log line `mem <tag>: main N KB, paf plugin heap N KB, pool N KB` at:
-boot (after `theme done`), idle on XMB, during scroll (rate-limited, 1 per 2 s),
-LiveArea open (`livearea:`), home hidden with game/Adrenaline suspended.
-Plus: list hidden topmenu bubble pages (hash + child count) once, read-only.
+## What Step 1 logs (main.cpp, CODE_MAP: log_mem, bubble_dump)
+- `mem <tag>: user N cdram N phycont N | paf heap N | pool own N shared N KB`
+  (-1 = not readable). Tags: boot, home, away, home/away +2s and +10s, no home,
+  xmb (every 10 s on the XMB, only if a value moved >= 32 KB).
+- `bub <hash> kids N widgets N`: hidden bubble tree, 3 levels, max 40 lines, once.
+- Sources: sceKernelGetFreeMemorySize (SceSysmem_stub, approved), paf
+  memory::GetGlobalHeapAllocator()->GetFreeSize(), SurfacePool::GetFreeSize().
+- Framework::plugin_heap NOT read: field offset unverified on 3.65.
 
-APIs:
-- `sceKernelGetFreeMemorySize(SceKernelFreeMemorySizeInfo*)` in psp2/kernel/sysmem.h
-  (fields size_user, size_cdram, size_phycont). Already in SDK: no new library.
-- paf heaps: `Framework::plugin_heap`, `decode_heap` are `memory::HeapAllocator*`
-  (paf/framework.h:268-270). Free-size method unknown: one `rg` in paf headers
-  for HeapAllocator, else ask the user for a probe. Don't guess NIDs.
-
-Files: shell/main.cpp only (new `log_mem(tag)` near xs_log; calls at the points above).
-Find call sites via CODE_MAP: `theme` log tag, `livearea` tag, `home` tag, frame.
-Rules: nothing on boot path before `theme done`; no new static buffers; one commit.
-Done when: `bash scripts/build.sh` is clean, pushed to main, and the user returns a log
-with the mem lines. Then fill `state/vita_verified_facts.md` memory facts
-(replace [user] with [log]).
+## Next session
+1. Summarise the log with a script: mem per tag (min/max), bub widget totals.
+2. Write the numbers into state/vita_verified_facts.md (replace [user] memory facts).
+3. Decide with the user: is bubble suppression (Step 5) worth it? Need widget count
+   vs paf heap; widgets alone don't prove KB. If unclear: a test build that
+   Hide()s nothing but calls bubble page close is NOT allowed without user OK.
+4. Then Step 2 (hitches): see bugs/INDEX.md H1-H6. png.cpp:122 leak: z and raw are
+   malloc'd before the `ow < 1` early return; move the check above the mallocs.

@@ -12,7 +12,7 @@
 | Touch swipe/tap | OK | |
 | Scroll smoothness | BAD | hitches 55-231 ms (H1-H4), Step 2 |
 | Icons with game suspended | BAD | pool full (H7), Step 1 measures |
-| Memory headroom | UNKNOWN | Step 1 |
+| Memory headroom | MEASURING | Step 1 build pushed, need log |
 | Wave ribbon tuning | TODO | Step 4 |
 | Rounded icons, glow, smoothing | TODO | Step 3 |
 | New Rodin font | TODO | Step 6 |

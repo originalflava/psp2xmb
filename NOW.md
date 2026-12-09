@@ -1,18 +1,14 @@
 # NOW (for you; overwritten each session)
 
 **Date:** 2026-12-09
-**On your Vita:** build 9b097ad (touch swipe/tap). Working.
+**New build:** Step 1, memory probe. Nothing on screen changes. It only writes
+`mem ...` and `bub ...` lines to the log.
 
-**Done this session:** workflow refactor (Step 0). No code changes.
-- Local build script and code map added, so new sessions start much cheaper.
-- Your log: no crashes. Two real problems:
-  1. Short freezes (up to a quarter second) when icons load, worst with a game suspended.
-  2. Some icons don't appear while a game is suspended (texture memory full).
+**Please test:**
+1. Install the CI artifact and reboot. Wait 10 s on the XMB.
+2. Scroll through every category.
+3. Open one LiveArea, go back. Start a game, press PS, back to the XMB, wait 10 s.
+4. Close the game. Start Adrenaline, press PS, back to the XMB, wait 10 s, close it.
+5. Send `ur0:data/xmbshell/xmbshell.log`.
 
-**Next build (Step 1):** a measure-only build. Nothing on screen changes; it
-logs free memory at boot, idle, scrolling, LiveArea and with a game suspended.
-
-**What I need from you after Step 1:**
-- Boot, wait 10 s, scroll each category, open one LiveArea, start a game,
-  press PS and come back to the XMB, then start and leave Adrenaline.
-- Send `ur0:data/xmbshell/xmbshell.log`.
+**Then:** I turn the numbers into the memory budget and start Step 2 (scroll freezes).
