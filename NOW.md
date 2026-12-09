@@ -2,7 +2,8 @@
 
 **Date:** 2026-12-09
 **New build: Step 4, PS3 Black wave.** Install the latest CI artifact.
-- At boot the wave fades (1.5 s) to black sky, no fog, a narrower dark band with
+- At boot the wave starts as PS3 Black (switched before the home screen; at most a
+  few frames of the old colour while SceShell starts): black sky, no fog, a narrower dark band with
   silver edges, slower motion. Changes nothing on flash; a reboot without the
   plugin is stock.
 - Off switch: add the line `wave stock` to ux0:data/xmbshell/settings.txt.

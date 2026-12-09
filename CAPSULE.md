@@ -7,8 +7,9 @@ check in on_home_page(), per-icon shape (cache _auto64).
 - wave_apply(preset): resolves ScePaf by module NID (CEX list), text base via
   sceKernelGetModuleInfo, registers the preset under scePafGraphicsCurrentWave,
   then CurrentWave=0x20 + UpdateCurrentWave(idx, 1.5 s).
-- Called at boot inside the guard (xs_stage "wave preset") with latch
-  ux0:data/xmbshell/wave.try; re-applied on return home if the wave colour changed.
+- wave_boot_apply(0 s): first at plugin start (before the home page, settings
+  loaded early), again at theme done only if that failed. Guard + latch wave.try.
+  Re-applied with a 1.5 s blend on return home if the wave colour changed.
 - Presets: k_presets {ps3black, stock}. Add colourways = new fill function + row.
 - Log lines: `wave: ps3black on wave N (...): set R, update U` or a reason.
 

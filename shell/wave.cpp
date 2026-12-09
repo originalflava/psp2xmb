@@ -234,7 +234,7 @@ static int resolve(void) {
 
 /* Applies preset p to the wave the user has selected. Returns the wave index
  * it went to, or < 0. Main thread only. */
-extern "C" int wave_apply(int p) {
+extern "C" int wave_apply(int p, float secs) {
     if (p < 0 || p >= NPRESETS || !k_presets[p].fill) return -2; /* stock */
     if (resolve() < 0) return -1;
     unsigned idx = scePafGraphicsCurrentWave;
@@ -249,7 +249,7 @@ extern "C" int wave_apply(int p) {
     w.magic = WAVE_MAGIC, w.version = 1, w.color_index = idx, w.unk_0x0C = 0;
     int r = s_wave_set(*(void **)info, k_wave_names[idx], &w);
     scePafGraphicsCurrentWave = 0x20; /* force paf to show the wave again */
-    int u = scePafGraphicsUpdateCurrentWave(idx, 1.5f); /* blend from the old colours over 1.5 s */
-    xs_log("wave: %s on wave %u (%s): set %d, update %d", k_presets[p].key, idx, k_wave_names[idx], r, u);
+    int u = scePafGraphicsUpdateCurrentWave(idx, secs); /* 0: switch at once (boot); > 0: blend */
+    xs_log("wave: %s on wave %u (%s), %d ms blend: set %d, update %d", k_presets[p].key, idx, k_wave_names[idx], (int)(secs * 1000.0f), r, u);
     return (int)idx;
 }

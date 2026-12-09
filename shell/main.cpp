@@ -1540,7 +1540,7 @@ static int s_opt_mode, s_opt_top; /* s_opt_top: first row shown (scrolling lists
 /* (s_cat_hidden: declared with the category bar) */
 #define XS_SETTINGS_PATH "ux0:data/xmbshell/settings.txt"
 /* Step 4: wave presets (wave.cpp). 0 = PS3 Black (default), see k_presets */
-extern "C" int wave_apply(int preset);
+extern "C" int wave_apply(int preset, float secs);
 extern "C" int wave_preset_count(void);
 extern "C" const char *wave_preset_key(int i);
 static int s_wave_preset;
@@ -2242,6 +2242,27 @@ static int s_theme_loaded;
 volatile int s_xmb_front; /* the XMB is on screen: background work may run */
 static int s_wave_applied = -1; /* wave index our preset is on, < 0: none */
 #define WAVE_LATCH "ux0:data/xmbshell/wave.try"
+/* Step 4 wave preset, inside the boot guard plus its own latch: if a boot
+ * died in it, the latch file stays and the wave is never tried again (until
+ * the user deletes ux0:data/xmbshell/wave.try). First tried at plugin start,
+ * before the home screen, so the boot shows the preset rather than a fade. */
+static void wave_boot_apply(float secs) {
+    static int latched;
+    if (latched) return;
+    SceUID lf = sceIoOpen(WAVE_LATCH, SCE_O_RDONLY, 0);
+    if (lf >= 0) {
+        sceIoClose(lf);
+        latched = 1;
+        xs_log("wave: a boot crashed in the wave preset before: presets off (delete " WAVE_LATCH ")");
+        return;
+    }
+    if (wave_preset_key(s_wave_preset)[0] == 's') return; /* stock */
+    lf = sceIoOpen(WAVE_LATCH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (lf >= 0) sceIoClose(lf);
+    xs_stage("wave preset");
+    s_wave_applied = wave_apply(s_wave_preset, secs);
+    sceIoRemove(WAVE_LATCH);
+}
 extern "C" unsigned scePafGraphicsCurrentWave;
 /* Step 0 measurement: layout cost per frame while the XMB is up (no I/O per frame) */
 static unsigned s_lt_count, s_lt_worst, s_lt_over8;
@@ -2320,22 +2341,7 @@ static void frame(void *arg) {
         s_theme_loaded = 1;
         load_theme_icons();
         xs_stage("theme done");
-        /* Step 4 wave preset: inside the boot guard, plus its own latch: if
-         * a boot died in it, the latch file stays and the wave is never tried
-         * again (until the user deletes ux0:data/xmbshell/wave.try) */
-        {
-            SceUID lf = sceIoOpen(WAVE_LATCH, SCE_O_RDONLY, 0);
-            if (lf >= 0) {
-                sceIoClose(lf);
-                xs_log("wave: a boot crashed in the wave preset before: presets off (delete " WAVE_LATCH ")");
-            } else if (s_wave_preset >= 0 && wave_preset_key(s_wave_preset)[0] != 's') {
-                lf = sceIoOpen(WAVE_LATCH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-                if (lf >= 0) sceIoClose(lf);
-                xs_stage("wave preset");
-                s_wave_applied = wave_apply(s_wave_preset);
-                sceIoRemove(WAVE_LATCH);
-            }
-        }
+        if (s_wave_applied < 0) wave_boot_apply(0.0f); /* the early try at plugin start did not land */
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
         log_mem("boot", 1);
         start_log_thread();
@@ -2376,7 +2382,7 @@ static void frame(void *arg) {
         if (!vis) s_launch_frames = 0;
         if (vis) read_button_assign(); /* the setting may have changed */
         if (vis && s_wave_applied >= 0 && scePafGraphicsCurrentWave != (unsigned)s_wave_applied)
-            s_wave_applied = wave_apply(s_wave_preset); /* the user picked another wave colour */
+            s_wave_applied = wave_apply(s_wave_preset, 1.5f); /* the user picked another wave colour: blend */
         xs_log("home visible %d", vis);
         log_mem(vis ? "home" : "away", 1);
         s_mem_due[0] = now_us() + 2000000, s_mem_due[1] = now_us() + 10000000;
@@ -2793,6 +2799,8 @@ static void plugin_start_cb(Plugin *plugin) {
     xs_stage("plugin started");
     s_plugin = plugin;
     xs_log("plugin started: own surface pool %p", surface_pool());
+    load_settings(); /* the wave key, before the home screen; loaded again at boot_done */
+    wave_boot_apply(0.0f);
     open_page();
     s_layout_gen++;
     static int registered;
