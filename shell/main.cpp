@@ -2240,7 +2240,7 @@ static int s_last_vis = -1;
 static int s_show_next; /* >0: show the page after a frame of layout */
 static int s_theme_loaded;
 volatile int s_xmb_front; /* the XMB is on screen: background work may run */
-static int s_wave_applied = -1; /* wave index our preset is on, < 0: none */
+static int s_wave_applied = -1; /* slots our preset is on, < 0: none */
 #define WAVE_LATCH "ux0:data/xmbshell/wave.try"
 /* Step 4 wave preset, inside the boot guard plus its own latch: if a boot
  * died in it, the latch file stays and the wave is never tried again (until
@@ -2263,7 +2263,6 @@ static void wave_boot_apply(float secs) {
     s_wave_applied = wave_apply(s_wave_preset, secs);
     sceIoRemove(WAVE_LATCH);
 }
-extern "C" unsigned scePafGraphicsCurrentWave;
 /* Step 0 measurement: layout cost per frame while the XMB is up (no I/O per frame) */
 static unsigned s_lt_count, s_lt_worst, s_lt_over8;
 static uint64_t s_lt_sum;
@@ -2381,8 +2380,6 @@ static void frame(void *arg) {
     if (vis != s_last_vis) {
         if (!vis) s_launch_frames = 0;
         if (vis) read_button_assign(); /* the setting may have changed */
-        if (vis && s_wave_applied >= 0 && scePafGraphicsCurrentWave != (unsigned)s_wave_applied)
-            s_wave_applied = wave_apply(s_wave_preset, 1.5f); /* the user picked another wave colour: blend */
         xs_log("home visible %d", vis);
         log_mem(vis ? "home" : "away", 1);
         s_mem_due[0] = now_us() + 2000000, s_mem_due[1] = now_us() + 10000000;

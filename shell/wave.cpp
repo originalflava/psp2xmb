@@ -95,9 +95,9 @@ static inline V4 Q(float x, float y, float z, float w) { V4 v = {x, y, z, w}; re
 
 /* ---------- presets ---------- */
 
-/* PS3 Black: pitch-black sky and fog, a narrow dark band with silver edges
- * and a soft sheen, slow silk motion. Base: the psp2wpp PS3-black tuning;
- * then narrower (scale.y 0.45 -> 0.34) and slower (time_step 0.0058 -> 0.0026). */
+/* PS3 Black: Sony's own effects_black wave (stock shape, motion, camera:
+ * same cost as any stock wave) with only colours and light changed: no blue
+ * fog, black sky, charcoal body, silver edges and a grey highlight. */
 static void preset_ps3_black(WaveParam *w) {
     w->selecter[0] = C(0.10f, 0.10f, 0.10f, 1.0f);
     w->selecter[1] = C(0.87f, 0.87f, 0.87f, 1.0f);
@@ -110,7 +110,7 @@ static void preset_ps3_black(WaveParam *w) {
     w->Material.fresnel_control = 0.223180f;
     w->Material.fresnel_coeff = 0.512249f;
     w->Material.refraction_coeff = 2.082463f;
-    w->Material.refraction_amount = 0.0f;
+    w->Material.refraction_amount = 0.196427f;
     w->Material.second_reflection = 0.0f;
 
     w->Light.theta_phi[0] = 1.430546f, w->Light.theta_phi[1] = 2.468394f;
@@ -156,11 +156,11 @@ static void preset_ps3_black(WaveParam *w) {
     w->FFT.patch_size = 98.214286f;
     w->FFT.wind_speed = 10.25f;
     w->FFT.wind_dir = -3.141592f;
-    w->FFT.time_step = 0.0026f; /* slow, gentle */
+    w->FFT.time_step = 0.005815f;
 
     w->Inst.translation = Q(0.000371f, -0.009445f, -2.550751f, 0.0f);
     w->Inst.rotation = Q(-0.439656f, 0.0f, 0.0f, 0.898165f);
-    w->Inst.scale = Q(0.498530f, 0.34f, 0.435805f, 0.0f); /* y: a narrower band */
+    w->Inst.scale = Q(0.498530f, 0.450897f, 0.435805f, 0.0f);
     w->Inst.center_color = C(0.045f, 0.045f, 0.045f, 0.8f);
     w->Inst.edge_color = C(0.87f, 0.87f, 0.87f, 0.8f);
     w->Inst.cross_section = Q(0.199972f, 0.253692f, -0.241464f, 2.056981f);
@@ -232,24 +232,30 @@ static int resolve(void) {
     return 1;
 }
 
-/* Applies preset p to the wave the user has selected. Returns the wave index
- * it went to, or < 0. Main thread only. */
+/* Registers preset p under all 32 wave slots, so whichever wave colour
+ * SceShell selects (at boot from the registry, or later in Settings) is the
+ * preset. If a wave is already showing, it is shown again (secs: blend).
+ * Returns the number of slots set, or < 0. Main thread only. */
 extern "C" int wave_apply(int p, float secs) {
     if (p < 0 || p >= NPRESETS || !k_presets[p].fill) return -2; /* stock */
     if (resolve() < 0) return -1;
-    unsigned idx = scePafGraphicsCurrentWave;
-    if (idx >= 0x20) return xs_log("wave: current wave %u?", idx), -3;
     void *ctx = s_graphics_ctx();
     if (!ctx || !*(void **)ctx) return xs_log("wave: no graphics context"), -4;
     void *info = s_wave_info(*(void **)ctx, 0);
     if (!info || !*(void **)info) return xs_log("wave: no wave table"), -5;
     static WaveParam w; /* 672 B, .bss: paf may keep a pointer to it */
-    sceClibMemset(&w, 0, sizeof w);
-    k_presets[p].fill(&w);
-    w.magic = WAVE_MAGIC, w.version = 1, w.color_index = idx, w.unk_0x0C = 0;
-    int r = s_wave_set(*(void **)info, k_wave_names[idx], &w);
-    scePafGraphicsCurrentWave = 0x20; /* force paf to show the wave again */
-    int u = scePafGraphicsUpdateCurrentWave(idx, secs); /* 0: switch at once (boot); > 0: blend */
-    xs_log("wave: %s on wave %u (%s), %d ms blend: set %d, update %d", k_presets[p].key, idx, k_wave_names[idx], (int)(secs * 1000.0f), r, u);
-    return (int)idx;
+    int ok = 0, bad = 0;
+    for (unsigned i = 0; i < 0x20; i++) {
+        sceClibMemset(&w, 0, sizeof w);
+        k_presets[p].fill(&w);
+        w.magic = WAVE_MAGIC, w.version = 1, w.color_index = i, w.unk_0x0C = 0;
+        if (s_wave_set(*(void **)info, k_wave_names[i], &w) < 0) bad++; else ok++;
+    }
+    unsigned cur = scePafGraphicsCurrentWave;
+    if (cur < 0x20) { /* a wave is up already: show it again */
+        scePafGraphicsCurrentWave = 0x20;
+        scePafGraphicsUpdateCurrentWave(cur, secs);
+    }
+    xs_log("wave: %s on %d/32 slots (%d failed), current wave %u, %d ms", k_presets[p].key, ok, bad, cur, (int)(secs * 1000.0f));
+    return ok ? ok : -6;
 }
