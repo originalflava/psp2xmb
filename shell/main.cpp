@@ -1818,6 +1818,7 @@ static void cfg_line(int r, wchar_t *line) {
     }
 }
 
+static int s_del_armed, s_del_row; /* folder waiting for its second Delete press */
 static void opt_line(int r, wchar_t *line) {
     line[0] = 0;
     const App *a = s_opt_app >= 0 ? &s_apps[s_opt_app] : NULL;
@@ -1825,6 +1826,8 @@ static void opt_line(int r, wchar_t *line) {
     case OPT_MENU: {
         int acts[8], n = menu_actions(acts);
         if (r < n) w_copy(line, 64, k_action_names[acts[r]]);
+        if (r < n && acts[r] == A_DEL_FOLDER && s_del_armed == s_opt_folder && s_del_row == r && s_opt_sel == r)
+            w_copy(line, 64, L"Delete Folder: press again");
         break;
     }
     case OPT_FOLDER:
@@ -1934,6 +1937,7 @@ static void swatch_draw(void) {
 static void opt_set_mode(int m) {
     s_opt_mode = m;
     s_opt_sel = s_opt_top = 0;
+    s_del_armed = 0;
     if (m == OPT_MOVE && s_opt_app >= 0) s_opt_sel = s_apps[s_opt_app].cat;
     opt_draw();
 }
@@ -2071,6 +2075,14 @@ static void opt_apply(void) {
             break;
         }
         case A_DEL_FOLDER:
+            /* first press only asks: the folder's apps go back to the category */
+            if (s_del_armed != f || s_del_row != r) {
+                s_del_armed = f, s_del_row = r;
+                xs_log("folder %d: delete armed", f);
+                opt_draw();
+                break;
+            }
+            s_del_armed = 0;
             folder_delete(f);
             xs_log("folder %d deleted", f);
             lists_changed();
