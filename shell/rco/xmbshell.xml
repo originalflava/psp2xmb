@@ -184,6 +184,9 @@
         <plane style="xmb_style_icon" texture="tex_swatch_sel" id="xmb_swatch_sel">
           <layout_hint size="42, 42" />
         </plane>
+        <text_box style="xmb_style_item" id="xmb_name_box">
+          <layout_hint size="400, 44" />
+        </text_box>
       </plane>
     </page>
   </pagetable>

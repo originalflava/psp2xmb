@@ -23,6 +23,10 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 - Battery %: done (user-approved ScePower_stub), "  85%" after the clock, log `clock: battery N%`.
 - 7967cb6: boot square = swatch planes visible before swatch_draw (now hidden at init);
   PS3 Black strictly R==G==B (black sky, grey ribbon).
-- Folder naming via OSK: asked user (paf ui::TextBox has ImeParam; or SceCommonDialog = new lib).
+- Folder naming (user chose option A): RCO text_box xmb_name_box (style xmb_style_item,
+  alpha 0) -> name_edit_begin(id): SetString, BeginEdit; handle_input yields to
+  name_edit_poll until !IsEditing (1.5 s grace), ASCII-only, empty = kept. New folder,
+  Rename, and "new folder" while moving all open it; no box -> preset cycle.
+  Log: `name box found`, `folder N: keyboard open 0x..`, `folder N named "x"`.
 - Raw icon cache: ask the user before starting.
 - PS3 layout tables: user sends xmb_plugin_normal.rco XML next; values /2.

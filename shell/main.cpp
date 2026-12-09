@@ -1592,6 +1592,53 @@ static int folders_in_cat(void) {
     for (int i = 0; i < MAX_FOLDERS; i++) n += s_folder_name[i][0] && s_folder_cat[i] == s_selected;
     return n;
 }
+/* Folder naming with the Vita keyboard: a hidden paf text_box (RCO
+ * xmb_name_box) in edit mode opens SceShell's own IME. Polled from
+ * handle_input (which yields while it is up); cancelled or empty keeps the
+ * name (new folders: "Folder N"). No text box (old RCO): preset cycling. */
+static ui::TextBox *s_name_box;
+static int s_name_folder, s_name_seen; /* folder being named; IME seen open */
+static uint64_t s_name_t0;
+static void lists_changed(void);
+static int name_edit_begin(int id) {
+    if (!s_name_box || !folder_exists(id) || id == FOLDER_CFG) return 0;
+    wchar_t w[FOLDER_NAME];
+    int i = 0;
+    for (; s_folder_name[id - 1][i] && i < FOLDER_NAME - 1; i++) w[i] = (wchar_t)(unsigned char)s_folder_name[id - 1][i];
+    w[i] = 0;
+    s_name_box->SetString(paf::wstring(w));
+    s_name_box->SetMaxLength(FOLDER_NAME - 1);
+    int r = s_name_box->BeginEdit();
+    xs_log("folder %d: keyboard open 0x%08X", id, r);
+    if (r < 0) return 0;
+    s_name_folder = id, s_name_seen = 0, s_name_t0 = now_us();
+    return 1;
+}
+static void name_edit_poll(void) {
+    if (s_name_box->IsEditing()) {
+        s_name_seen = 1;
+        return;
+    }
+    if (!s_name_seen && now_us() - s_name_t0 < 1500000) return; /* the IME is still opening */
+    int id = s_name_folder;
+    s_name_folder = 0;
+    paf::wstring ws;
+    s_name_box->GetString(ws);
+    char b[FOLDER_NAME];
+    int n = 0;
+    const wchar_t *w = ws.c_str();
+    for (int i = 0; w && w[i] && n < FOLDER_NAME - 1; i++) {
+        wchar_t c = w[i];
+        if (c == ' ' && n == 0) continue; /* leading spaces */
+        b[n++] = c >= 0x20 && c < 0x7F ? (char)c : '?';
+    }
+    while (n > 0 && b[n - 1] == ' ') n--;
+    b[n] = 0;
+    if (n) folder_rename(id, b);
+    lists_changed();
+    xs_log("folder %d named \"%s\"%s", id, s_folder_name[id - 1], n ? "" : " (kept)");
+}
+
 /* Rename cycles the preset names: "Folder N", Games, Homebrew, PSP / PS1, Favorites */
 static void folder_cycle_name(int id) {
     static const char *const presets[] = {"Games", "Homebrew", "PSP / PS1", "Favorites"};
@@ -1898,6 +1945,10 @@ static void opt_apply(void) {
             folder_open(f);
             break;
         case A_RENAME:
+            if (name_edit_begin(f)) {
+                opt_close();
+                break;
+            }
             folder_cycle_name(f);
             lists_changed(); /* the row shows the new name */
             opt_draw();
@@ -1907,6 +1958,7 @@ static void opt_apply(void) {
             xs_log("folder %d created", id);
             lists_changed();
             opt_close();
+            name_edit_begin(id);
             break;
         }
         case A_DEL_FOLDER:
@@ -1926,6 +1978,7 @@ static void opt_apply(void) {
             xs_log("%s into folder %d", s_apps[app].id, id);
         }
         opt_close();
+        if (r == 0 && id) name_edit_begin(id);
         return;
     }
     case OPT_INFO:
@@ -2143,6 +2196,10 @@ static void handle_input(void) {
     sceCtrlPeekBufferPositive(0, &pad, 1);
     unsigned pressed = pad.buttons & ~old_buttons;
     old_buttons = pad.buttons;
+    if (s_name_folder) { /* the keyboard is up: its buttons */
+        name_edit_poll();
+        return;
+    }
     /* a launch is under way (or its error dialog is up): the buttons belong to it */
     if (s_launch_frames) return;
     if (s_opt_open) {
@@ -2942,6 +2999,9 @@ static void open_page(void) {
         s_swatch[k] = s_page->FindChild(sid);
     }
     s_swatch_sel = s_page->FindChild("xmb_swatch_sel");
+    s_name_box = (ui::TextBox *)s_page->FindChild("xmb_name_box");
+    if (s_name_box) s_name_box->SetColor(1.0f, 1.0f, 1.0f, 0.0f); /* never drawn: the IME shows the text */
+    xs_log("name box %s", s_name_box ? "found" : "missing (old rco?)");
     swatch_draw(); /* hidden now: found after opt_draw, they sat at the centre until the Colour panel */
     xs_log("colour swatches %s", s_swatch[0] && s_swatch_sel ? "found" : "missing (old rco?)");
     xs_log("focus glow %s", s_glow ? "found" : "missing (old rco?)");
