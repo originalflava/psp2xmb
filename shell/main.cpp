@@ -2569,6 +2569,28 @@ static void idle_tick(int active) {
     if (a > 1.0f) a = 1.0f;
     if (s_root && a != set) set = a, s_root->SetMetaAlpha(a * a * (3.0f - 2.0f * a));
 }
+/* key repeat for the side panel and the keyboard (the XMB lists have their
+ * own, with the stick): D-pad held = a move now, again after 300 ms, then
+ * every 200 ms speeding up 1.4x per step to 70 ms (PS3 feel) */
+static unsigned panel_repeat(unsigned buttons, unsigned pressed) {
+    static unsigned held;
+    static uint64_t next;
+    static int step_ms;
+    unsigned dir = buttons & (SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT);
+    uint64_t t = now_us();
+    unsigned fire = 0;
+    if (dir != held || (pressed & dir)) {
+        fire = pressed & dir;
+        next = t + 300000, step_ms = 200;
+    } else if (dir && t >= next) {
+        fire = dir;
+        next = t + (uint64_t)step_ms * 1000;
+        step_ms = (int)(step_ms / 1.4f);
+        if (step_ms < 70) step_ms = 70;
+    }
+    held = dir;
+    return fire;
+}
 static void handle_input(void) {
     static unsigned held, old_buttons;
     static uint64_t next_repeat;
@@ -2596,6 +2618,8 @@ static void handle_input(void) {
     }
     /* a launch is under way (or its error dialog is up): the buttons belong to it */
     if (s_launch_frames) return;
+    if (s_opt_open) /* D-pad: held keys repeat in the panel and the keyboard */
+        pressed = (pressed & ~(SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) | panel_repeat(pad.buttons, pressed);
     if (s_opt_open && s_opt_mode == OPT_NAME) {
         osk_input(pressed);
         return;
