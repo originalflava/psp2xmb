@@ -2652,8 +2652,36 @@ static void hide_bubbles(const char *when) {
     }
 }
 
+/* The boot "WARNING: BEFORE USING, READ PRODUCT DOCUMENTATION..." notice is
+ * coldboot_plugin's page 9910C239 (probe v3 log); coldboot closes it itself
+ * ~2 s after home. Faded the frame it is seen (meta alpha only: coldboot
+ * still owns and closes it). */
+static void hide_boot_notice(void) {
+    static int done, tries;
+    static uint64_t t0;
+    if (done) return;
+    if (!t0) t0 = now_us();
+    if (++tries > 1800) { /* 30 s: boot is long over */
+        done = 1;
+        return;
+    }
+    Plugin *pl = Plugin::Find("coldboot_plugin");
+    if (!pl) return;
+    int n = (int)pl->draw_order.size();
+    for (int i = 0; i < n; i++) {
+        ui::Scene *sc = pl->draw_order[i].page;
+        if (sc && (uint32_t)sc->GetName().GetIDHash() == 0x9910C239u) {
+            sc->SetMetaAlpha(0.0f);
+            done = 1;
+            xs_log("boot notice hidden (%d ms after the first frame)", (int)((now_us() - t0) / 1000));
+            return;
+        }
+    }
+}
+
 static void frame(void *arg) {
     (void)arg;
+    hide_boot_notice();
     hide_bubbles("in frame");
     /* first boot: the lists, a moment after the home screen is up */
     static int frames, boot_done;
