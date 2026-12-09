@@ -770,16 +770,8 @@ static int s_icon_app[ICON_CACHE];
 static int s_icon_gen[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
 
-/* ---------- icons borrowed from SceShell's (hidden) bubbles ---------- */
+/* ---------- SceShell's hidden bubbles (only hidden, never borrowed: rule 3) ---------- */
 
-#define MAX_BUBBLES 160
-struct Bubble {
-    wchar_t label[64];
-    graph::Surface *tex; /* held through s_bubble_ref */
-};
-static Bubble *s_bubbles_list;
-static intrusive_ptr<graph::Surface> *s_bubble_ref;
-static int s_bubble_count;
 static ui::Widget *s_bubble_root;
 
 static int contains(const char *s, const char *needle) {
@@ -789,91 +781,6 @@ static int contains(const char *s, const char *needle) {
         if (!needle[i]) return 1;
     }
     return 0;
-}
-
-static void w_to_ascii(const wchar_t *w, char *out, int size) {
-    int i = 0;
-    for (; w && w[i] && i < size - 1; i++) out[i] = w[i] < 128 ? (char)w[i] : '?';
-    out[i] = 0;
-}
-
-/* first non-empty string of a widget or its descendants */
-static void find_label(ui::Widget *w, wchar_t *out, int depth) {
-    if (!w || out[0] || depth > 4) return;
-    paf::wstring str;
-    if (w->GetString(str) >= 0 && !str.empty()) {
-        int n = 0;
-        const wchar_t *c = str.c_str();
-        for (; c[n] && n < 63; n++) out[n] = c[n];
-        out[n] = 0;
-        return;
-    }
-    int k = w->GetChildrenNum();
-    for (int i = 0; i < k && !out[0]; i++) find_label(w->GetChild(i), out, depth + 1);
-}
-
-static void collect_bubbles(ui::Widget *w, int depth) {
-    if (!w || depth > 20 || s_bubble_count >= MAX_BUBBLES) return;
-    const char *type = w->GetTypeName();
-    if (type && contains(type, "AppIcon")) {
-        Bubble *b = &s_bubbles_list[s_bubble_count];
-        b->label[0] = 0;
-        find_label(w, b->label, 0);
-        /* the label may sit next to the icon: try the parent too */
-        if (!b->label[0] && w->GetParent()) find_label(w->GetParent(), b->label, 0);
-        intrusive_ptr<graph::Surface> &ref = s_bubble_ref[s_bubble_count];
-        w->GetTexture(ref);
-        b->tex = ref.get();
-        if (s_bubble_count < 8) {
-            char a[64];
-            w_to_ascii(b->label, a, sizeof a);
-            xs_log("bubble %d: %s \"%s\" texture %p", s_bubble_count, type, a, b->tex);
-        }
-        s_bubble_count++;
-        return;
-    }
-    int n = w->GetChildrenNum();
-    for (int i = 0; i < n; i++) collect_bubbles(w->GetChild(i), depth + 1);
-}
-
-static int wlower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
-
-/* equal ignoring case, spaces and line breaks */
-static int label_eq(const wchar_t *a, const wchar_t *b) {
-    for (;;) {
-        while (*a == ' ' || *a == '\n' || *a == '\r') a++;
-        while (*b == ' ' || *b == '\n' || *b == '\r') b++;
-        if (wlower(*a) != wlower(*b)) return 0;
-        if (!*a) return 1;
-        a++, b++;
-    }
-}
-
-static void scan_bubbles(void) {
-    if (!s_bubble_root || s_bubbles_list) return;
-    s_bubbles_list = (Bubble *)sce_paf_malloc(sizeof(Bubble) * MAX_BUBBLES);
-    s_bubble_ref = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof(intrusive_ptr<graph::Surface>) * MAX_BUBBLES);
-    if (!s_bubbles_list || !s_bubble_ref) return;
-    sce_paf_memset(s_bubble_ref, 0, sizeof(intrusive_ptr<graph::Surface>) * MAX_BUBBLES);
-    collect_bubbles(s_bubble_root, 0);
-    int matched = 0;
-    for (int i = 0; i < s_app_count; i++)
-        for (int j = 0; j < s_bubble_count; j++)
-            if (s_bubbles_list[j].tex && ((s_apps[i].stitle[0] && label_eq(s_apps[i].stitle, s_bubbles_list[j].label)) ||
-                                          label_eq(s_apps[i].title, s_bubbles_list[j].label))) {
-                matched++;
-                break;
-            }
-    xs_log("bubbles: %d icons found, %d of %d apps matched", s_bubble_count, matched, s_app_count);
-}
-
-static graph::Surface *bubble_icon(int app) {
-    if (!s_bubbles_list) return NULL;
-    for (int j = 0; j < s_bubble_count; j++)
-        if (s_bubbles_list[j].tex && ((s_apps[app].stitle[0] && label_eq(s_apps[app].stitle, s_bubbles_list[j].label)) ||
-                                      label_eq(s_apps[app].title, s_bubbles_list[j].label)))
-            return s_bubbles_list[j].tex;
-    return NULL;
 }
 
 /* how far an app is from the selection, in rows of the current list */
@@ -887,8 +794,6 @@ static int icon_distance(int app) {
 }
 
 static graph::Surface *app_icon(int app) {
-    graph::Surface *borrowed = bubble_icon(app);
-    if (borrowed) return borrowed;
     if (!s_icon_surf) {
         s_icon_surf = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof(intrusive_ptr<graph::Surface>) * ICON_CACHE);
         if (!s_icon_surf) return NULL;
