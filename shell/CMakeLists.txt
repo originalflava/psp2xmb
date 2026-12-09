@@ -14,7 +14,10 @@ add_executable(xmbshell boot.c main.cpp png.cpp wave.cpp paf_wave_stub.S libc_sh
 target_compile_options(xmbshell PRIVATE -O2 -Wall -Wno-unused-parameter -fno-builtin -fshort-wchar
   "$<$<COMPILE_LANGUAGE:CXX>:-fno-rtti;-fno-exceptions;-Wno-sign-compare;-Wno-unused-function>"
   "-D__declspec(x)=")
-target_link_options(xmbshell PRIVATE -nostdlib -nostartfiles -Wl,-q -Wl,--no-wchar-size-warning)
+# -Tdata: data segment at a fixed address far past .text, so vita-elf-create always has room
+# for its SCE data at the end of segment 0 (it failed when .text ended < 2 KB below the next page).
+# Segments load into separate memblocks on the Vita, so the gap costs nothing.
+target_link_options(xmbshell PRIVATE -nostdlib -nostartfiles -Wl,-q -Wl,--no-wchar-size-warning -Wl,-Tdata=0x81100000)
 target_link_libraries(xmbshell
   taihen_stub
   ScePaf_stub_weak  # bound once SceShell loads paf (after *main plugins start)
