@@ -12,6 +12,12 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 - PS3 round: Trophies first in Game; end-of-list bounce (anim_kick); icon fade-in
   150 ms; sub line + "There are no items." (RCO xmb_item_sub/xmb_empty, style_sub;
   played.txt 3rd field yyyymmdd); idle dim 30 s on xmb_root meta alpha, wake press swallowed.
+- HW: new graph::Surface(pool,64,64,RGBA8888,Linear,1,1,false) -> ref -1, Copy -1: raw
+  icons dead end; reverted (db1d356), PNGs rebuilt from .raw. Text box via factory = 0x0.
+- Touch: strip/home EV_TOUCH|EV_POINT masked via HandlerMask while owned (5a1ab8f).
+- Idle dim row 13 (idle N). SFX play logging + voice-port fallback (49c4ed9).
+- Default apps: ForShell returned 0x00050004/0x00070004 (success ids); X failing on
+  which app is unknown, ask user.
 - User: no FPS counter. Emulator ROM launching (RetroArch + standalone) wanted:
   needs user's ROM folders and emulator per system.
 ## Wave (shell/wave.cpp)
