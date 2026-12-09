@@ -58,6 +58,26 @@ void operator delete(void *p, unsigned int) { sce_paf_free(p); }
 static ui::Widget *s_statusbar; /* SceShell's status bar page (indicator_plugin) */
 static int s_input_owned;
 
+/* Log lines go to two files (ur0 next to the RCO, and ux0). Until the
+ * log thread runs (after `theme done`) each line is written at once, so a
+ * boot crash still leaves its trail. After that, lines collect in a 4 KB
+ * heap buffer and the log thread writes them once a second: no file I/O on
+ * paf's main thread. */
+#define LOG_RING 4096
+static char *s_log_buf[2]; /* [0] filling, [1] being written */
+static volatile int s_log_len, s_log_lock, s_log_dropped;
+
+static void log_write(const char *buf, int n) {
+    static const char *const paths[2] = {LOG_PATH_UR0, LOG_PATH};
+    for (int i = 0; i < 2; i++) {
+        SceUID fd = sceIoOpen(paths[i], SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+        if (fd >= 0) {
+            sceIoWrite(fd, buf, n);
+            sceIoClose(fd);
+        }
+    }
+}
+
 extern "C" void xs_log(const char *fmt, ...) {
     char line[256];
     va_list ap;
@@ -67,15 +87,48 @@ extern "C" void xs_log(const char *fmt, ...) {
     if (n <= 0) return;
     if (n > (int)sizeof line - 2) n = sizeof line - 2;
     line[n++] = '\n';
-    /* both: next to the RCO (ur0, known readable) and on the memory card */
-    static const char *const paths[2] = {LOG_PATH_UR0, LOG_PATH};
-    for (int i = 0; i < 2; i++) {
-        SceUID fd = sceIoOpen(paths[i], SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
-        if (fd >= 0) {
-            sceIoWrite(fd, line, n);
-            sceIoClose(fd);
+    if (!s_log_buf[0]) {
+        log_write(line, n);
+        return;
+    }
+    while (__sync_lock_test_and_set(&s_log_lock, 1)) sceKernelDelayThread(50);
+    if (s_log_len + n <= LOG_RING) sceClibMemcpy(s_log_buf[0] + s_log_len, line, n), s_log_len += n;
+    else s_log_dropped++;
+    __sync_lock_release(&s_log_lock);
+}
+
+static int log_thread(SceSize, void *) {
+    for (;;) {
+        sceKernelDelayThread(1000 * 1000);
+        while (__sync_lock_test_and_set(&s_log_lock, 1)) sceKernelDelayThread(50);
+        char *full = s_log_buf[0];
+        int n = s_log_len, dropped = s_log_dropped;
+        s_log_buf[0] = s_log_buf[1], s_log_buf[1] = full;
+        s_log_len = 0, s_log_dropped = 0;
+        __sync_lock_release(&s_log_lock);
+        if (n) log_write(full, n);
+        if (dropped) {
+            char note[48];
+            int k = sceClibSnprintf(note, sizeof note, "log: %d lines dropped\n", dropped);
+            log_write(note, k);
         }
     }
+    return 0;
+}
+
+static void start_log_thread(void) {
+    char *a = (char *)sce_paf_malloc(LOG_RING), *b = (char *)sce_paf_malloc(LOG_RING);
+    SceUID t = a && b ? sceKernelCreateThread("xmbshell_log", log_thread, 0xA0, 0x2000, 0, 0, NULL) : -1;
+    if (t < 0) {
+        if (a) sce_paf_free(a);
+        if (b) sce_paf_free(b);
+        xs_log("log thread: not started 0x%08X (writing directly)", t);
+        return;
+    }
+    s_log_buf[1] = b;
+    s_log_buf[0] = a; /* last: xs_log switches to the buffer from here on */
+    sceKernelStartThread(t, 0, NULL);
+    xs_log("log thread: started (1 s flush)");
 }
 
 /* Boot trail: each step is appended to the boot guard file. If the Vita
@@ -2209,6 +2262,7 @@ static void frame(void *arg) {
         xs_stage("theme done");
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
         log_mem("boot", 1);
+        start_log_thread();
     }
     if (!s_page) return; /* the XMB page failed to open */
     if (!s_home) {
