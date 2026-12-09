@@ -905,7 +905,9 @@ static int s_icon_budget;
 static graph::SurfacePool *surface_pool(void);
 #define ICON_BYTES (16 * 1024) /* one 64x64 RGBA icon in the pool */
 
+static int s_icon_fresh; /* app_icon read this icon from the card just now */
 static graph::Surface *app_icon(int app) {
+    s_icon_fresh = 0;
     if (!s_icon_surf) {
         s_icon_surf = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof(intrusive_ptr<graph::Surface>) * ICON_CACHE);
         if (!s_icon_surf) return NULL;
@@ -947,6 +949,7 @@ static graph::Surface *app_icon(int app) {
             if (ev >= 0) s_icon_surf[ev] = intrusive_ptr<graph::Surface>(), s_icon_app[ev] = -1;
         }
         s_icon_surf[victim] = load_cached(cache);
+        s_icon_fresh = s_icon_surf[victim].get() != NULL;
         if (!s_icon_surf[victim].get() && s_cache_done) {
             /* texture memory full: drop every icon that isn't on screen, try once more */
             int freed = 0;
@@ -974,6 +977,9 @@ static ui::Widget *s_crumb_icon;
 static void layout_items(void) {
     static int bound[ITEM_SLOTS];
     static char icon_ok[ITEM_SLOTS]; /* the row shows its own app's icon */
+    static uint64_t fade_t[ITEM_SLOTS]; /* PS3: a freshly read icon fades in over 150 ms */
+    static int fading;
+    uint64_t tnow = now_us();
     static int init, gen = -1;
     if (gen != s_layout_gen) gen = s_layout_gen, init = 0;
     static float drawn = -1.0f;
@@ -1014,6 +1020,7 @@ static void layout_items(void) {
             intrusive_ptr<graph::Surface> p(surf, true);
             s_item_icons[k]->SetTexture(p);
             icon_ok[k] = 1;
+            if (s_icon_fresh) fade_t[k] = tnow, fading = 1;
             s_row_ar[k] = icon_aspect(a);
             drawn = -1.0f; /* re-lay this row with the icon's own shape */
         } else if (s_apps[a].icon_failed) icon_ok[k] = 1; /* keeps the placeholder */
@@ -1021,6 +1028,7 @@ static void layout_items(void) {
     if (drawn_cat != s_selected) {
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
     }
+    if (fading) drawn = -1.0f, fading = 0; /* set again below while an icon still fades */
     if (drawn == s_item_scroll && drawn_cat == s_selected && drawn_dim == s_dim && drawn_fa == fa) return;
     drawn = s_item_scroll;
     drawn_dim = s_dim;
@@ -1046,6 +1054,7 @@ static void layout_items(void) {
             continue;
         }
         if (bound[k] != i) {
+            fade_t[k] = 0;
             if (i >= ENTRY_CFG(0)) { /* an XMB Settings row: its text, the category's icon */
                 s_row_ar[k] = 1.0f;
                 wchar_t w[64];
@@ -1074,6 +1083,7 @@ static void layout_items(void) {
             } else {
                 if (t) t->SetString(paf::wstring(s_apps[i].title));
                 graph::Surface *surf = ic ? app_icon(i) : NULL;
+                if (surf && s_icon_fresh) fade_t[k] = tnow, fading = 1;
                 icon_ok[k] = surf || s_apps[i].icon_failed;
                 s_row_ar[k] = surf ? icon_aspect(i) : 1.0f;
                 if (ic && surf) {
@@ -1119,9 +1129,15 @@ static void layout_items(void) {
             t->SetColor(1.0f, 1.0f, 1.0f, alpha);
         }
         if (ic) {
+            float fi = 1.0f;
+            if (fade_t[k]) {
+                fi = (float)(tnow - fade_t[k]) / 150000.0f;
+                if (fi >= 1.0f) fi = 1.0f, fade_t[k] = 0;
+                else fading = 1;
+            }
             ic->SetPos(SEL_X + xo, y, 0.0f);
             ic->SetScale(sx, sy, 1.0f);
-            ic->SetColor(1.0f, 1.0f, 1.0f, alpha);
+            ic->SetColor(1.0f, 1.0f, 1.0f, alpha * fi * fi * (3.0f - 2.0f * fi));
         }
         if (s_glow && pos == s_item) { /* follows the selected row; fades out as it scrolls away */
             s_glow->SetPos(SEL_X + xo, y, 0.0f);
@@ -1130,6 +1146,8 @@ static void layout_items(void) {
             glow_set = 1;
         }
     }
+    static int fade_logged;
+    if (fading && !fade_logged++) xs_log("icon fade-in: 150 ms");
     if (s_glow) { /* Hide(), not alpha 0: a hidden plane costs no fill */
         static int glow_shown = -1;
         if (glow_set != glow_shown) glow_set ? s_glow->Show() : s_glow->Hide(), glow_shown = glow_set;
