@@ -3025,6 +3025,21 @@ static void livearea_probe(void) {
         if (i > 0) la_dump(pg, 0, &lines);
     }
 }
+static int livearea_press(void) {
+    if (!s_strip) return 0;
+    for (int i = 1; i < s_strip->GetChildrenNum() && i < 6; i++) {
+        ui::Widget *pg = s_strip->GetChild(i);
+        if (!pg || !pg->IsVisible()) continue;
+        const char *ty = pg->GetTypeName();
+        if (!ty || sceClibStrncmp(ty, "plane_button", 12) != 0) continue;
+        xs_log("livearea: pressing %08X (page %d)", (unsigned)pg->GetName().GetIDHash(), i);
+        int r = ((ui::ButtonBase *)pg)->DoButtonEvent(ui::ButtonBase::CB_BTN_DECIDE);
+        xs_log("livearea: pressed 0x%08X", r);
+        return 1;
+    }
+    xs_log("livearea: no visible button to press");
+    return 0;
+}
 static void livearea_input(int on_la) {
     static int frames;
     static unsigned old;
@@ -3050,7 +3065,18 @@ static void livearea_input(int on_la) {
     waited = 0;
     if (pressed & s_btn_ok) {
         xs_log("livearea: start %s", s_apps[s_la_app].id);
-        if (!sceClibStrncmp(s_apps[s_la_app].id, "NPXS", 4)) livearea_probe();
+        if (!sceClibStrncmp(s_apps[s_la_app].id, "NPXS", 4)) {
+            livearea_probe();
+            /* Sony's apps: psgm:play is refused (C2-12570-5) and ForShell only
+             * re-opens the LiveArea (p17). Its page in the strip is one
+             * plane_button (p177 probe): press it, as a tap does */
+            if (livearea_press()) {
+                mark_played(s_la_app);
+                save_state();
+                s_launch_frames = 1;
+                return;
+            }
+        }
         mark_played(s_la_app);
         save_state();
         launch_app(s_la_app, 1);
