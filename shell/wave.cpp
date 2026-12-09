@@ -224,9 +224,8 @@ static void month_tint(Tint *t, const float *c, float night) {
     }
 }
 static void black_tint(Tint *t) {
-    static const float z[3] = {0.020f, 0.024f, 0.039f}, h[3] = {0.043f, 0.051f, 0.082f}, b[3] = {0.082f, 0.090f, 0.125f},
-                       e[3] = {0.204f, 0.212f, 0.251f};
-    for (int i = 0; i < 3; i++) t->zen[i] = z[i], t->hor[i] = h[i], t->body[i] = b[i], t->edge[i] = e[i], t->light[i] = e[i];
+    /* strictly monochrome (R == G == B): pitch-black sky/fog, grey-silver ribbon */
+    for (int i = 0; i < 3; i++) t->zen[i] = 0.0f, t->hor[i] = 0.0f, t->body[i] = 0.30f, t->edge[i] = 0.85f, t->light[i] = 0.75f;
 }
 
 /* PS3 Auto: set by the clock (main.cpp update_clock) */
@@ -259,11 +258,11 @@ static void preset_tint(int p, Tint *t) {
 }
 
 static inline Col T(const float *c, float k, float a) { return C(c[0] * k, c[1] * k, c[2] * k, a); }
-static void fill_tint(WaveParam *w, const Tint *t) {
+static void fill_tint(WaveParam *w, const Tint *t, int p_black) {
     preset_ps3_black(w); /* shape, motion, light angles, densities */
     w->selecter[0] = T(t->hor, 1.0f, 1.0f);
     w->selecter[1] = T(t->edge, 1.0f, 1.0f);
-    w->Material.color = T(t->body, 1.0f, 1.0f);
+    w->Material.color = p_black ? C(0.0f, 0.0f, 0.0f, 1.0f) : T(t->body, 1.0f, 1.0f);
     w->Light.ambient_color = T(t->zen, 1.0f, 0.2f);
     w->Light.diffuse_color = T(t->light, 1.0f, 1.0f);
     w->Fog[0].color = T(t->hor, 1.0f, 1.0f);
@@ -358,7 +357,7 @@ extern "C" int wave_apply(int p, float secs) {
     int ok = 0, bad = 0;
     for (unsigned i = 0; i < 0x20; i++) {
         sceClibMemset(&w, 0, sizeof w);
-        fill_tint(&w, &tt);
+        fill_tint(&w, &tt, p == P_BLACK);
         w.magic = WAVE_MAGIC, w.version = 1, w.color_index = i, w.unk_0x0C = 0;
         if (s_wave_set(*(void **)info, k_wave_names[i], &w) < 0) bad++; else ok++;
     }

@@ -2937,6 +2937,7 @@ static void open_page(void) {
         s_swatch[k] = s_page->FindChild(sid);
     }
     s_swatch_sel = s_page->FindChild("xmb_swatch_sel");
+    swatch_draw(); /* hidden now: found after opt_draw, they sat at the centre until the Colour panel */
     xs_log("colour swatches %s", s_swatch[0] && s_swatch_sel ? "found" : "missing (old rco?)");
     xs_log("focus glow %s", s_glow ? "found" : "missing (old rco?)");
     s_dim_plane = s_page->FindChild("xmb_dim");
