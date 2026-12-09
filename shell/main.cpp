@@ -2726,6 +2726,38 @@ static int on_home_page(void) {
     return 1;
 }
 
+/* Touch on the XMB must never slide SceShell's strip to the running app
+ * (user, locked.md). Only the strip's and home page's touch bit is masked
+ * while the XMB owns input: no SetActivate (rule 11), no DisableEvent (its
+ * inline code also turns focus off). Our touch reads the panel directly. */
+struct HandlerMask : ui::Handler {
+    static uint32_t &bits(ui::Handler *h) { return static_cast<HandlerMask *>(h)->m_event_enable; }
+};
+static void strip_touch(int owned) {
+    static ui::Widget *w[2];
+    static uint32_t saved[2];
+    static int masked;
+    ui::Widget *now_w[2] = {s_strip, s_home};
+    if (masked && (!owned || now_w[0] != w[0] || now_w[1] != w[1])) { /* give it back as it was */
+        /* a replaced strip/home page may be freed already: only restore the same widgets */
+        if (now_w[0] == w[0] && now_w[1] == w[1])
+            for (int k = 0; k < 2; k++)
+                if (w[k]) HandlerMask::bits(w[k]) |= saved[k];
+        masked = 0;
+    }
+    if (owned && !masked && s_strip) {
+        for (int k = 0; k < 2; k++) {
+            w[k] = now_w[k];
+            if (!w[k]) continue;
+            saved[k] = HandlerMask::bits(w[k]) & (ui::EV_TOUCH | ui::EV_POINT);
+            HandlerMask::bits(w[k]) &= ~(uint32_t)(ui::EV_TOUCH | ui::EV_POINT);
+        }
+        masked = 1;
+        static int logged;
+        if (logged++ < 3) xs_log("strip touch off (strip had 0x%X, home 0x%X)", (unsigned)saved[0], (unsigned)saved[1]);
+    }
+}
+
 /* Back on a LiveArea: SceShell's strip scrolls to its first page (home) */
 static void strip_to_home(void) {
     if (!s_strip) return;
@@ -3047,6 +3079,7 @@ static void frame(void *arg) {
         xs_log("status bar input %s", owned ? "off" : "on");
     }
     s_input_owned = owned;
+    strip_touch(owned);
     if (s_strip_snap) { /* a sideways drag on the XMB moved SceShell's strip: back home (at most every 100 ms) */
         static uint64_t snap_t;
         s_strip_snap = 0;
