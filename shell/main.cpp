@@ -793,6 +793,12 @@ static int icon_distance(int app) {
     return 1 << 29; /* other category */
 }
 
+/* Main-thread icon loads (file read + decode) are the scroll hitches: at most
+ * one per frame, none while the list moves. layout_items sets the budget. */
+static int s_icon_budget;
+static graph::SurfacePool *surface_pool(void);
+#define ICON_BYTES (16 * 1024) /* one 64x64 RGBA icon in the pool */
+
 static graph::Surface *app_icon(int app) {
     if (!s_icon_surf) {
         s_icon_surf = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof(intrusive_ptr<graph::Surface>) * ICON_CACHE);
@@ -816,7 +822,21 @@ static graph::Surface *app_icon(int app) {
     icon_cache_name(app, cache, sizeof cache);
     if (s_apps[app].icon_failed) s_icon_surf[victim] = intrusive_ptr<graph::Surface>();
     else {
+        if (s_icon_budget <= 0) return NULL; /* next frame: the row stays pending */
+        s_icon_budget--;
         s_icon_surf[victim] = intrusive_ptr<graph::Surface>(); /* free the slot's old icon first */
+        /* pool full (it holds about 13 icons after the theme): free the
+         * farthest off-screen icon first, instead of failing the load */
+        graph::SurfacePool *pool = surface_pool();
+        if (pool && pool->GetFreeSize() < ICON_BYTES) {
+            int ev = -1, evd = ITEM_SLOTS;
+            for (int i = 0; i < ICON_CACHE; i++) {
+                if (i == victim || !s_icon_surf[i].get()) continue;
+                int d = icon_distance(s_icon_app[i]);
+                if (d > evd) evd = d, ev = i;
+            }
+            if (ev >= 0) s_icon_surf[ev] = intrusive_ptr<graph::Surface>(), s_icon_app[ev] = -1;
+        }
         s_icon_surf[victim] = load_cached(cache);
         if (!s_icon_surf[victim].get() && s_cache_done) {
             /* texture memory full: drop every icon that isn't on screen, try once more */
@@ -844,6 +864,7 @@ static ui::Text *s_crumb, *s_chevron; /* open folder's name, and "<" */
 static ui::Widget *s_crumb_icon;
 static void layout_items(void) {
     static int bound[ITEM_SLOTS];
+    static char icon_ok[ITEM_SLOTS]; /* the row shows its own app's icon */
     static int init, gen = -1;
     if (gen != s_layout_gen) gen = s_layout_gen, init = 0;
     static float drawn = -1.0f;
@@ -864,12 +885,26 @@ static void layout_items(void) {
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
         drawn = -1.0f;
     }
-    static int seen_gen = -1, seen_lists = -1;
-    if (seen_gen != s_cache_gen || seen_lists != s_lists_gen) {
-        seen_gen = s_cache_gen;
+    static int seen_lists = -1;
+    if (seen_lists != s_lists_gen) {
         seen_lists = s_lists_gen;
-        for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2; /* pick up newly converted icons */
+        for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
         drawn = -1.0f;
+    }
+    /* one icon load per frame, none while the list scrolls; rows still
+     * waiting retry here (texture only, no text relayout) */
+    static float last_scroll = -1.0f;
+    s_icon_budget = fabs_(s_item_scroll - last_scroll) < 0.01f ? 1 : 0; /* settled or crawling in */
+    last_scroll = s_item_scroll;
+    for (int k = 0; k < ITEM_SLOTS && s_icon_budget > 0; k++) {
+        int a = bound[k];
+        if (a < 0 || a >= MAX_APPS || icon_ok[k] || !s_item_icons[k]) continue;
+        graph::Surface *surf = app_icon(a);
+        if (surf) {
+            intrusive_ptr<graph::Surface> p(surf, true);
+            s_item_icons[k]->SetTexture(p);
+            icon_ok[k] = 1;
+        } else if (s_apps[a].icon_failed) icon_ok[k] = 1; /* keeps the placeholder */
     }
     if (drawn_cat != s_selected) {
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
@@ -915,11 +950,17 @@ static void layout_items(void) {
             } else {
                 if (t) t->SetString(paf::wstring(s_apps[i].title));
                 graph::Surface *surf = ic ? app_icon(i) : NULL;
+                icon_ok[k] = surf || s_apps[i].icon_failed;
                 if (ic && surf) {
                     intrusive_ptr<graph::Surface> p(surf, true);
                     ic->SetTexture(p);
+                } else if (ic && s_cat[s_selected]) { /* not loaded yet: the category icon, never the last app's */
+                    intrusive_ptr<graph::Surface> c;
+                    s_cat[s_selected]->GetTexture(c);
+                    if (c.get()) ic->SetTexture(c);
                 }
             }
+            if (i >= MAX_APPS) icon_ok[k] = 1;
             bound[k] = i;
         }
         /* r: position relative to the selection, animated. PS3 carousel:
