@@ -217,9 +217,9 @@ static void month_tint(Tint *t, const float *c, float night) {
     for (int i = 0; i < 3; i++) {
         t->zen[i] = c[i] * zk;
         t->hor[i] = c[i] * hk;
-        t->body[i] = 0.55f + 0.15f * c[i]; /* translucent white, a hint of the colour */
-        t->edge[i] = 0.88f + 0.10f * c[i];
-        t->light[i] = 0.85f + 0.10f * c[i];
+        t->body[i] = 0.30f + 0.15f * c[i]; /* translucent white, a hint of the colour (was .55: blown out) */
+        t->edge[i] = 0.55f + 0.15f * c[i];
+        t->light[i] = 0.50f + 0.10f * c[i];
     }
 }
 static void black_tint(Tint *t) {
@@ -335,6 +335,33 @@ static int resolve(void) {
  * SceShell selects (at boot from the registry, or later in Settings) is the
  * preset. If a wave is already showing, it is shown again (secs: blend).
  * Returns the number of slots set, or < 0. Main thread only. */
+/* SceShell's own per-wave colour table (psp2wpp select_wave_color): 31
+ * entries of selecter[0] then 31 of selecter[1], in SceShell's data segment.
+ * Left alone, the current wave keeps Sony's (blue) colours there. */
+static Col *shell_wave_colors(void) {
+    static Col *t;
+    static int done;
+    if (done) return t;
+    done = 1;
+    tai_module_info_t ti;
+    ti.size = sizeof ti;
+    if (taiGetModuleInfo("SceShell", &ti) < 0) return NULL;
+    SceKernelModuleInfo mi;
+    sceClibMemset(&mi, 0, sizeof mi);
+    mi.size = sizeof mi;
+    if (sceKernelGetModuleInfo(ti.modid, &mi) < 0) return NULL;
+    uint32_t off = 0;
+    switch (ti.module_nid) {
+    case 0x0552F692: case 0x532155E5: case 0xBB4B0A3E: case 0xB96BCFC3: off = 0x12530; break; /* 3.60-3.63 */
+    case 0x5549BF1F: case 0x34B4D82E: case 0x12DAC0F3: case 0x0703C828: case 0x2053B5A5:
+    case 0xF476E785: case 0x939FFBE9: case 0x734D476A: case 0x51CB6207: off = 0x12540; break; /* 3.65-3.74 */
+    case 0xB45216F4: off = 0x122B0; break;
+    }
+    if (off) t = (Col *)((char *)mi.segments[1].vaddr + off);
+    xs_log("wave: SceShell colour table %s (nid %08X)", t ? "found" : "unknown fw", (unsigned)ti.module_nid);
+    return t;
+}
+
 extern "C" int wave_apply(int p, float secs) {
     if (wave_preset_stock(p)) return -2;
     static int other = -1; /* psp2wpp loaded: its waveparam wins, ours stays off */
@@ -360,6 +387,8 @@ extern "C" int wave_apply(int p, float secs) {
         w.magic = WAVE_MAGIC, w.version = 1, w.color_index = 0x1F, /* psp2wpp: custom waves are 0x1F only; a Sony index (29) tints it */ w.unk_0x0C = 0;
         if (s_wave_set(*(void **)info, k_wave_names[i], &w) < 0) bad++; else ok++;
     }
+    if (Col *sc = shell_wave_colors())
+        for (int i = 0; i < 0x1F; i++) sc[i] = w.selecter[0], sc[0x1F + i] = w.selecter[1];
     unsigned cur = scePafGraphicsCurrentWave;
     if (cur < 0x20) { /* a wave is up already: show it again */
         scePafGraphicsCurrentWave = 0x20;
