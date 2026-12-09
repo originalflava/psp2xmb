@@ -325,6 +325,7 @@ struct App {
     wchar_t stitle[64]; /* short title: the bubble's label */
     char version[8];    /* APP_VER */
     int played;         /* order of last use (higher = more recent), 0 = never */
+    int pdate;          /* day of last use, yyyymmdd (0 = unknown) */
     wchar_t title[64];
 };
 static App *s_apps;
@@ -361,6 +362,7 @@ static int s_flist_n;
 static ui::Text *s_items[ITEM_SLOTS];
 static ui::Widget *s_item_icons[ITEM_SLOTS];
 static ui::Widget *s_glow; /* soft glow behind the selected icon (RCO xmb_focus_glow) */
+static ui::Text *s_sub, *s_empty; /* PS3 grey line under the selected item; empty-list message */
 static float s_item_scroll;
 
 /* UTF-8 to UTF-16 (BMP only, which covers app titles) */
@@ -651,10 +653,13 @@ static void load_played(void) {
         char *e = l;
         while (*e && *e != '\n') e++;
         if (e - l >= 11 && l[9] == ' ') {
-            int v = 0;
-            for (char *c = l + 10; c < e && *c >= '0' && *c <= '9'; c++) v = v * 10 + (*c - '0');
+            int v = 0, d = 0;
+            char *c = l + 10;
+            for (; c < e && *c >= '0' && *c <= '9'; c++) v = v * 10 + (*c - '0');
+            if (c < e && *c == ' ') /* third field: yyyymmdd */
+                for (c++; c < e && *c >= '0' && *c <= '9'; c++) d = d * 10 + (*c - '0');
             for (int i = 0; i < s_app_count; i++)
-                if (sceClibMemcmp(s_apps[i].id, l, 9) == 0) s_apps[i].played = v;
+                if (sceClibMemcmp(s_apps[i].id, l, 9) == 0) s_apps[i].played = v, s_apps[i].pdate = d;
             if (v > s_played_max) s_played_max = v;
         }
         l = *e ? e + 1 : e;
@@ -666,8 +671,8 @@ static void save_played(void) {
     if (!s.p) return;
     int on = 0;
     for (int i = 0; i < s_app_count; i++)
-        if (s_apps[i].played > 0 && on + 24 < s.n)
-            on += sceClibSnprintf(s.p + on, s.n - on, "%s %d\n", s_apps[i].id, s_apps[i].played);
+        if (s_apps[i].played > 0 && on + 34 < s.n)
+            on += sceClibSnprintf(s.p + on, s.n - on, "%s %d %d\n", s_apps[i].id, s_apps[i].played, s_apps[i].pdate);
     write_file(PLAYED_PATH, s.p, on);
 }
 
@@ -970,6 +975,28 @@ static graph::Surface *app_icon(int app) {
 }
 
 
+/* the grey line under the selected item, PS3 style */
+static void sub_line(int e, wchar_t *w) {
+    char b[48];
+    b[0] = 0;
+    if (e >= ENTRY_CFG(0)) {
+    } else if (e >= MAX_APPS) {
+        int id = e - MAX_APPS, n = 0;
+        for (int i = 0; i < s_app_count; i++) n += s_folder_id[i] == id && !s_apps[i].hidden;
+        if (n) sceClibSnprintf(b, sizeof b, "%d item%s", n, n == 1 ? "" : "s");
+        else sceClibSnprintf(b, sizeof b, "No items");
+    } else if (e >= 0) {
+        const App *a = &s_apps[e];
+        int d = a->pdate;
+        if (e == s_running_app) sceClibSnprintf(b, sizeof b, "Suspended");
+        else if (d) sceClibSnprintf(b, sizeof b, "Last played %d/%d/%d", d / 100 % 100, d % 100, d / 10000);
+        else if (a->version[0] && a->system != 2) sceClibSnprintf(b, sizeof b, "Version %s", a->version);
+    }
+    int i = 0;
+    for (; b[i] && i < 47; i++) w[i] = (wchar_t)(unsigned char)b[i];
+    w[i] = 0;
+}
+
 static int s_layout_gen; /* bumped when the page is opened again: redraw everything */
 static intrusive_ptr<graph::Surface> *s_folder_tex; /* the RCO folder texture, shared by every folder row */
 static ui::Text *s_crumb, *s_chevron; /* open folder's name, and "<" */
@@ -1038,7 +1065,20 @@ static void layout_items(void) {
     float xo = s_open_folder ? 125.0f * (1.0f - fa) : -125.0f * fa;
     drawn_cat = s_selected;
 
-    int glow_set = 0;
+    int glow_set = 0, sub_set = 0;
+    static int sub_entry = -2, sub_gen = -1;
+    if (s_empty) { /* PS3: an empty category says so */
+        static int empty_shown = -1;
+        int e = !show;
+        if (e != empty_shown) {
+            empty_shown = e;
+            if (e) s_empty->SetString(paf::wstring(L"There are no items."));
+            static int logged;
+            if (e && !logged++) xs_log("empty list message shown");
+        }
+        s_empty->SetPos(snapf(ITEM_TEXT_X + ITEM_W / 2 + xo), snapf(ITEM_SEL_Y), 0.0f);
+        s_empty->SetColor(1.0f, 1.0f, 1.0f, e ? 0.8f : 0.0f);
+    }
     for (int k = 0; k < ITEM_SLOTS; k++) {
         ui::Text *t = s_items[k];
         ui::Widget *ic = s_item_icons[k];
@@ -1139,6 +1179,18 @@ static void layout_items(void) {
             ic->SetScale(sx, sy, 1.0f);
             ic->SetColor(1.0f, 1.0f, 1.0f, alpha * fi * fi * (3.0f - 2.0f * fi));
         }
+        if (s_sub && pos == s_item) {
+            if (i != sub_entry || s_lists_gen != sub_gen) {
+                wchar_t w[48];
+                sub_line(i, w);
+                s_sub->SetString(paf::wstring(w));
+                if (sub_entry == -2) xs_log("sub line: on");
+                sub_entry = i, sub_gen = s_lists_gen;
+            }
+            s_sub->SetPos(snapf(ITEM_TEXT_X + ITEM_W / 2 + xo), snapf(y - 26.0f), 0.0f);
+            s_sub->SetColor(0.75f, 0.75f, 0.75f, f * f);
+            sub_set = 1;
+        }
         if (s_glow && pos == s_item) { /* follows the selected row; fades out as it scrolls away */
             s_glow->SetPos(SEL_X + xo, y, 0.0f);
             s_glow->SetScale(scale, scale, 1.0f);
@@ -1146,6 +1198,7 @@ static void layout_items(void) {
             glow_set = 1;
         }
     }
+    if (s_sub && !sub_set) s_sub->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     static int fade_logged;
     if (fading && !fade_logged++) xs_log("icon fade-in: 150 ms");
     if (s_glow) { /* Hide(), not alpha 0: a hidden plane costs no fill */
@@ -1368,6 +1421,13 @@ static int folder_items(int id) {
 static void mark_played(int app) {
     if (app < 0 || s_apps[app].system == 2) return;
     s_apps[app].played = ++s_played_max;
+    {
+        alignas(8) char raw[64]; /* as update_clock: plain integers, no destructor */
+        sce_paf_memset(raw, 0, sizeof raw);
+        datetime::DateTime &dt = *reinterpret_cast<datetime::DateTime *>(raw);
+        dt.Now();
+        s_apps[app].pdate = (dt.year * 100 + dt.month) * 100 + dt.day;
+    }
     save_played();
     build_lists();
     short *l = view_list();
@@ -3293,6 +3353,11 @@ static void open_page(void) {
     opt_draw(); /* hidden */
     s_bg = s_page->FindChild("xmb_bg");
     s_glow = s_page->FindChild("xmb_focus_glow");
+    s_sub = (ui::Text *)s_page->FindChild("xmb_item_sub");
+    s_empty = (ui::Text *)s_page->FindChild("xmb_empty");
+    if (s_sub) s_sub->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+    if (s_empty) s_empty->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+    xs_log("sub line %s, empty text %s", s_sub ? "found" : "missing (old rco?)", s_empty ? "found" : "missing (old rco?)");
     for (int k = 0; k < 8; k++) {
         char sid[24];
         sceClibSnprintf(sid, sizeof sid, "xmb_swatch_%d", k);

@@ -97,6 +97,13 @@
         <text style="xmb_style_item" id="xmb_item_8">
           <layout_hint size="600, 44" />
         </text>
+        <!-- PS3: grey line under the selected item; "There are no items." -->
+        <text style="xmb_style_sub" id="xmb_item_sub">
+          <layout_hint size="600, 26" />
+        </text>
+        <text style="xmb_style_item" id="xmb_empty">
+          <layout_hint size="600, 44" />
+        </text>
         <text style="xmb_style_label" id="xmb_cat_label">
           <layout_hint size="300, 40" />
         </text>
@@ -210,6 +217,9 @@
     </style_text>
     <style_text textobj="xmb_clock_obj" id="xmb_style_clock">
       <textobj font_size="16" color="1, 1, 1, 0.9" align_x="2" align_y="1" text_align="2" word_wrap="0" shadow="12" shadow_color="0.25, 0.25, 0.25, 1" id="xmb_clock_obj" />
+    </style_text>
+    <style_text textobj="xmb_sub_obj" id="xmb_style_sub">
+      <textobj font_size="15" color="1, 1, 1, 1" align_x="0" align_y="1" text_align="0" word_wrap="0" shadow="12" shadow_color="0.25, 0.25, 0.25, 1" id="xmb_sub_obj" />
     </style_text>
     <style_text textobj="xmb_item_obj" id="xmb_style_item">
       <textobj font_size="19" color="1, 1, 1, 1" align_x="0" align_y="1" text_align="0" word_wrap="0" shadow="12" shadow_color="0.25, 0.25, 0.25, 1" id="xmb_item_obj" />
