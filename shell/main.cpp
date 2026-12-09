@@ -3019,6 +3019,17 @@ static void la_dump(ui::Widget *w, int depth, int *lines) {
     (*lines)++;
     for (int i = 0; i < n; i++) la_dump(w->GetChild(i), depth + 1, lines);
 }
+/* the blue haze that stays in every colorway: SceShell's home layers, once */
+static void home_probe(void) {
+    static int done;
+    if (done || !s_home) return;
+    done = 1;
+    int lines = 0;
+    ui::Widget *root = s_home;
+    for (int up = 0; up < 2 && root->GetParent(); up++) root = root->GetParent();
+    xs_log("hp: home %08X, dumping from %08X", (unsigned)s_home->GetName().GetIDHash(), (unsigned)root->GetName().GetIDHash());
+    la_dump(root, 0, &lines);
+}
 static void livearea_probe(void) {
     static int done;
     if (done || !s_strip) return;
@@ -3305,6 +3316,7 @@ static void frame(void *arg) {
         if (vis) update_running_app();
         xs_log("home visible %d", vis);
         if (vis) notice_probe(s_home);
+        if (vis && s_app_count) home_probe();
         log_mem(vis ? "home" : "away", 1);
         s_mem_due[0] = now_us() + 2000000, s_mem_due[1] = now_us() + 10000000;
         if (s_lt_count) {
