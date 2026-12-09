@@ -9,6 +9,9 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 - XMB Settings rows 10-12: Sort, Sound volume, Battery %; Start in cycles categories
   (start_cat); Delete Folder needs two presses; suspended app first in its category.
 - LiveArea X re-armed 0.5 s after a start that didn't leave.
+- PS3 round: Trophies first in Game; end-of-list bounce (anim_kick); icon fade-in
+  150 ms; sub line + "There are no items." (RCO xmb_item_sub/xmb_empty, style_sub;
+  played.txt 3rd field yyyymmdd); idle dim 30 s on xmb_root meta alpha, wake press swallowed.
 - User: no FPS counter. Emulator ROM launching (RetroArch + standalone) wanted:
   needs user's ROM folders and emulator per system.
 ## Wave (shell/wave.cpp)
