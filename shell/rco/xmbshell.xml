@@ -39,6 +39,10 @@
         <plane style="xmb_style_icon" texture="tex_cat_emulators" id="xmb_cat_7">
           <layout_hint size="96, 96" />
         </plane>
+        <!-- Step 3: soft glow behind the selected item's icon (code places it) -->
+        <plane style="xmb_style_icon" texture="tex_focus_glow" id="xmb_focus_glow">
+          <layout_hint size="112, 112" />
+        </plane>
         <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_0">
           <layout_hint size="80, 80" />
         </plane>
@@ -186,6 +190,7 @@
     <texture src="texture/cat_network.png" type="texture/png" id="tex_cat_network" />
     <texture src="texture/cat_utilities.png" type="texture/png" id="tex_cat_utilities" />
     <texture src="texture/cat_emulators.png" type="texture/png" id="tex_cat_emulators" />
+    <texture src="texture/focus_glow.png" type="texture/png" id="tex_focus_glow" />
     <texture src="texture/folder.png" type="texture/png" id="tex_folder" />
   </texturetable>
   <filetable />

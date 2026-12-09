@@ -345,6 +345,7 @@ static short *s_flist;         /* the open folder's apps (heap, like s_list) */
 static int s_flist_n;
 static ui::Text *s_items[ITEM_SLOTS];
 static ui::Widget *s_item_icons[ITEM_SLOTS];
+static ui::Widget *s_glow; /* soft glow behind the selected icon (RCO xmb_focus_glow) */
 static float s_item_scroll;
 
 /* UTF-8 to UTF-16 (BMP only, which covers app titles) */
@@ -818,7 +819,7 @@ static volatile int s_cache_done; /* all apps processed */
 /* App icons (ur0:appmeta/<id>/icon0.png), decoded on demand: a small cache
  * keeps the ones around the selection. Zeroed memory is a valid empty
  * intrusive_ptr, so no constructors are needed. */
-#define ICON_CACHE 16 /* 64x64 icons, 16 KB each: 256 KB */
+#define ICON_CACHE 10 /* 64x64 icons, 16 KB each: the 9 rows on screen + 1 ahead (pool holds ~12) */
 static int s_icon_app[ICON_CACHE];
 static int s_icon_gen[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
@@ -971,6 +972,7 @@ static void layout_items(void) {
     float xo = s_open_folder ? 125.0f * (1.0f - fa) : -125.0f * fa;
     drawn_cat = s_selected;
 
+    int glow_set = 0;
     for (int k = 0; k < ITEM_SLOTS; k++) {
         ui::Text *t = s_items[k];
         ui::Widget *ic = s_item_icons[k];
@@ -1048,6 +1050,16 @@ static void layout_items(void) {
             ic->SetScale(scale, scale, 1.0f);
             ic->SetColor(1.0f, 1.0f, 1.0f, alpha);
         }
+        if (s_glow && pos == s_item) { /* follows the selected row; fades out as it scrolls away */
+            s_glow->SetPos(SEL_X + xo, y, 0.0f);
+            s_glow->SetScale(scale, scale, 1.0f);
+            s_glow->SetColor(1.0f, 1.0f, 1.0f, 0.55f * f * (1.0f - DIM_FADE * s_dim));
+            glow_set = 1;
+        }
+    }
+    if (s_glow) { /* Hide(), not alpha 0: a hidden plane costs no fill */
+        static int glow_shown = -1;
+        if (glow_set != glow_shown) glow_set ? s_glow->Show() : s_glow->Hide(), glow_shown = glow_set;
     }
 }
 
@@ -2633,6 +2645,8 @@ static void open_page(void) {
     }
     opt_draw(); /* hidden */
     s_bg = s_page->FindChild("xmb_bg");
+    s_glow = s_page->FindChild("xmb_focus_glow");
+    xs_log("focus glow %s", s_glow ? "found" : "missing (old rco?)");
     s_dim_plane = s_page->FindChild("xmb_dim");
     s_crumb = (ui::Text *)s_page->FindChild("xmb_crumb");
     s_chevron = (ui::Text *)s_page->FindChild("xmb_chevron");
