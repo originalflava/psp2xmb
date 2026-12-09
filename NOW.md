@@ -1,14 +1,14 @@
 # NOW (for you; overwritten each session)
 
 **Date:** 2026-12-09
-**New build:** Step 2, smoothness. Install the latest CI artifact.
+**Your last log:** Step 2 worked. Worst freeze went from 100-230 ms down to 14-28 ms.
 
-**What should feel different:**
-- Scrolling: no freezes while icons load. New icons appear when the list stops
-  (one per frame); until then the row shows its category icon, never a wrong game icon.
-- With a game suspended, icons should still load (off-screen ones are freed first).
-- Coming back home: buttons work right away once you let go (was a 0.5 s dead zone).
-- Log file is written once a second, so its last second can be missing after a crash.
+**New build (install the latest CI artifact):**
+- PS button fixed: one tap goes to the running app's LiveArea again (the "cards
+  lined up with the XMB still on top" bug came from my swipe fix; now the strip
+  only ignores touch while your finger is on the screen).
+- Swipe left/right still only moves categories.
+- Icons: rounded squares instead of circles (all icons get re-made once, at boot).
 
-**Please test:** scroll fast through Game and back, start a game, PS, scroll again,
-open/close a LiveArea with O, then send `ur0:data/xmbshell/xmbshell.log`.
+**Question for you:** a soft focus glow behind the selected icon costs one icon
+of texture memory (the list keeps about 12 icons loaded instead of 13). Want it?

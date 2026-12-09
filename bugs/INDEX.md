@@ -9,7 +9,6 @@
 | P0-5 | set_focus_tree blanket toggles focus on whole trees | set_focus_tree | later |
 | P0-6 | Overlay count can stick above 0 on unhooked close paths | page events | later |
 | P2-4 | `#define private public` around paf.h | main.cpp:19 | later |
-| P3-3 | round_mask circle crop: replace with rounded square | round_mask | 3 |
 | P2-2 | App auto-refresh (rescan) unreachable | start_rescan | later |
 
 ---
