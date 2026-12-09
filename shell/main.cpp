@@ -1551,6 +1551,18 @@ static void update_background(void) {
 #define OPT_ROWS 10 /* Start, Information, Move to x8 */
 static ui::Widget *s_opt_bg;
 static ui::Text *s_opt_title, *s_opt_rows[OPT_ROWS];
+/* PS3 list focus: rows never shift; a soft white glow (RCO xmb_opt_glow)
+ * sits behind the selected one and breathes. opt_draw places it; the frame
+ * only changes its alpha (opt_glow_pulse). */
+static ui::Widget *s_opt_glow;
+static float s_opt_glow_y = -1000.0f; /* < -999: hidden */
+static void opt_glow_pulse(void) {
+    if (!s_opt_glow || s_opt_glow_y < -999.0f) return;
+    /* breathing: smoothstep of a triangle wave, 1.6 s period, alpha .16 .. .34 */
+    float t = (float)(now_us() % 1600000) / 1600000.0f, tri = t < 0.5f ? t * 2.0f : 2.0f - t * 2.0f;
+    float s = tri * tri * (3.0f - 2.0f * tri);
+    s_opt_glow->SetColor(1.0f, 1.0f, 1.0f, 0.16f + 0.18f * s);
+}
 static int s_opt_sel, s_opt_app = -1; /* s_opt_open: declared with s_dim */
 
 void w_copy(wchar_t *d, int n, const wchar_t *a) {
@@ -1808,6 +1820,7 @@ static void opt_draw(void) {
         s_opt_title->SetString(paf::wstring(titles[s_opt_mode]));
     }
     int n = opt_count();
+    float glow_y = -1000.0f, glow_x = 0.0f;
     int shown = s_opt_mode == OPT_WAVE ? 8 : OPT_VISIBLE; /* Colour: one row per swatch plane */
     if (s_opt_sel < s_opt_top) s_opt_top = s_opt_sel;
     if (s_opt_sel >= s_opt_top + shown) s_opt_top = s_opt_sel - shown + 1;
@@ -1824,8 +1837,15 @@ static void opt_draw(void) {
         if (s_opt_mode == OPT_HIDDEN && n == 0) w_copy(line, 64, L"(none)");
         t->SetString(paf::wstring(line));
         int sel = s_opt_mode != OPT_INFO && r == s_opt_sel;
-        t->SetPos(480.0f - 190.0f + (sel ? 12.0f : 0.0f) + (s_opt_mode == OPT_WAVE ? 44.0f : 0.0f), 140.0f - k * 40.0f, 0.0f);
-        t->SetColor(1.0f, 1.0f, 1.0f, s_opt_mode == OPT_INFO ? (r == 0 ? 1.0f : 0.8f) : sel ? 1.0f : 0.8f); /* PS3: rows at 80% */
+        float rx = 480.0f - 190.0f + (s_opt_mode == OPT_WAVE ? 44.0f : 0.0f), ry = 140.0f - k * 40.0f;
+        t->SetPos(rx, ry, 0.0f); /* fixed X: no shift on focus */
+        t->SetColor(1.0f, 1.0f, 1.0f, s_opt_mode == OPT_INFO ? (r == 0 ? 1.0f : 0.8f) : sel ? 1.0f : 0.65f);
+        if (sel) glow_y = ry, glow_x = rx;
+    }
+    s_opt_glow_y = s_opt_open ? glow_y : -1000.0f;
+    if (s_opt_glow) {
+        if (s_opt_glow_y > -999.0f) s_opt_glow->SetPos(glow_x, glow_y, 0.0f);
+        else s_opt_glow->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     }
     swatch_draw();
 }
@@ -2335,6 +2355,8 @@ static void set_focus_tree(ui::Widget *w, bool on, int depth) {
 #define HASH_HOME_SCROLL 0x9CC405A3u
 /* Widget::m_pos is at 0x28 (x first) */
 static float pos_x(ui::Widget *w) { return *(const float *)((const char *)w + 0x28); }
+/* paf Widget: m_pos (0x28) is followed by m_scale (widget.h), so 0x38 = scale x */
+static float scale_x(ui::Widget *w) { return *(const float *)((const char *)w + 0x38); }
 
 /* Quick Menu (SceShell's impose_plugin) on screen? It opens no page through
  * PageOpen(id); paf keeps every plugin's pages in draw_order, but 3 of them
@@ -2399,15 +2421,19 @@ static void ps_switch_poll(float x0) {
     old = ps;
     uint64_t now = now_us();
     if (edge) {
-        s_ps_switch = !s_ps_switch, moved = 0, home_t = now;
+        /* PS on a LiveArea: SceShell slides back toward home / its card view;
+         * hidden (2) until the strip truly rests at home, never "left home" */
+        if (x0 <= -480.0f) s_ps_switch = 2;
+        else s_ps_switch = !s_ps_switch;
+        moved = 0, home_t = now;
         xs_log("ps: switcher %s (strip x %d)", s_ps_switch ? "on, XMB hidden" : "off", (int)x0);
         return;
     }
     if (!s_ps_switch) return;
-    if (x0 <= -480.0f || !s_home->IsVisible()) {
+    if (s_ps_switch == 1 && (x0 <= -480.0f || !s_home->IsVisible())) {
         s_ps_switch = 0;
         xs_log("ps: switcher off (left home)");
-    } else if (x0 <= -3.0f) {
+    } else if (x0 <= -3.0f || x0 >= 3.0f) {
         moved = 1, home_t = now;
     } else if (moved && now - home_t > 400000) {
         s_ps_switch = 0;
@@ -2424,6 +2450,10 @@ static int on_home_page(void) {
     ps_switch_poll(x0);
     if (s_ps_switch) return 0;
     if (x0 <= -480.0f) return 0; /* scrolled to a LiveArea */
+    /* the card view zooms the pages out: anything but full scale is not home */
+    float sc = scale_x(strip->GetChild(0)), ss = scale_x(strip);
+    /* (only a plausible zoom counts: a misread offset must never hide the XMB for good) */
+    if ((sc > 0.2f && sc < 0.98f) || (ss > 0.2f && ss < 0.98f)) return 0;
     /* SceShell's app switcher (PS on home: glowing Home + fanned cards)
      * keeps page 0 near x 0, so also: pages packed closer than a screen,
      * or page 0 parked left of 0 for 250 ms (home rests at 0). */
@@ -2736,7 +2766,8 @@ static void frame(void *arg) {
         int d = x - last_x;
         if ((d >= 16 || d <= -16) && now_us() - last_t > 250000) {
             int gap = s_strip->GetChildrenNum() > 1 ? (int)(pos_x(s_strip->GetChild(1)) - pos_x(s_strip->GetChild(0))) : 0;
-            xs_log("strip: x %d, gap %d, %d pages, home %d, xmb %d", x, gap, s_strip->GetChildrenNum(), on_home_page(), vis);
+            xs_log("strip: x %d, gap %d, %d pages, scale %d%%/%d%%, home %d, xmb %d", x, gap, s_strip->GetChildrenNum(),
+                   (int)(scale_x(s_strip->GetChild(0)) * 100.0f), (int)(scale_x(s_strip) * 100.0f), on_home_page(), vis);
             last_x = x, last_t = now_us();
         }
     }
@@ -2759,6 +2790,7 @@ static void frame(void *arg) {
     if (s_state_dirty && s_xmb_front && now_us() - s_state_t > STATE_FLUSH_US) save_state();
     update_dim();
     update_clock();
+    opt_glow_pulse();
     uint64_t lt0 = now_us();
     layout_bar();
     layout_items();
@@ -3007,6 +3039,9 @@ static void open_page(void) {
         s_swatch[k] = s_page->FindChild(sid);
     }
     s_swatch_sel = s_page->FindChild("xmb_swatch_sel");
+    s_opt_glow = s_page->FindChild("xmb_opt_glow");
+    if (s_opt_glow) s_opt_glow->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+    xs_log("row glow %s", s_opt_glow ? "found" : "missing (old rco?)");
     s_name_box = (ui::TextBox *)s_page->FindChild("xmb_name_box");
     if (s_name_box) s_name_box->SetColor(1.0f, 1.0f, 1.0f, 0.0f); /* never drawn: the IME shows the text */
     xs_log("name box %s", s_name_box ? "found" : "missing (old rco?)");

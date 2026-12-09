@@ -123,6 +123,9 @@
         <plane style="xmb_style_icon" texture="tex_opt_panel" id="xmb_opt_bg">
           <layout_hint size="420, 544" />
         </plane>
+        <plane style="xmb_style_icon" texture="tex_row_glow" id="xmb_opt_glow">
+          <layout_hint size="360, 44" />
+        </plane>
         <text style="xmb_style_item" id="xmb_opt_title">
           <layout_hint size="340, 44" />
         </text>
@@ -227,6 +230,7 @@
     <texture src="texture/opt_panel.png" type="texture/png" id="tex_opt_panel" />
     <texture src="texture/swatch.png" type="texture/png" id="tex_swatch" />
     <texture src="texture/swatch_sel.png" type="texture/png" id="tex_swatch_sel" />
+    <texture src="texture/row_glow.png" type="texture/png" id="tex_row_glow" />
     <texture src="texture/folder.png" type="texture/png" id="tex_folder" />
   </texturetable>
   <filetable />

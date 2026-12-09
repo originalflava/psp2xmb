@@ -18,6 +18,14 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
   (Black/Original) or the colorway's horizon x0.9 (the previewed one in Colour).
 - Keyboard: hw log said `name box missing` -> RCO not copied, or text_box failed to
   build from style_text; awaiting user.
+- PS from a LiveArea: s_ps_switch = 2 (hidden, not cleared by "left home"), clears
+  only when the strip rests at home 400 ms; on_home_page also returns 0 when strip
+  or page 0 scale (m_scale, Widget+0x38, unverified) is a plausible zoom 0.2..0.98.
+  Strip log line now prints `scale A%/B%`: check it in the card view.
+- Triangle lists: fixed X, unselected .65; RCO xmb_opt_glow (tools/make_rowglow.py)
+  behind the selected row, alpha breathes .16-.34 / 1.6 s (opt_glow_pulse per frame).
+- Build: -Tdata=0x81100000 (vita-elf-create overlap). Untested on hw: if the plugin
+  fails to load, this is the first suspect.
 ## Icons
 - Circle crop restored (106452b^), cache _round64b (old files reused), one
   square box 97/41, no IHDR reads. ICON_CACHE 10, 1 load/frame, none while
