@@ -8,6 +8,10 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
   on-screen keyboard in the side panel (0291d8a). Log `folder N: keyboard open`/`named`.
 - Rescan on home return when ux0:app folder count changes (rescan_if_installed);
   homebrew titles with iptv/video/player/... default to Video, music words to Music.
+- p15: keyboard works (user). Title bloom = RCO xmb_item_glow (shadow 12, white) under
+  the selected title; unknown if paf shadow 0xC is a centred blur or an offset: check
+  photo. PS3 Black sun_color 0. User wants a PS3-vs-ours aesthetic comparison: asked
+  for a Vita screenshot of the same view.
 - HW p14: sounds work (user), icons back, touch mask on, idle dim fired, Move to had
   no log line -> now logged (`move: ...`). Vita IPTV wanted in Video.
 - Icons: raw cache <id>_r64.raw (XR01 + RGBA), new Surface + Copy; ICON_CACHE 8.
