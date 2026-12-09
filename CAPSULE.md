@@ -11,6 +11,11 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 - Look: title glow REMOVED (user: bloom bar = ugly rectangle; shadow copy invisible).
   Don't retry a title glow without asking. Alphas: cats 50%/.92,
   rows 55% even then fade, icons x0.92. Needs new RCO.
+- p19: strip children = content (scroll_view_parent) + 2 arrow plane_buttons (x +-450);
+  X now presses the biggest visible button in the content (untested). Delete: promoter
+  load/init OK, DeletePkg 0x80103A07 -> state/result polled. ROMs toggle (row 15, `roms`),
+  system 3 apps, RETROVITA param/param2. PS3 Black still 'blue black': not wave params
+  (all black) - need a screenshot.
 - p18: LiveArea strip pages are plane_buttons (EB5C6F62 visible); X on Sony apps =
   DoButtonEvent(CB_BTN_DECIDE) on it (untested). Delete got 0x80103A07: steps now logged.
   Haze not the wave sun/fog: `hp` probe dumps home layers. Arrange categories: s_cat_rank,
