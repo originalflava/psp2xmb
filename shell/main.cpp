@@ -2358,6 +2358,24 @@ static void frame(void *arg) {
         xs_log("status bar input %s", owned ? "off" : "on");
     }
     s_input_owned = owned;
+    /* SceShell's home strip (home page + LiveArea cards) scrolls on a touch
+     * drag too: a swipe left on the XMB slid onto the running app's
+     * LiveArea. While the XMB owns input the strip takes no touch, so a
+     * swipe only browses categories. PS still goes to the LiveArea (that is
+     * SceShell scrolling the strip itself, not touch); once the XMB hides,
+     * the strip gets touch back for the LiveArea cards. A strip SceShell
+     * rebuilt (s_strip reset on page close) is switched off again. */
+    {
+        static ui::Widget *strip_off;
+        if (owned && s_strip && strip_off != s_strip) {
+            s_strip->SetActivate(false);
+            strip_off = s_strip;
+            xs_log("home strip touch off");
+        } else if (!owned && strip_off) {
+            if (strip_off == s_strip) s_strip->SetActivate(true), xs_log("home strip touch on");
+            strip_off = NULL; /* a strip from a closed page is never touched */
+        }
+    }
     statusbar_fade(owned);
     static int dumped;
     if (owned && !dumped && s_statusbar) {
