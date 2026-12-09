@@ -2030,8 +2030,25 @@ static int uninst_thread(SceSize, void *) {
     xs_log("delete %s: init 0x%08X", s_uninst_id, ri);
     r = ri;
     if (ri >= 0) {
+        int ex = -1, rc = scePromoterUtilityCheckExist(s_uninst_id, &ex);
+        xs_log("delete %s: check exist 0x%08X (%d)", s_uninst_id, rc, ex);
         r = scePromoterUtilityDeletePkg(s_uninst_id);
         xs_log("delete %s: delete 0x%08X", s_uninst_id, r);
+        /* p18: 0x80103A07 at once; the call may be asynchronous: its state
+         * and result, polled for up to 20 s */
+        int st = 0, res = 0;
+        for (int k = 0; k < 100; k++) {
+            if (scePromoterUtilityGetState(&st) < 0 || !st) break;
+            sceKernelDelayThread(200 * 1000);
+        }
+        int rr = scePromoterUtilityGetResult(&res);
+        xs_log("delete %s: state %d, result 0x%08X (0x%08X)", s_uninst_id, st, res, rr);
+        if (r < 0 && rr >= 0 && res == 0 && !st) {
+            int ex2 = -1;
+            scePromoterUtilityCheckExist(s_uninst_id, &ex2);
+            if (ex2 != ex) r = 0; /* gone after all */
+            xs_log("delete %s: exists now %d", s_uninst_id, ex2);
+        }
         scePromoterUtilityExit();
     }
     if (loaded) sceSysmoduleUnloadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL);
