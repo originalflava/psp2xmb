@@ -335,10 +335,15 @@ static uint8_t s_folder_id[MAX_APPS];
 static uint8_t s_folder_cat[MAX_FOLDERS];
 static char s_folder_name[MAX_FOLDERS][FOLDER_NAME]; /* "" = slot unused */
 
-static int folder_exists(int id) { return id >= 1 && id <= MAX_FOLDERS && s_folder_name[id - 1][0]; }
+#define FOLDER_CFG (MAX_FOLDERS + 1) /* XMB Settings, open in place */
+static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= MAX_FOLDERS && s_folder_name[id - 1][0]); }
 
 /* list entries >= MAX_APPS are folders: ENTRY_FOLDER(id) */
 #define ENTRY_FOLDER(id) (MAX_APPS + (id))
+/* Step 7: XMB Settings opens in place like a folder; its rows are entries */
+#define ENTRY_CFG(r) (MAX_APPS + 64 + (r))
+#define CFG_ROWS 9 /* Start in, Wave, 6 categories, Hidden apps */
+static int s_cfg_dirty; /* a setting changed: rebind the rows' text */
 static int s_open_folder;      /* folder shown instead of the category list, 0 = none */
 static int s_folder_ret;       /* category list position to return to */
 static short *s_flist;         /* the open folder's apps (heap, like s_list) */
@@ -688,6 +693,10 @@ static void rebuild_flist(void) {
     if (!s_open_folder) return;
     if (!s_flist) s_flist = (short *)sce_paf_malloc(sizeof(short) * MAX_APPS);
     if (!s_flist) return;
+    if (s_open_folder == FOLDER_CFG) {
+        for (int r = 0; r < CFG_ROWS; r++) s_flist[s_flist_n++] = (short)ENTRY_CFG(r);
+        return;
+    }
     for (int i = 0; i < s_app_count; i++) {
         if (s_folder_id[i] != s_open_folder || s_apps[i].hidden) continue;
         int j = s_flist_n++;
@@ -778,8 +787,13 @@ static int cur_app(int pos) {
 }
 static int cur_folder(int pos) { /* folder id at pos, or 0 */
     int e = cur_entry(pos);
-    return e >= MAX_APPS ? e - MAX_APPS : 0;
+    return e >= MAX_APPS && e < ENTRY_CFG(0) ? e - MAX_APPS : 0;
 }
+static int cur_cfg(int pos) { /* XMB Settings row at pos, or -1 */
+    int e = cur_entry(pos);
+    return e >= ENTRY_CFG(0) ? e - ENTRY_CFG(0) : -1;
+}
+static void cfg_line(int r, wchar_t *line);
 
 /* Retail games' own sce_sys files are encrypted: LiveArea's plain copy in
  * ur0:appmeta comes first (as VitaXMB does), then the app's own folder. */
@@ -976,8 +990,9 @@ static void layout_items(void) {
         drawn = -1.0f;
     }
     static int seen_lists = -1;
-    if (seen_lists != s_lists_gen) {
+    if (seen_lists != s_lists_gen || s_cfg_dirty) {
         seen_lists = s_lists_gen;
+        s_cfg_dirty = 0;
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
         drawn = -1.0f;
     }
@@ -1026,7 +1041,17 @@ static void layout_items(void) {
             continue;
         }
         if (bound[k] != i) {
-            if (i >= MAX_APPS) { /* a folder: its name, the shared RCO folder texture */
+            if (i >= ENTRY_CFG(0)) { /* an XMB Settings row: its text, the category's icon */
+                s_row_ar[k] = 1.0f;
+                wchar_t w[64];
+                cfg_line(i - ENTRY_CFG(0), w);
+                if (t) t->SetString(paf::wstring(w));
+                if (ic && s_cat[s_selected]) {
+                    intrusive_ptr<graph::Surface> c;
+                    s_cat[s_selected]->GetTexture(c);
+                    if (c.get()) ic->SetTexture(c);
+                }
+            } else if (i >= MAX_APPS) { /* a folder: its name, the shared RCO folder texture */
                 s_row_ar[k] = 1.0f;
                 wchar_t w[FOLDER_NAME];
                 const char *n = s_folder_name[i - MAX_APPS - 1];
@@ -1128,11 +1153,11 @@ static int try_uri(const char *uri) {
 
 /* direct: start the app. Otherwise open its LiveArea, as tapping a bubble
  * does (picture, Start, trophies, update), and the app starts from there. */
-static void cfg_open(void);
+static void cfg_inplace_open(void);
 static void launch_app(int app, int direct) {
     if (app < 0) return;
     if (s_apps[app].system == 2) {
-        cfg_open();
+        cfg_inplace_open();
         return;
     }
     if (!app_runnable(app)) {
@@ -1337,6 +1362,18 @@ static void folder_open(int id) {
     xs_log("folder %d open (%d apps)", id, s_flist_n);
 }
 
+static void cfg_inplace_open(void) {
+    if (s_open_folder) return;
+    s_folder_ret = s_item;
+    s_open_folder = FOLDER_CFG;
+    rebuild_flist();
+    s_item = 0;
+    anim_snap(&s_item_anim, 0.0f);
+    anim_go(&s_fold_anim, 1.0f, FOLD_ANIM_MS);
+    if (s_crumb) s_crumb->SetString(paf::wstring(L"XMB Settings"));
+    xs_log("xmb settings: open in place (%d rows)", s_flist_n);
+}
+
 static void folder_close(void) {
     if (!s_open_folder) return;
     int id = s_open_folder;
@@ -1352,7 +1389,13 @@ static void folder_close(void) {
 }
 
 static int s_la_app = -1; /* app whose LiveArea the XMB opened */
+static void cfg_activate(int r);
 static void launch_selected(void) {
+    int c = cur_cfg(s_item);
+    if (c >= 0) {
+        cfg_activate(c);
+        return;
+    }
     int f = cur_folder(s_item);
     if (f) {
         folder_open(f);
@@ -1534,7 +1577,7 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
 /* ---------- the side panel: Options (Triangle) and XMB Settings ----------
  * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
-enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER };
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE };
 /* OPT_MENU rows depend on what Triangle was pressed on */
 enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
@@ -1579,7 +1622,8 @@ extern "C" int wave_preset_count(void);
 extern "C" const char *wave_preset_key(int i);
 extern "C" const char *wave_preset_name(int i);
 extern "C" int wave_preset_stock(int i);
-static int s_wave_preset;
+extern "C" void wave_preset_rgb(int i, float *rgb);
+static int s_wave_preset = 1; /* Silver; 0 = Original (Sony) */
 static void save_settings(void) {
     char b[128];
     int n = 0;
@@ -1626,7 +1670,6 @@ static int hidden_app(int k) { /* k-th hidden app */
 
 /* the XMB Settings rows: categories that can be hidden, then the hidden apps */
 static const int k_cfg_cats[6] = {1, 2, 3, 5, 6, 7};
-#define CFG_ROWS 9 /* Start in, Wave, 6 categories, Hidden apps */
 
 static int opt_count(void) {
     switch (s_opt_mode) {
@@ -1639,8 +1682,28 @@ static int opt_count(void) {
     case OPT_MOVE: return NCAT;
     case OPT_CFG: return CFG_ROWS;
     case OPT_HIDDEN: return hidden_count();
+    case OPT_WAVE: return wave_preset_count();
     }
     return 0;
+}
+
+static void cfg_line(int r, wchar_t *line) {
+    line[0] = 0;
+    if (r == 0) {
+        w_copy(line, 64, L"Start in:  ");
+        w_cat_ascii(line, 64, s_start_last ? "Last used" : "Game");
+    } else if (r == 1) {
+        w_copy(line, 64, L"Wave:  ");
+        w_cat_ascii(line, 64, wave_preset_name(s_wave_preset));
+    } else if (r < 8) {
+        int c = k_cfg_cats[r - 2];
+        w_copy(line, 64, k_cat_names[c]);
+        w_cat_ascii(line, 64, s_cat_hidden[c] ? ":  Hidden" : ":  Shown");
+    } else {
+        char b[32];
+        sceClibSnprintf(b, sizeof b, "Hidden apps (%d)", hidden_count());
+        w_copy(line, 64, L""), w_cat_ascii(line, 64, b);
+    }
 }
 
 static void opt_line(int r, wchar_t *line) {
@@ -1671,23 +1734,8 @@ static void opt_line(int r, wchar_t *line) {
         w_copy(line, 64, k_cat_names[r]);
         if (a && a->cat == r) w_cat_ascii(line, 64, "  *");
         break;
-    case OPT_CFG:
-        if (r == 0) {
-            w_copy(line, 64, L"Start in:  ");
-            w_cat_ascii(line, 64, s_start_last ? "Last used" : "Game");
-        } else if (r == 1) {
-            w_copy(line, 64, L"Wave:  ");
-            w_cat_ascii(line, 64, wave_preset_name(s_wave_preset));
-        } else if (r < 8) {
-            int c = k_cfg_cats[r - 2];
-            w_copy(line, 64, k_cat_names[c]);
-            w_cat_ascii(line, 64, s_cat_hidden[c] ? ":  Hidden" : ":  Shown");
-        } else {
-            char b[32];
-            sceClibSnprintf(b, sizeof b, "Hidden apps (%d)", hidden_count());
-            w_copy(line, 64, L""), w_cat_ascii(line, 64, b);
-        }
-        break;
+    case OPT_CFG: cfg_line(r, line); break;
+    case OPT_WAVE: w_copy(line, 64, L""), w_cat_ascii(line, 64, wave_preset_name(r)); break;
     case OPT_HIDDEN: {
         int app = hidden_app(r);
         if (app >= 0) w_copy(line, 64, s_apps[app].title);
@@ -1697,6 +1745,7 @@ static void opt_line(int r, wchar_t *line) {
 }
 
 #define OPT_VISIBLE OPT_ROWS
+static void swatch_draw(void);
 static void opt_draw(void) {
     float a = s_opt_open ? 1.0f : 0.0f;
     if (s_opt_bg) {
@@ -1704,7 +1753,7 @@ static void opt_draw(void) {
         s_opt_bg->SetColor(1.0f, 1.0f, 1.0f, a); /* the texture carries the panel's own alpha */
     }
     if (s_opt_title) {
-        static const wchar_t *const titles[6] = {L"Options", L"Information", L"Move to", L"XMB Settings", L"Hidden apps", L"Move to Folder"};
+        static const wchar_t *const titles[7] = {L"Options", L"Information", L"Move to", L"XMB Settings", L"Hidden apps", L"Move to Folder", L"Colour"};
         s_opt_title->SetPos(480.0f - 190.0f, 200.0f, 0.0f);
         s_opt_title->SetColor(1.0f, 1.0f, 1.0f, a); /* header: pure white, a little larger */
         s_opt_title->SetScale(1.15f, 1.15f, 1.0f);
@@ -1726,9 +1775,31 @@ static void opt_draw(void) {
         if (s_opt_mode == OPT_HIDDEN && n == 0) w_copy(line, 64, L"(none)");
         t->SetString(paf::wstring(line));
         int sel = s_opt_mode != OPT_INFO && r == s_opt_sel;
-        t->SetPos(480.0f - 190.0f + (sel ? 12.0f : 0.0f), 140.0f - k * 40.0f, 0.0f);
+        t->SetPos(480.0f - 190.0f + (sel ? 12.0f : 0.0f) + (s_opt_mode == OPT_WAVE ? 44.0f : 0.0f), 140.0f - k * 40.0f, 0.0f);
         t->SetColor(1.0f, 1.0f, 1.0f, s_opt_mode == OPT_INFO ? (r == 0 ? 1.0f : 0.8f) : sel ? 1.0f : 0.8f); /* PS3: rows at 80% */
     }
+    swatch_draw();
+}
+
+/* XMB Settings > Wave: PS3 'Colour' swatches, stacked by the rows */
+static ui::Widget *s_swatch[8], *s_swatch_sel;
+static void swatch_draw(void) {
+    int on = s_opt_open && s_opt_mode == OPT_WAVE;
+    for (int k = 0; k < 8; k++) {
+        if (!s_swatch[k]) continue;
+        int r = s_opt_top + k;
+        if (!on || r >= wave_preset_count()) {
+            s_swatch[k]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+            continue;
+        }
+        float c[3];
+        wave_preset_rgb(r, c);
+        float y = 140.0f - k * 40.0f;
+        s_swatch[k]->SetPos(480.0f - 345.0f, y, 0.0f);
+        s_swatch[k]->SetColor(c[0], c[1], c[2], 1.0f);
+        if (s_swatch_sel && r == s_opt_sel) s_swatch_sel->SetPos(480.0f - 345.0f, y, 0.0f);
+    }
+    if (s_swatch_sel) s_swatch_sel->SetColor(1.0f, 1.0f, 1.0f, on ? 1.0f : 0.0f);
 }
 
 static void opt_set_mode(int m) {
@@ -1756,6 +1827,35 @@ static void cfg_open(void) {
 static void opt_close(void) {
     s_opt_open = 0;
     opt_draw();
+}
+
+/* moving in the Colour panel previews the colorway (not Original: Sony's
+ * values come back only with a restart) */
+static void wave_preview(void) {
+    if (s_opt_mode == OPT_WAVE && !wave_preset_stock(s_opt_sel)) wave_apply(s_opt_sel, 0.4f);
+}
+
+/* X on an in-place XMB Settings row */
+static void cfg_activate(int r) {
+    if (r == 0) {
+        s_start_last = !s_start_last;
+        save_settings();
+    } else if (r == 1) { /* the Colour panel: swatches, live preview */
+        s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
+        opt_set_mode(OPT_WAVE);
+        s_opt_sel = s_wave_preset;
+        opt_draw();
+        xs_log("xmb settings: colour panel (%s)", wave_preset_key(s_wave_preset));
+    } else if (r < 8) {
+        int c = k_cfg_cats[r - 2];
+        s_cat_hidden[c] = !s_cat_hidden[c];
+        save_settings();
+        s_layout_gen++; /* the bar closes up / opens */
+    } else {
+        s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
+        opt_set_mode(OPT_HIDDEN);
+    }
+    s_cfg_dirty = 1;
 }
 
 /* after a change to the lists: keep the cursor in range */
@@ -1868,6 +1968,13 @@ static void opt_apply(void) {
             opt_set_mode(OPT_HIDDEN);
         }
         return;
+    case OPT_WAVE: /* keep the previewed colorway */
+        s_wave_preset = r;
+        save_settings();
+        xs_log("settings: wave %s", wave_preset_key(r));
+        s_cfg_dirty = 1;
+        opt_close();
+        return;
     case OPT_HIDDEN: {
         int h = hidden_app(r);
         if (h >= 0) {
@@ -1891,10 +1998,9 @@ static void opt_back(void) {
         opt_set_mode(OPT_MENU);
         s_opt_sel = m;
         opt_draw();
-    } else if (s_opt_mode == OPT_HIDDEN) {
-        opt_set_mode(OPT_CFG);
-        s_opt_sel = 7;
-        opt_draw();
+    } else if (s_opt_mode == OPT_WAVE) { /* back: the saved colorway again */
+        wave_apply(s_wave_preset, 0.4f);
+        opt_close();
     } else {
         opt_close();
     }
@@ -2048,9 +2154,9 @@ static void handle_input(void) {
     if (s_opt_open) {
         if (pressed & s_btn_ok) opt_apply();
         else if (pressed & s_btn_back) opt_back();
-        else if (pressed & SCE_CTRL_TRIANGLE) opt_close();
-        else if (pressed & SCE_CTRL_UP && s_opt_sel > 0) s_opt_sel--, opt_draw();
-        else if (pressed & SCE_CTRL_DOWN && s_opt_sel < opt_count() - 1) s_opt_sel++, opt_draw();
+        else if (pressed & SCE_CTRL_TRIANGLE) s_opt_mode == OPT_WAVE ? opt_back() : opt_close();
+        else if (pressed & SCE_CTRL_UP && s_opt_sel > 0) s_opt_sel--, opt_draw(), wave_preview();
+        else if (pressed & SCE_CTRL_DOWN && s_opt_sel < opt_count() - 1) s_opt_sel++, opt_draw(), wave_preview();
         return;
     }
     if (pressed & SCE_CTRL_TRIANGLE) {
@@ -2818,6 +2924,13 @@ static void open_page(void) {
     opt_draw(); /* hidden */
     s_bg = s_page->FindChild("xmb_bg");
     s_glow = s_page->FindChild("xmb_focus_glow");
+    for (int k = 0; k < 8; k++) {
+        char sid[24];
+        sceClibSnprintf(sid, sizeof sid, "xmb_swatch_%d", k);
+        s_swatch[k] = s_page->FindChild(sid);
+    }
+    s_swatch_sel = s_page->FindChild("xmb_swatch_sel");
+    xs_log("colour swatches %s", s_swatch[0] && s_swatch_sel ? "found" : "missing (old rco?)");
     xs_log("focus glow %s", s_glow ? "found" : "missing (old rco?)");
     s_dim_plane = s_page->FindChild("xmb_dim");
     s_crumb = (ui::Text *)s_page->FindChild("xmb_crumb");

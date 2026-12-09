@@ -156,6 +156,34 @@
         <text style="xmb_style_item" id="xmb_opt_9">
           <layout_hint size="340, 44" />
         </text>
+        <!-- XMB Settings > Wave: PS3 'Colour' swatches (tools/make_swatch.py) -->
+        <plane style="xmb_style_icon" texture="tex_swatch" id="xmb_swatch_0">
+          <layout_hint size="28, 28" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_swatch" id="xmb_swatch_1">
+          <layout_hint size="28, 28" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_swatch" id="xmb_swatch_2">
+          <layout_hint size="28, 28" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_swatch" id="xmb_swatch_3">
+          <layout_hint size="28, 28" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_swatch" id="xmb_swatch_4">
+          <layout_hint size="28, 28" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_swatch" id="xmb_swatch_5">
+          <layout_hint size="28, 28" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_swatch" id="xmb_swatch_6">
+          <layout_hint size="28, 28" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_swatch" id="xmb_swatch_7">
+          <layout_hint size="28, 28" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_swatch_sel" id="xmb_swatch_sel">
+          <layout_hint size="42, 42" />
+        </plane>
       </plane>
     </page>
   </pagetable>
@@ -194,6 +222,8 @@
     <texture src="texture/cat_emulators.png" type="texture/png" id="tex_cat_emulators" />
     <texture src="texture/focus_glow.png" type="texture/png" id="tex_focus_glow" />
     <texture src="texture/opt_panel.png" type="texture/png" id="tex_opt_panel" />
+    <texture src="texture/swatch.png" type="texture/png" id="tex_swatch" />
+    <texture src="texture/swatch_sel.png" type="texture/png" id="tex_swatch_sel" />
     <texture src="texture/folder.png" type="texture/png" id="tex_folder" />
   </texturetable>
   <filetable />

@@ -197,6 +197,7 @@ struct Tint {
     float light[3];         /* highlight / sheen */
 };
 static const Tint k_tints[] = {
+    {"stock", "Original", {0}, {0}, {0.35f, 0.55f, 0.95f}, {0}}, /* Sony's wave; edge = swatch only */
     {"silver", "Silver", {0.00f, 0.00f, 0.00f}, {0.16f, 0.16f, 0.16f}, {0.90f, 0.90f, 0.90f}, {0.75f, 0.75f, 0.75f}},
     {"pearl", "Pearl", {0.09f, 0.09f, 0.09f}, {0.32f, 0.32f, 0.32f}, {1.00f, 1.00f, 1.00f}, {0.90f, 0.90f, 0.90f}},
     {"gold", "Gold", {0.00f, 0.00f, 0.00f}, {0.16f, 0.12f, 0.04f}, {0.98f, 0.82f, 0.45f}, {0.85f, 0.70f, 0.40f}},
@@ -204,7 +205,6 @@ static const Tint k_tints[] = {
     {"emerald", "Emerald", {0.00f, 0.00f, 0.00f}, {0.02f, 0.15f, 0.07f}, {0.55f, 0.95f, 0.65f}, {0.45f, 0.85f, 0.55f}},
     {"violet", "Violet", {0.00f, 0.00f, 0.00f}, {0.11f, 0.04f, 0.19f}, {0.78f, 0.62f, 0.98f}, {0.65f, 0.50f, 0.90f}},
     {"ocean", "Ocean", {0.00f, 0.00f, 0.00f}, {0.02f, 0.07f, 0.19f}, {0.55f, 0.78f, 1.00f}, {0.45f, 0.65f, 0.95f}},
-    {"stock", "Stock (after restart)", {0}, {0}, {0}, {0}},
 };
 #define NPRESETS (int)(sizeof k_tints / sizeof k_tints[0])
 #define STOCK(p) (k_tints[p].key[0] == 's' && k_tints[p].key[1] == 't')
@@ -232,6 +232,9 @@ static void fill_tint(WaveParam *w, const Tint *t) {
 extern "C" int wave_preset_count(void) { return NPRESETS; }
 extern "C" const char *wave_preset_key(int i) { return i >= 0 && i < NPRESETS ? k_tints[i].key : ""; }
 extern "C" const char *wave_preset_name(int i) { return i >= 0 && i < NPRESETS ? k_tints[i].name : ""; }
+extern "C" void wave_preset_rgb(int i, float *rgb) { /* the swatch colour */
+    for (int c = 0; c < 3; c++) rgb[c] = i >= 0 && i < NPRESETS ? k_tints[i].edge[c] : 1.0f;
+}
 extern "C" int wave_preset_stock(int i) { return i < 0 || i >= NPRESETS || STOCK(i); }
 
 /* ---------- ScePaf internals (psp2wpp's CEX offsets) ---------- */
