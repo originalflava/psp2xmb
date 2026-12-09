@@ -2809,8 +2809,31 @@ static void ps_switch_poll(float x0) {
     unsigned ps = pad.buttons & 0x00010000u, edge = ps & ~old;
     old = ps;
     uint64_t now = now_us();
+    /* closing the switcher on its Home card (X, O or a tap) leaves the strip
+     * at x 0 without a PS press: remember the pick, check where the strip is */
+    static unsigned old_pick;
+    static uint64_t pick_t;
+    static int touching, tx0, ty0, tmoved;
+    unsigned pick = pad.buttons & (SCE_CTRL_CROSS | SCE_CTRL_CIRCLE);
+    int tapped = 0;
+    {
+        SceTouchData td;
+        sce_paf_memset(&td, 0, sizeof td);
+        sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1);
+        if (td.reportNum > 0) {
+            int x = td.report[0].x, y = td.report[0].y;
+            if (!touching) tx0 = x, ty0 = y, tmoved = 0;
+            else if ((x - tx0) * (x - tx0) + (y - ty0) * (y - ty0) > 40 * 40) tmoved = 1; /* a swipe through the cards */
+            touching = 1;
+        } else {
+            tapped = touching && !tmoved;
+            touching = 0;
+        }
+    }
+    if (s_ps_switch && ((pick & ~old_pick) || tapped)) pick_t = now;
+    old_pick = pick;
     if (edge) {
-        s_ps_switch = !s_ps_switch, moved = 0, home_t = now;
+        s_ps_switch = !s_ps_switch, moved = 0, home_t = now, pick_t = 0;
         xs_log("ps: switcher %s (strip x %d)", s_ps_switch ? "on, XMB hidden" : "off", (int)x0);
         return;
     }
@@ -2823,6 +2846,10 @@ static void ps_switch_poll(float x0) {
     } else if (moved && now - home_t > 400000) {
         s_ps_switch = 0;
         xs_log("ps: switcher off (back home)");
+    } else if (pick_t && now - pick_t > 700000) {
+        /* a card was picked 0.7 s ago and the strip is still home: the Home card */
+        s_ps_switch = 0, pick_t = 0;
+        xs_log("ps: switcher off (Home card picked)");
     }
 }
 
