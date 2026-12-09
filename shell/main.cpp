@@ -2569,6 +2569,18 @@ static void frame(void *arg) {
     static int vis_frames, armed;
     int qm = quick_menu_open();
     int vis = home_shown && !s_overlays && !qm;
+    { /* Step 8 (try): PS3-style coldboot - the XMB fades in over the wave the
+       * first time it shows after boot (eased, 1.4 s) */
+        static int intro_done;
+        static uint64_t intro_t;
+        if (vis && !intro_done && s_page) {
+            uint64_t n = now_us();
+            if (!intro_t) intro_t = n;
+            float q = (float)(n - intro_t) / 1400000.0f;
+            if (q >= 1.0f) q = 1.0f, intro_done = 1, xs_log("coldboot intro: done");
+            s_page->SetMetaAlpha(q * q * (3.0f - 2.0f * q));
+        }
+    }
     /* a LiveArea up on the home scene (not over an app or the Quick Menu) */
     livearea_input(s_home->IsVisible() && !on_home_page() && !s_overlays && !qm);
     /* a launch that never left home (failed): show the XMB again */
