@@ -1560,7 +1560,8 @@ static void layout_bar(void) {
         /* PS3 (user's screenshot): the selected category nearly solid, every
          * other one see-through grey, the far ones fading out */
         float alpha = d <= 1.0f ? 0.5f + 0.42f * f : d <= 3.0f ? 0.5f : d <= 4.0f ? 0.5f - 0.25f * (d - 3.0f) : 0.25f;
-        if (i != s_selected) alpha *= (1.0f - DIM_FADE * s_dim) * (1.0f - fa);
+        /* in a folder / XMB Settings the bar stays, faded (PS3: ~25%) */
+        if (i != s_selected) alpha *= (1.0f - DIM_FADE * s_dim) * (1.0f - 0.5f * fa);
         float fx = 0.0f; /* in a folder: the category steps 128 px left, 0.83x */
         if (i == s_selected) fx = -128.0f * fa, scale *= 1.0f - 0.17f * fa;
         s_cat[i]->SetPos(SEL_X + (vi - s_scroll) * STEP_X + fx, y, 0.0f);
@@ -1568,10 +1569,11 @@ static void layout_bar(void) {
         s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, alpha);
     }
     if (s_label) s_label->SetPos(snapf(SEL_X), snapf(CAT_LABEL_Y), 0.0f), s_label->SetColor(1.0f, 1.0f, 1.0f, 1.0f - fa);
-    /* breadcrumb: the open folder at screen (158, 258), "<" at x 215 */
-    if (s_crumb_icon) s_crumb_icon->SetPos(158.0f - 480.0f, 272.0f - 258.0f, 0.0f), s_crumb_icon->SetColor(1.0f, 1.0f, 1.0f, fa);
-    if (s_crumb) s_crumb->SetPos(158.0f - 480.0f, 272.0f - 258.0f - 44.0f, 0.0f), s_crumb->SetColor(1.0f, 1.0f, 1.0f, fa);
-    if (s_chevron) s_chevron->SetPos(215.0f - 480.0f, 272.0f - 258.0f, 0.0f), s_chevron->SetColor(1.0f, 1.0f, 1.0f, 0.8f * fa);
+    /* breadcrumb: the open folder at screen x 158, "<" at x 215, both on the
+     * selected row of the list (PS3: parent, arrow and focused child on one line) */
+    if (s_crumb_icon) s_crumb_icon->SetPos(158.0f - 480.0f, ITEM_SEL_Y, 0.0f), s_crumb_icon->SetColor(1.0f, 1.0f, 1.0f, fa);
+    if (s_crumb) s_crumb->SetPos(158.0f - 480.0f, ITEM_SEL_Y - 44.0f, 0.0f), s_crumb->SetColor(1.0f, 1.0f, 1.0f, fa);
+    if (s_chevron) s_chevron->SetPos(215.0f - 480.0f, ITEM_SEL_Y, 0.0f), s_chevron->SetColor(1.0f, 1.0f, 1.0f, 0.8f * fa);
 }
 
 /* ---------- PS3-style background: the selected game's pic0 ---------- */
