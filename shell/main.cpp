@@ -2162,7 +2162,21 @@ static int on_home_page(void) {
     if (!s_strip) s_strip = find_hash(s_home, HASH_HOME_SCROLL, 0);
     ui::Widget *strip = s_strip;
     if (!strip || strip->GetChildrenNum() < 1) return 1;
-    return pos_x(strip->GetChild(0)) > -480.0f;
+    float x0 = pos_x(strip->GetChild(0));
+    if (x0 <= -480.0f) return 0; /* scrolled to a LiveArea */
+    /* SceShell's app switcher (PS on home: glowing Home + fanned cards)
+     * keeps page 0 near x 0, so also: pages packed closer than a screen,
+     * or page 0 parked left of 0 for 250 ms (home rests at 0). */
+    if (strip->GetChildrenNum() > 1) {
+        float gap = pos_x(strip->GetChild(1)) - x0;
+        if (gap > 0.0f && gap < 600.0f) return 0;
+    }
+    static float last = 0.0f;
+    static uint64_t since;
+    uint64_t now = now_us();
+    if (x0 != last) last = x0, since = now;
+    if (x0 <= -3.0f && now - since > 250000) return 0;
+    return 1;
 }
 
 /* Back on a LiveArea: SceShell's strip scrolls to its first page (home) */
@@ -2403,7 +2417,8 @@ static void frame(void *arg) {
         int x = (int)pos_x(s_strip->GetChild(0));
         int d = x - last_x;
         if ((d >= 16 || d <= -16) && now_us() - last_t > 250000) {
-            xs_log("strip: x %d, %d pages, home %d, xmb %d", x, s_strip->GetChildrenNum(), on_home_page(), vis);
+            int gap = s_strip->GetChildrenNum() > 1 ? (int)(pos_x(s_strip->GetChild(1)) - pos_x(s_strip->GetChild(0))) : 0;
+            xs_log("strip: x %d, gap %d, %d pages, home %d, xmb %d", x, gap, s_strip->GetChildrenNum(), on_home_page(), vis);
             last_x = x, last_t = now_us();
         }
     }
@@ -2492,6 +2507,34 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
  * halves the image (backgrounds: 960x544 -> 480x272, stretched back). */
 /* Converts path into CACHE_DIR/cache_name (decode, shrink, re-encode).
  * Runs on the cache thread only. 1 = cache file ready, 0 = impossible. */
+/* Icon shape, decided per icon (user, 2026-12-09): the Vita draws every
+ * icon0 in a round bubble, so one fixed crop is wrong for some of them.
+ *  - transparent corners (Taiko, VitaGrafix): kept as drawn
+ *  - 4 corners one flat colour, art at the edge midpoints (Email: a circle
+ *    on black): circle crop
+ *  - anything else (PS1 covers, NFS U2): kept square/rectangular
+ * Returns 1 when the circle crop applies. */
+static int s_icons_kept, s_icons_circle;
+static int px_near(const uint8_t *a, const uint8_t *b, int tol) {
+    for (int i = 0; i < 3; i++) {
+        int d = (int)a[i] - (int)b[i];
+        if (d > tol || d < -tol) return 0;
+    }
+    return 1;
+}
+static int wants_circle(const uint8_t *px, int w, int h) {
+    const uint8_t *c[4] = {px, px + (w - 1) * 4, px + ((h - 1) * w) * 4, px + ((h - 1) * w + w - 1) * 4};
+    for (int i = 0; i < 4; i++)
+        if (c[i][3] < 200) return 0; /* transparent corner: the art has its own shape */
+    for (int i = 1; i < 4; i++)
+        if (!px_near(c[0], c[i], 24)) return 0; /* corners differ: full-bleed art */
+    const uint8_t *m[4] = {px + (1 * w + w / 2) * 4, px + ((h - 2) * w + w / 2) * 4, px + ((h / 2) * w + 1) * 4,
+                           px + ((h / 2) * w + w - 2) * 4};
+    int art = 0;
+    for (int i = 0; i < 4; i++) art += !px_near(c[0], m[i], 48);
+    return art >= 3; /* letterbox bars (2 midpoints flat) stay rectangular */
+}
+
 /* the bubbles' round crop, with a 1.5 px soft edge */
 static void round_mask(uint8_t *px, int w, int h) {
     float cx = (w - 1) * 0.5f, cy = (h - 1) * 0.5f, r = (w < h ? w : h) * 0.5f;
@@ -2536,7 +2579,10 @@ static int convert_to_cache(const char *path, const char *cache_name, int shrink
         xs_log("png %s: cannot decode", path);
         return 0;
     }
-    if (s_convert_round) round_mask(px, w, h);
+    if (s_convert_round) {
+        if (wants_circle(px, w, h)) round_mask(px, w, h), s_icons_circle++;
+        else s_icons_kept++;
+    }
     int r = png_write_rgba(cache, px, w, h);
     sce_paf_free(px);
     return r == 0;
@@ -2552,7 +2598,7 @@ static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
 
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
-static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_round64b.png" /* b: box-averaged shrink */, s_apps[app].id); }
+static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_auto64.png" /* shape per icon (wants_circle), box-averaged shrink */, s_apps[app].id); }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
 static int cache_thread(SceSize, void *) {
@@ -2582,7 +2628,7 @@ static int cache_thread(SceSize, void *) {
             sceKernelDelayThread(2000); /* stay out of the UI's way */
         }
     s_cache_done = 1;
-    xs_log("cache thread: %d files checked", made);
+    xs_log("cache thread: %d files checked (new icons: %d kept as drawn, %d circle-cropped)", made, s_icons_kept, s_icons_circle);
     return sceKernelExitDeleteThread(0);
 }
 
