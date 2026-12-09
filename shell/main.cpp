@@ -1791,7 +1791,14 @@ extern "C" int wave_preset_auto(int i);
 extern "C" void wave_set_clock(int month, int day, int hour, int minute);
 extern "C" void wave_preset_rgb(int i, float *rgb);
 static int s_wave_preset = 1; /* PS3 Black; 0 = Original (Sony), 2 = PS3 Auto, 3.. months */
-static void save_settings(void) {
+/* settings.txt is written once the XMB has rested 1.5 s, or on leaving home:
+ * no card write on the UI thread per toggle / Colour step */
+static int s_settings_dirty;
+static uint64_t s_settings_t;
+static void save_settings_now(void);
+static void save_settings(void) { s_settings_dirty = 1, s_settings_t = now_us(); }
+static void save_settings_now(void) {
+    s_settings_dirty = 0;
     char b[256];
     int n = 0;
     for (int c = 0; c < NCAT; c++)
@@ -3199,6 +3206,7 @@ static void frame(void *arg) {
         s_page->Show();
     }
     if (vis != s_last_vis) {
+        if (!vis && s_settings_dirty) save_settings_now(); /* leaving home: an app may never give it back */
         if (!vis) s_launch_frames = 0;
         if (vis) read_button_assign(); /* the setting may have changed */
         if (vis) rescan_if_installed();
@@ -3304,6 +3312,7 @@ static void frame(void *arg) {
     }
     /* debounced state.txt write: XMB in front and ~1.5 s without a move */
     if (s_state_dirty && s_xmb_front && now_us() - s_state_t > STATE_FLUSH_US) save_state();
+    if (s_settings_dirty && now_us() - s_settings_t > STATE_FLUSH_US) save_settings_now();
     update_dim();
     update_clock();
     opt_glow_pulse();
