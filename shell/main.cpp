@@ -2355,8 +2355,7 @@ static void set_focus_tree(ui::Widget *w, bool on, int depth) {
 #define HASH_HOME_SCROLL 0x9CC405A3u
 /* Widget::m_pos is at 0x28 (x first) */
 static float pos_x(ui::Widget *w) { return *(const float *)((const char *)w + 0x28); }
-/* paf Widget: m_pos (0x28) is followed by m_scale (widget.h), so 0x38 = scale x */
-static float scale_x(ui::Widget *w) { return *(const float *)((const char *)w + 0x38); }
+
 
 /* Quick Menu (SceShell's impose_plugin) on screen? It opens no page through
  * PageOpen(id); paf keeps every plugin's pages in draw_order, but 3 of them
@@ -2421,19 +2420,15 @@ static void ps_switch_poll(float x0) {
     old = ps;
     uint64_t now = now_us();
     if (edge) {
-        /* PS on a LiveArea: SceShell slides back toward home / its card view;
-         * hidden (2) until the strip truly rests at home, never "left home" */
-        if (x0 <= -480.0f) s_ps_switch = 2;
-        else s_ps_switch = !s_ps_switch;
-        moved = 0, home_t = now;
+        s_ps_switch = !s_ps_switch, moved = 0, home_t = now;
         xs_log("ps: switcher %s (strip x %d)", s_ps_switch ? "on, XMB hidden" : "off", (int)x0);
         return;
     }
     if (!s_ps_switch) return;
-    if (s_ps_switch == 1 && (x0 <= -480.0f || !s_home->IsVisible())) {
+    if (x0 <= -480.0f || !s_home->IsVisible()) {
         s_ps_switch = 0;
         xs_log("ps: switcher off (left home)");
-    } else if (x0 <= -3.0f || x0 >= 3.0f) {
+    } else if (x0 <= -3.0f) {
         moved = 1, home_t = now;
     } else if (moved && now - home_t > 400000) {
         s_ps_switch = 0;
@@ -2450,10 +2445,6 @@ static int on_home_page(void) {
     ps_switch_poll(x0);
     if (s_ps_switch) return 0;
     if (x0 <= -480.0f) return 0; /* scrolled to a LiveArea */
-    /* the card view zooms the pages out: anything but full scale is not home */
-    float sc = scale_x(strip->GetChild(0)), ss = scale_x(strip);
-    /* (only a plausible zoom counts: a misread offset must never hide the XMB for good) */
-    if ((sc > 0.2f && sc < 0.98f) || (ss > 0.2f && ss < 0.98f)) return 0;
     /* SceShell's app switcher (PS on home: glowing Home + fanned cards)
      * keeps page 0 near x 0, so also: pages packed closer than a screen,
      * or page 0 parked left of 0 for 250 ms (home rests at 0). */
@@ -2766,8 +2757,7 @@ static void frame(void *arg) {
         int d = x - last_x;
         if ((d >= 16 || d <= -16) && now_us() - last_t > 250000) {
             int gap = s_strip->GetChildrenNum() > 1 ? (int)(pos_x(s_strip->GetChild(1)) - pos_x(s_strip->GetChild(0))) : 0;
-            xs_log("strip: x %d, gap %d, %d pages, scale %d%%/%d%%, home %d, xmb %d", x, gap, s_strip->GetChildrenNum(),
-                   (int)(scale_x(s_strip->GetChild(0)) * 100.0f), (int)(scale_x(s_strip) * 100.0f), on_home_page(), vis);
+            xs_log("strip: x %d, gap %d, %d pages, home %d, xmb %d", x, gap, s_strip->GetChildrenNum(), on_home_page(), vis);
             last_x = x, last_t = now_us();
         }
     }
