@@ -184,15 +184,15 @@ static const char *const k_cat_names_a[NCAT] = {"Settings", "Photo", "Music", "V
 #define PS3_X(x) ((x) * 0.5f - 480.0f)
 #define PS3_Y(y) (272.0f - (y) * (544.0f / 1080.0f))
 #define SEL_X PS3_X(566.0f)            /* CAT_X / ITEM_ICON_X */
-#define BAR_Y PS3_Y(289.0f)            /* CAT_Y: inactive icon centre */
-#define BAR_Y_ACTIVE PS3_Y(279.0f)     /* active icon 10 px higher */
+#define BAR_Y PS3_Y(300.0f)            /* inactive icon centre: bar at ~28% from the top */
+#define BAR_Y_ACTIVE PS3_Y(290.0f)     /* active icon 10 px higher */
 #define STEP_X (203.0f * 0.5f)         /* CAT_SPACING */
 /* label ~15 px under the active icon's edge: the PS3's icon art has more
  * padding than ours, so its 342 sat on top of our icon */
-#define CAT_LABEL_Y (BAR_Y_ACTIVE - 42.0f - 12.0f) /* between the category icon and the selected item's icon */
+#define CAT_LABEL_Y (BAR_Y_ACTIVE - 38.0f - 12.0f) /* between the category icon and the selected item's icon */
 #define CAT_ICON_PX 96.0f              /* our category plane */
-#define CAT_SCALE_ACTIVE (84.0f / CAT_ICON_PX)   /* CAT_ICON_ACTIVE 168 */
-#define CAT_SCALE_INACTIVE (58.5f / CAT_ICON_PX) /* CAT_ICON_INACTIVE 117 */
+#define CAT_SCALE_ACTIVE (76.0f / CAT_ICON_PX)   /* user spec 72-80 px at 544p */
+#define CAT_SCALE_INACTIVE (53.0f / CAT_ICON_PX) /* user spec 50-56 px */
 #define CAT_ANIM_MS 250
 #define ITEM_ANIM_MS 200
 
@@ -810,8 +810,8 @@ static const char *system_uri(const wchar_t *t) {
 #define CAT_GAME 4
 #define ITEM_TEXT_X (SEL_X + 82.0f) /* item names: fixed X just right of the 97 px focus box */
 #define ITEM_W 600.0f
-#define ITEM_SEL_Y PS3_Y(515.0f)        /* ITEM_FOCUS_Y */
-#define ITEM_BELOW1_Y PS3_Y(515.0f + 87.0f + 80.0f) /* + ITEM_ACTIVE_PAD + ITEM_SPACING */
+#define ITEM_SEL_Y PS3_Y(560.0f)        /* focus row: clear of the category label */
+#define ITEM_BELOW1_Y PS3_Y(560.0f + 87.0f + 80.0f) /* + ITEM_ACTIVE_PAD + ITEM_SPACING */
 #define ITEM_STEP (80.0f * 544.0f / 1080.0f) /* ITEM_SPACING */
 #define ITEM_ABOVE_Y PS3_Y(120.0f)      /* item-above-1, above the bar */
 #define ITEM_ICON_PX 80.0f
