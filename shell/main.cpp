@@ -2959,6 +2959,27 @@ static void strip_to_home(void) {
 /* On the LiveArea of an app the XMB opened: confirm starts it (as the gate
  * does on touch), back returns to the XMB. Edge-triggered, after a short
  * delay so the press that opened it doesn't count. */
+/* one-time look at a Sony app's LiveArea (Email: X must press its Start
+ * gate, ForShell only re-opens the LiveArea): page tree with widget types */
+static void la_dump(ui::Widget *w, int depth, int *lines) {
+    if (!w || depth > 7 || *lines >= 90) return;
+    int n = w->GetChildrenNum();
+    const char *ty = w->GetTypeName();
+    xs_log("la %*s%08X %s kids %d%s", depth * 2, "", (unsigned)w->GetName().GetIDHash(), ty ? ty : "?", n, w->IsVisible() ? "" : " (hidden)");
+    (*lines)++;
+    for (int i = 0; i < n; i++) la_dump(w->GetChild(i), depth + 1, lines);
+}
+static void livearea_probe(void) {
+    static int done;
+    if (done || !s_strip) return;
+    done = 1;
+    int lines = 0;
+    for (int i = 0; i < s_strip->GetChildrenNum() && i < 4; i++) {
+        ui::Widget *pg = s_strip->GetChild(i);
+        xs_log("la page %d at x %d", i, (int)pos_x(pg));
+        if (i > 0) la_dump(pg, 0, &lines);
+    }
+}
 static void livearea_input(int on_la) {
     static int frames;
     static unsigned old;
@@ -2984,6 +3005,7 @@ static void livearea_input(int on_la) {
     waited = 0;
     if (pressed & s_btn_ok) {
         xs_log("livearea: start %s", s_apps[s_la_app].id);
+        if (!sceClibStrncmp(s_apps[s_la_app].id, "NPXS", 4)) livearea_probe();
         mark_played(s_la_app);
         save_state();
         launch_app(s_la_app, 1);
