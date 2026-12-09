@@ -11,5 +11,5 @@ cp -r .toolchain/paf-install/include/* \$VITASDK/arm-vita-eabi/include/
 cp .toolchain/paf-install/lib/*.a \$VITASDK/arm-vita-eabi/lib/
 export PATH=/src/.toolchain/psp2cxml-tool/mbuild:\$PATH
 cmake -S $T -B build/$T > /dev/null
-cmake --build build/$T 2>&1 | grep -vE '^\[ *[0-9]+%\] (Building|Generating)' | tail -n 25
+cmake --build build/$T 2>&1 | grep -E 'error|warning: unused|Built target|SELF' | grep -v strict-aliasing | tail -n 25
 ls -l build/$T/*.suprx"
