@@ -290,6 +290,12 @@ static void anim_go(Anim *a, float to, int ms) {
     a->to = to;
     a->w = 6500.0f / (float)(ms > 0 ? ms : 1); /* 99% there after ms, like the old ease-out */
 }
+/* a nudge that springs back to where it is (list ends) */
+static void anim_kick(Anim *a, float dv, int ms) {
+    anim_val(a);
+    if (a->w <= 0) a->w = 6500.0f / (float)ms;
+    a->pos += dv;
+}
 static void anim_snap(Anim *a, float v) {
     a->pos = a->to = v;
     a->vel = 0;
@@ -2338,6 +2344,7 @@ static void touch_input(void) {
 }
 
 /* D-pad with key repeat when held; X launches. */
+static uint64_t s_bounce_t;
 static void handle_input(void) {
     static unsigned held, old_buttons;
     static uint64_t next_repeat;
@@ -2439,6 +2446,14 @@ static void handle_input(void) {
     if (dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) move_cat((dir & SCE_CTRL_RIGHT) ? 1 : -1);
     else move_item(s_item + ((dir & SCE_CTRL_DOWN) ? 1 : -1));
     if (s_selected != c0 || s_item != i0) sfx_play(SFX_CURSOR); /* at an end: silent, as on the PS3 */
+    else if (t - s_bounce_t > 250000) { /* at an end: the list nudges and settles (once per 250 ms when held) */
+        s_bounce_t = t;
+        float k = (dir & (SCE_CTRL_DOWN | SCE_CTRL_RIGHT)) ? 0.14f : -0.14f;
+        if (dir & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) anim_kick(&s_cat_anim, k, ITEM_ANIM_MS);
+        else if (view_n() > 0) anim_kick(&s_item_anim, k, ITEM_ANIM_MS);
+        static int logged;
+        if (!logged++) xs_log("bounce at list end");
+    }
 }
 
 static int s_overlays; /* pages open over the home screen */
