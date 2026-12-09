@@ -1470,6 +1470,7 @@ static void update_dim(void) {
 /* C1: PS3-style date and time, top right under the Vita's own status bar
  * (which stays: hiding it would touch launch/Quick Menu ordering). Polled
  * every 2 s, SetString only when the minute changes. */
+extern "C" int scePowerGetBatteryLifePercent(void);
 static ui::Text *s_clock;
 static void wave_clock_tick(int month, int day, int hour, int minute);
 static ui::Widget *s_clock_line;
@@ -1486,13 +1487,17 @@ static void update_clock(void) {
     sce_paf_memset(raw, 0, sizeof raw);
     datetime::DateTime &dt = *reinterpret_cast<datetime::DateTime *>(raw);
     dt.Now();
-    int key = ((dt.month * 32 + dt.day) * 24 + dt.hour) * 60 + dt.minute;
+    int bat = scePowerGetBatteryLifePercent(); /* user-approved ScePower */
+    if (bat < 0 || bat > 100) bat = -1;
+    int key = (((dt.month * 32 + dt.day) * 24 + dt.hour) * 60 + dt.minute) * 128 + (bat + 1);
     if (key == shown) return;
+    if (shown == -1) xs_log("clock: battery %d%%", bat);
     shown = key;
     wave_clock_tick(dt.month, dt.day, dt.hour, dt.minute);
     int h = dt.hour % 12;
     char b[32];
-    sceClibSnprintf(b, sizeof b, "%d/%d  %d:%02d %s", dt.month, dt.day, h ? h : 12, dt.minute, dt.hour < 12 ? "AM" : "PM");
+    int n = sceClibSnprintf(b, sizeof b, "%d/%d  %d:%02d %s", dt.month, dt.day, h ? h : 12, dt.minute, dt.hour < 12 ? "AM" : "PM");
+    if (bat >= 0 && n > 0 && n < (int)sizeof b) sceClibSnprintf(b + n, sizeof b - n, "  %d%%", bat);
     wchar_t w[32];
     int i = 0;
     for (; b[i] && i < 31; i++) w[i] = (wchar_t)(unsigned char)b[i];

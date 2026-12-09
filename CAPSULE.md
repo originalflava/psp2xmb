@@ -20,5 +20,9 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 - Log check: `wave: <key> on 32/32`, `cache thread: ... circle-cropped`.
 - Not done: raw pre-scaled RGBA cache + async decode (needs Surface create+Copy
   from raw; do only if scroll still hitches).
-- Battery %: needs ScePower_stub = new library (rule 1) -> user approval first.
+- Battery %: done (user-approved ScePower_stub), "  85%" after the clock, log `clock: battery N%`.
+- 7967cb6: boot square = swatch planes visible before swatch_draw (now hidden at init);
+  PS3 Black strictly R==G==B (black sky, grey ribbon).
+- Folder naming via OSK: asked user (paf ui::TextBox has ImeParam; or SceCommonDialog = new lib).
+- Raw icon cache: ask the user before starting.
 - PS3 layout tables: user sends xmb_plugin_normal.rco XML next; values /2.

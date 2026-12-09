@@ -26,6 +26,7 @@ target_link_libraries(xmbshell
   SceRegistryMgr_stub
   SceAppMgr_stub
   SceDriverUser_stub
+  ScePower_stub     # battery % next to the clock (user-approved)
   SceKernelModulemgr_stub # wave.cpp: ScePaf text base (Step 4)
   gcc)
 vita_create_self(xmbshell.suprx xmbshell UNSAFE CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/xmbshell.yml)
