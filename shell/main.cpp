@@ -1487,6 +1487,7 @@ static void update_dim(void) {
  * (which stays: hiding it would touch launch/Quick Menu ordering). Polled
  * every 2 s, SetString only when the minute changes. */
 static ui::Text *s_clock;
+static void wave_clock_tick(int month, int day, int hour, int minute);
 static ui::Widget *s_clock_line;
 static void update_clock(void) {
     static uint64_t next;
@@ -1504,6 +1505,7 @@ static void update_clock(void) {
     int key = ((dt.month * 32 + dt.day) * 24 + dt.hour) * 60 + dt.minute;
     if (key == shown) return;
     shown = key;
+    wave_clock_tick(dt.month, dt.day, dt.hour, dt.minute);
     int h = dt.hour % 12;
     char b[32];
     sceClibSnprintf(b, sizeof b, "%d/%d  %d:%02d %s", dt.month, dt.day, h ? h : 12, dt.minute, dt.hour < 12 ? "AM" : "PM");
@@ -1622,8 +1624,10 @@ extern "C" int wave_preset_count(void);
 extern "C" const char *wave_preset_key(int i);
 extern "C" const char *wave_preset_name(int i);
 extern "C" int wave_preset_stock(int i);
+extern "C" int wave_preset_auto(int i);
+extern "C" void wave_set_clock(int month, int day, int hour, int minute);
 extern "C" void wave_preset_rgb(int i, float *rgb);
-static int s_wave_preset = 1; /* Silver; 0 = Original (Sony) */
+static int s_wave_preset = 1; /* PS3 Black; 0 = Original (Sony), 2 = PS3 Auto, 3.. months */
 static void save_settings(void) {
     char b[128];
     int n = 0;
@@ -1760,13 +1764,14 @@ static void opt_draw(void) {
         s_opt_title->SetString(paf::wstring(titles[s_opt_mode]));
     }
     int n = opt_count();
+    int shown = s_opt_mode == OPT_WAVE ? 8 : OPT_VISIBLE; /* Colour: one row per swatch plane */
     if (s_opt_sel < s_opt_top) s_opt_top = s_opt_sel;
-    if (s_opt_sel >= s_opt_top + OPT_VISIBLE) s_opt_top = s_opt_sel - OPT_VISIBLE + 1;
+    if (s_opt_sel >= s_opt_top + shown) s_opt_top = s_opt_sel - shown + 1;
     for (int k = 0; k < OPT_ROWS; k++) {
         ui::Text *t = s_opt_rows[k];
         if (!t) continue;
         int r = s_opt_top + k;
-        if (!s_opt_open || r >= n) {
+        if (!s_opt_open || r >= n || k >= shown) {
             t->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
             continue;
         }
@@ -2427,6 +2432,15 @@ static int s_show_next; /* >0: show the page after a frame of layout */
 static int s_theme_loaded;
 volatile int s_xmb_front; /* the XMB is on screen: background work may run */
 static int s_wave_applied = -1; /* slots our preset is on, < 0: none */
+/* PS3 Auto: the sky follows date and hour. The clock calls this each minute;
+ * applied on the first call (boot) and every 10 minutes after (3 s blend). */
+static void wave_clock_tick(int month, int day, int hour, int minute) {
+    static int first = 1;
+    wave_set_clock(month, day, hour, minute);
+    if (!wave_preset_auto(s_wave_preset) || s_wave_applied < 0) return;
+    if (first || minute % 10 == 0) wave_apply(s_wave_preset, first ? 0.0f : 3.0f);
+    first = 0;
+}
 #define WAVE_LATCH "ux0:data/xmbshell/wave.try"
 /* Step 4 wave preset, inside the boot guard plus its own latch: if a boot
  * died in it, the latch file stays and the wave is never tried again (until

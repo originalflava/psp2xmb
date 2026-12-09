@@ -186,56 +186,118 @@ static void preset_ps3_black(WaveParam *w) {
     w->Renderer.camera_chase = 0.106621f;
 }
 
-/* Colorways: one shape (preset_ps3_black: Sony's effects_black geometry and
- * motion, stock cost), colours from this table. All colour fields of the
- * SceWaveParam are written, so nothing of Sony's wave shows through. */
+/* Colorways, as the PS3 draws them: one shape (preset_ps3_black: Sony's
+ * effects_black geometry and motion, stock cost) and
+ *  - PS3 Black: near-black sky/fog, a muted silver-grey ribbon
+ *  - the 12 months: the whole sky/fog IS the colour (deeper at the zenith,
+ *    richer at the horizon), the ribbon translucent white with a hint of it.
+ *    Colours: the PS3's own lines.qrc rgb-01..12.dds (64x32 gradients).
+ *  - PS3 Auto: today's month colour by date, dark-tinted at night (by hour)
+ *  - Original: Sony's Vita wave, untouched.
+ * All colour fields are written, so nothing of Sony's wave shows through. */
 struct Tint {
-    const char *key, *name; /* settings.txt "wave <key>", XMB Settings label */
-    float bg[3];            /* sky and fog: the screen behind the wave */
-    float body[3];          /* ribbon centre and material base */
-    float edge[3];          /* contour lines along the folds */
-    float light[3];         /* highlight / sheen */
+    const char *key, *name;
+    float zen[3], hor[3]; /* sky and fog */
+    float body[3], edge[3], light[3]; /* ribbon */
 };
-static const Tint k_tints[] = {
-    {"stock", "Original", {0}, {0}, {0.35f, 0.55f, 0.95f}, {0}}, /* Sony's wave; edge = swatch only */
-    {"silver", "Silver", {0.00f, 0.00f, 0.00f}, {0.16f, 0.16f, 0.16f}, {0.90f, 0.90f, 0.90f}, {0.75f, 0.75f, 0.75f}},
-    {"pearl", "Pearl", {0.09f, 0.09f, 0.09f}, {0.32f, 0.32f, 0.32f}, {1.00f, 1.00f, 1.00f}, {0.90f, 0.90f, 0.90f}},
-    {"gold", "Gold", {0.00f, 0.00f, 0.00f}, {0.16f, 0.12f, 0.04f}, {0.98f, 0.82f, 0.45f}, {0.85f, 0.70f, 0.40f}},
-    {"crimson", "Crimson", {0.00f, 0.00f, 0.00f}, {0.20f, 0.02f, 0.03f}, {0.98f, 0.45f, 0.45f}, {0.85f, 0.35f, 0.35f}},
-    {"emerald", "Emerald", {0.00f, 0.00f, 0.00f}, {0.02f, 0.15f, 0.07f}, {0.55f, 0.95f, 0.65f}, {0.45f, 0.85f, 0.55f}},
-    {"violet", "Violet", {0.00f, 0.00f, 0.00f}, {0.11f, 0.04f, 0.19f}, {0.78f, 0.62f, 0.98f}, {0.65f, 0.50f, 0.90f}},
-    {"ocean", "Ocean", {0.00f, 0.00f, 0.00f}, {0.02f, 0.07f, 0.19f}, {0.55f, 0.78f, 1.00f}, {0.45f, 0.65f, 0.95f}},
-};
-#define NPRESETS (int)(sizeof k_tints / sizeof k_tints[0])
-#define STOCK(p) (k_tints[p].key[0] == 's' && k_tints[p].key[1] == 't')
+#define NMONTH 12
+static const float k_month[NMONTH][3] = { /* lines.qrc rgb-MM.dds, mid row */
+    {0.750f, 0.750f, 0.750f}, {0.821f, 0.689f, 0.081f}, {0.457f, 0.682f, 0.113f}, {0.877f, 0.499f, 0.598f},
+    {0.084f, 0.518f, 0.084f}, {0.587f, 0.388f, 0.781f}, {0.011f, 0.799f, 0.759f}, {0.045f, 0.408f, 0.711f},
+    {0.712f, 0.275f, 0.766f}, {0.885f, 0.651f, 0.033f}, {0.525f, 0.361f, 0.125f}, {0.881f, 0.256f, 0.172f}};
+static const char *const k_month_key[NMONTH] = {"jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"};
+static const char *const k_month_name[NMONTH] = {"January (Silver)", "February (Gold)", "March (Lime)", "April (Pink)",
+    "May (Green)", "June (Lavender)", "July (Turquoise)", "August (Blue)", "September (Purple)", "October (Amber)",
+    "November (Brown)", "December (Red)"};
+enum { P_STOCK, P_BLACK, P_AUTO, P_MONTH0 };
+#define NPRESETS (P_MONTH0 + NMONTH)
+
+/* a month colour as a full tint; night 0..1 darkens the sky (deep colour, not black) */
+static void month_tint(Tint *t, const float *c, float night) {
+    float zk = 0.42f + (0.10f - 0.42f) * night, hk = 0.80f + (0.28f - 0.80f) * night;
+    for (int i = 0; i < 3; i++) {
+        t->zen[i] = c[i] * zk;
+        t->hor[i] = c[i] * hk;
+        t->body[i] = 0.55f + 0.15f * c[i]; /* translucent white, a hint of the colour */
+        t->edge[i] = 0.88f + 0.10f * c[i];
+        t->light[i] = 0.85f + 0.10f * c[i];
+    }
+}
+static void black_tint(Tint *t) {
+    static const float z[3] = {0.020f, 0.024f, 0.039f}, h[3] = {0.043f, 0.051f, 0.082f}, b[3] = {0.082f, 0.090f, 0.125f},
+                       e[3] = {0.204f, 0.212f, 0.251f};
+    for (int i = 0; i < 3; i++) t->zen[i] = z[i], t->hor[i] = h[i], t->body[i] = b[i], t->edge[i] = e[i], t->light[i] = e[i];
+}
+
+/* PS3 Auto: set by the clock (main.cpp update_clock) */
+static int s_month = 1, s_day = 1, s_hour = 12, s_minute = 0;
+extern "C" void wave_set_clock(int month, int day, int hour, int minute) {
+    s_month = month >= 1 && month <= 12 ? month : 1, s_day = day, s_hour = hour, s_minute = minute;
+}
+static void auto_tint(Tint *t) {
+    /* date: the month's colour, drifting halfway to the next one by month end
+     * and from halfway-from-the-last at its start, so there is no jump */
+    int m = s_month - 1, d = s_day;
+    const float *a, *b;
+    float k;
+    if (d >= 15) a = k_month[m], b = k_month[(m + 1) % NMONTH], k = (d - 15) / 32.0f;
+    else a = k_month[(m + NMONTH - 1) % NMONTH], b = k_month[m], k = 0.5f + (d - 1) / 28.0f;
+    float c[3];
+    for (int i = 0; i < 3; i++) c[i] = a[i] + (b[i] - a[i]) * k;
+    /* hour: night 21-05, ramps 05-07 and 18-21 */
+    float h = s_hour + s_minute / 60.0f, night;
+    if (h < 5.0f || h >= 21.0f) night = 1.0f;
+    else if (h < 7.0f) night = 1.0f - (h - 5.0f) / 2.0f;
+    else if (h < 18.0f) night = 0.0f;
+    else night = (h - 18.0f) / 3.0f;
+    month_tint(t, c, night);
+}
+static void preset_tint(int p, Tint *t) {
+    if (p == P_BLACK) black_tint(t);
+    else if (p == P_AUTO) auto_tint(t);
+    else if (p >= P_MONTH0) month_tint(t, k_month[p - P_MONTH0], 0.0f);
+}
 
 static inline Col T(const float *c, float k, float a) { return C(c[0] * k, c[1] * k, c[2] * k, a); }
 static void fill_tint(WaveParam *w, const Tint *t) {
     preset_ps3_black(w); /* shape, motion, light angles, densities */
-    w->selecter[0] = T(t->body, 1.0f, 1.0f);
+    w->selecter[0] = T(t->hor, 1.0f, 1.0f);
     w->selecter[1] = T(t->edge, 1.0f, 1.0f);
     w->Material.color = T(t->body, 1.0f, 1.0f);
-    w->Light.ambient_color = T(t->body, 0.5f, 0.2f);
+    w->Light.ambient_color = T(t->zen, 1.0f, 0.2f);
     w->Light.diffuse_color = T(t->light, 1.0f, 1.0f);
-    for (int i = 0; i < 2; i++) {
-        w->Fog[i].color = T(t->bg, 1.0f, 1.0f);
-        w->Fog[i].light_color = T(t->bg, 1.0f, i ? 0.8f : 1.0f);
-    }
+    w->Fog[0].color = T(t->hor, 1.0f, 1.0f);
+    w->Fog[0].light_color = T(t->hor, 1.0f, 1.0f);
+    w->Fog[1].color = T(t->zen, 1.0f, 1.0f);
+    w->Fog[1].light_color = T(t->zen, 1.0f, 0.8f);
     w->Sky.sun_color = T(t->light, 1.0f, 1.0f);
-    w->Sky.zenith_color = T(t->bg, 1.0f, 1.0f);
-    w->Sky.horizon_color = T(t->bg, 1.0f, 1.0f);
+    w->Sky.zenith_color = T(t->zen, 1.0f, 1.0f);
+    w->Sky.horizon_color = T(t->hor, 1.0f, 1.0f);
     w->Sky.wave_fog_alpha = 0.0f;
-    w->Inst.center_color = T(t->body, 1.0f, 0.8f);
+    w->Inst.center_color = T(t->body, 1.0f, 0.55f); /* translucent ribbon */
     w->Inst.edge_color = T(t->edge, 1.0f, 0.8f);
 }
 
 extern "C" int wave_preset_count(void) { return NPRESETS; }
-extern "C" const char *wave_preset_key(int i) { return i >= 0 && i < NPRESETS ? k_tints[i].key : ""; }
-extern "C" const char *wave_preset_name(int i) { return i >= 0 && i < NPRESETS ? k_tints[i].name : ""; }
-extern "C" void wave_preset_rgb(int i, float *rgb) { /* the swatch colour */
-    for (int c = 0; c < 3; c++) rgb[c] = i >= 0 && i < NPRESETS ? k_tints[i].edge[c] : 1.0f;
+extern "C" const char *wave_preset_key(int i) {
+    static const char *const k[P_MONTH0] = {"stock", "ps3black", "ps3auto"};
+    return i >= 0 && i < P_MONTH0 ? k[i] : i < NPRESETS ? k_month_key[i - P_MONTH0] : "";
 }
-extern "C" int wave_preset_stock(int i) { return i < 0 || i >= NPRESETS || STOCK(i); }
+extern "C" const char *wave_preset_name(int i) {
+    static const char *const n[P_MONTH0] = {"Original (Vita)", "PS3 Black", "PS3 Auto (date & time)"};
+    return i >= 0 && i < P_MONTH0 ? n[i] : i < NPRESETS ? k_month_name[i - P_MONTH0] : "";
+}
+extern "C" int wave_preset_stock(int i) { return i < 0 || i >= NPRESETS || i == P_STOCK; }
+extern "C" int wave_preset_auto(int i) { return i == P_AUTO; }
+extern "C" void wave_preset_rgb(int i, float *rgb) { /* the swatch: the sky's colour */
+    Tint tt;
+    if (i == P_STOCK) {
+        rgb[0] = 0.35f, rgb[1] = 0.55f, rgb[2] = 0.95f;
+        return;
+    }
+    preset_tint(i, &tt);
+    for (int c = 0; c < 3; c++) rgb[c] = i == P_BLACK ? tt.edge[c] : tt.hor[c];
+}
 
 /* ---------- ScePaf internals (psp2wpp's CEX offsets) ---------- */
 
@@ -277,16 +339,26 @@ static int resolve(void) {
  * Returns the number of slots set, or < 0. Main thread only. */
 extern "C" int wave_apply(int p, float secs) {
     if (wave_preset_stock(p)) return -2;
+    static int other = -1; /* psp2wpp loaded: its waveparam wins, ours stays off */
+    if (other < 0) {
+        tai_module_info_t ti;
+        ti.size = sizeof ti;
+        other = taiGetModuleInfo("psp2wpp", &ti) >= 0;
+        if (other) xs_log("wave: psp2wpp is loaded, leaving the wave to it");
+    }
+    if (other) return -7;
     if (resolve() < 0) return -1;
     void *ctx = s_graphics_ctx();
     if (!ctx || !*(void **)ctx) return xs_log("wave: no graphics context"), -4;
     void *info = s_wave_info(*(void **)ctx, 0);
     if (!info || !*(void **)info) return xs_log("wave: no wave table"), -5;
     static WaveParam w; /* 672 B, .bss: paf may keep a pointer to it */
+    Tint tt;
+    preset_tint(p, &tt);
     int ok = 0, bad = 0;
     for (unsigned i = 0; i < 0x20; i++) {
         sceClibMemset(&w, 0, sizeof w);
-        fill_tint(&w, &k_tints[p]);
+        fill_tint(&w, &tt);
         w.magic = WAVE_MAGIC, w.version = 1, w.color_index = i, w.unk_0x0C = 0;
         if (s_wave_set(*(void **)info, k_wave_names[i], &w) < 0) bad++; else ok++;
     }
@@ -295,6 +367,6 @@ extern "C" int wave_apply(int p, float secs) {
         scePafGraphicsCurrentWave = 0x20;
         scePafGraphicsUpdateCurrentWave(cur, secs);
     }
-    xs_log("wave: %s on %d/32 slots (%d failed), current wave %u, %d ms", k_tints[p].key, ok, bad, cur, (int)(secs * 1000.0f));
+    xs_log("wave: %s on %d/32 slots (%d failed), current wave %u, %d ms", wave_preset_key(p), ok, bad, cur, (int)(secs * 1000.0f));
     return ok ? ok : -6;
 }
