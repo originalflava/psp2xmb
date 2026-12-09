@@ -11,8 +11,8 @@
 | Status bar fade | OK | |
 | Touch swipe/tap | OK | |
 | Scroll smoothness | BAD | hitches 55-231 ms (H1-H4), Step 2 |
-| Icons with game suspended | BAD | pool full (H7), Step 1 measures |
-| Memory headroom | MEASURING | Step 1 build pushed, need log |
+| Icons with game suspended | BAD | texture pools full (H7), Step 2 |
+| Memory headroom | KNOWN | heap 2.3-2.5 MB free; texture pools nearly full |
 | Wave ribbon tuning | TODO | Step 4 |
 | Rounded icons, glow, smoothing | TODO | Step 3 |
 | New Rodin font | TODO | Step 6 |

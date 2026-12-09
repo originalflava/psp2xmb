@@ -45,11 +45,11 @@ Use: find the symbol here, then read ~40 lines around file:line. Never read whol
 ## docs (first heading)
 - state/locked.md (14): Locked decisions (don't re-argue, don't brainstorm alternatives)
 - state/timeline.md (19): Timeline (one build per session; each tested on hardware before the next)
-- state/vita_verified_facts.md (30): Vita verified facts (3.65 Enso, SceShell `*main`)
-- bugs/INDEX.md (28): Bug index (status checked against code 2026-12-09; ids from xmbshell-review.md)
+- state/vita_verified_facts.md (35): Vita verified facts (3.65 Enso, SceShell `*main`)
+- bugs/INDEX.md (29): Bug index (status checked against code 2026-12-09; ids from xmbshell-review.md)
 - queues/feedback.md (1): Feedback inbox (append only during builds; drain at session end)
-- CAPSULE.md (21): CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
-- CLAUDE.md (49): xmbshell: PS3-style XMB inside SceShell (PS Vita 3.65 Enso, taiHEN `*main` plugin)
+- CAPSULE.md (22): CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
+- CLAUDE.md (50): xmbshell: PS3-style XMB inside SceShell (PS Vita 3.65 Enso, taiHEN `*main` plugin)
 - MAP.md (20): MAP: status at a glance (updated each session)
 - NOW.md (14): NOW (for you; overwritten each session)
-- README.md (62): xmbshell
+- README.md (1): xmbshell

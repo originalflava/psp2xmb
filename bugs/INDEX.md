@@ -9,7 +9,8 @@
 | H4 | `vis_frames > 30`: 0.5 s dead input after returning home (P1-6) | frame | 2 |
 | H5 | png.cpp:122 `ow < 1 || oh < 1` returns without freeing | png.cpp | 2 |
 | H6 | scan_bubbles / s_bubble_ref dead code (never called) | main.cpp:852 | 2 |
-| H7 | Icons fail when shared pool is full while a game is suspended | app_icon | 1 measure, 2 |
+| H7 | Texture pools nearly full (own 15 KB, shared 15-47 KB free): icons fail. Heap has 2.3 MB spare | app_icon, surface_pool | 2 |
+| H8 | Drop sceKernelGetFreeMemorySize from log_mem (useless) + SceSysmem_stub | log_mem | 2 |
 | P0-1 | Stale s_home/s_strip pointers after SceShell closes home page: verify | PageClose hook | check |
 | P0-4 | LiveArea X uses s_la_app, not the card in view | livearea input | later |
 | P0-5 | set_focus_tree blanket toggles focus on whole trees | set_focus_tree | later |

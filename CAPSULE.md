@@ -1,21 +1,22 @@
 # CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 
-Last code commit: Step 1 memory probe (see git log -1). Waiting on the user's log.
+Last code commit: a1b3864 (Step 1 memory probe). Step 1 log analysed 2026-12-09.
 
-## What Step 1 logs (main.cpp, CODE_MAP: log_mem, bubble_dump)
-- `mem <tag>: user N cdram N phycont N | paf heap N | pool own N shared N KB`
-  (-1 = not readable). Tags: boot, home, away, home/away +2s and +10s, no home,
-  xmb (every 10 s on the XMB, only if a value moved >= 32 KB).
-- `bub <hash> kids N widgets N`: hidden bubble tree, 3 levels, max 40 lines, once.
-- Sources: sceKernelGetFreeMemorySize (SceSysmem_stub, approved), paf
-  memory::GetGlobalHeapAllocator()->GetFreeSize(), SurfacePool::GetFreeSize().
-- Framework::plugin_heap NOT read: field offset unverified on 3.65.
+## Step 1 results (details: state/vita_verified_facts.md HOT)
+- paf heap: 2.3-2.5 MB free in normal use (not 131-260 KB). Drifts down ~200 KB/session.
+- Texture pools are the bottleneck: own 512 KB pool down to 15 KB free, shared 15-47 KB.
+- sceKernelGetFreeMemorySize: useless here (1 MiB steps, negative). Remove in Step 2 (H8).
+- Bubble tree: 7 widgets. Step 5 (suppression) dropped.
+- Hitches unchanged: worst 101-180 ms, avg up to 2.5 ms after leaving a LiveArea.
+- Open question for user: rapid home 0/1 flips after Adrenaline (log lines 125-176):
+  user pressing PS, or flicker?
 
-## Next session
-1. Summarise the log with a script: mem per tag (min/max), bub widget totals.
-2. Write the numbers into state/vita_verified_facts.md (replace [user] memory facts).
-3. Decide with the user: is bubble suppression (Step 5) worth it? Need widget count
-   vs paf heap; widgets alone don't prove KB. If unclear: a test build that
-   Hide()s nothing but calls bubble page close is NOT allowed without user OK.
-4. Then Step 2 (hitches): see bugs/INDEX.md H1-H6. png.cpp:122 leak: z and raw are
-   malloc'd before the `ow < 1` early return; move the check above the mallocs.
+## Next: Step 2 (hitches + texture pool), one commit each, build gate on push
+1. png.cpp:122 leak: move `ow < 1` check above the mallocs (H5).
+2. Delete scan_bubbles / s_bubble_ref / collect_bubbles / bubble_icon (H6).
+3. Per-slot icon invalidation instead of s_cache_gen rebinding all 9 slots (H2).
+4. At most 1 icon load per frame, none during an animation (H1).
+5. Texture pool: icon cache must fit the own pool; evict off-screen first (H7).
+6. xs_log: ring buffer flushed by a worker, ux0 only (H3). vis_frames arm-on-release (H4, input code: ask first).
+7. Drop SceSysmem (H8).
+Pass: worst frame < 16 ms with a game suspended; no "texture memory full".

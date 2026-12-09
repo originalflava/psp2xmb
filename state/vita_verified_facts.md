@@ -8,9 +8,14 @@ Tag: [log] seen in device log, [code] in working code, [user] stated by user and
 - Page hashes: home 5E9535B3, bubbles CBD8EDA5, page dots 39BDA15F, home scroller 9CC405A3. [code main.cpp:47]
 - Boot pages: FFD7E3F0 (status bar root), 5E9535B3, 9F7C030D; impose 5FC861D1/F61972E0/8DF78D6E. [log]
 - 2D42C31C + A3C0A317 open/close as a pair around every leave/return home. [log 2026-12-09]
-- Texture pool: paf shared pool; plugin's own pool is tiny. 512 KB icon budget. [code][log]
+- Texture pools are the real limit: own pool (512 KB) 319 KB free before theme, 223 after,
+  15-127 KB once icons load; shared pool only 15-47 KB free all session. [log Step 1]
+- paf global heap (sce_paf_malloc): 3506 KB free before home, 2518 after our boot,
+  2440 with a game running, 2283-2500 later. Drifts down ~200 KB per session (LiveArea cards?). [log Step 1]
+- sceKernelGetFreeMemorySize in SceShell: 1 MiB steps, global, goes negative (-1/-2 MiB). Useless for budgets. [log Step 1]
+- Hidden bubble tree at hide time: 7 widgets total (CBD8EDA5 > 0E61B084 > 3). Suppressing it reclaims ~nothing. [log Step 1]
 - Shared pool fills while a game is suspended: "texture memory full, 0 freed". [log 2026-12-09]
-- SceShell USER_RW partition about 50 MiB; plugin budget < 2 MiB; ScePaf heap 131-260 KB free. [user] Unmeasured, Build Step 1.
+- SceShell USER_RW partition about 50 MiB; plugin budget < 2 MiB. [user] Earlier "paf heap 131-260 KB free" not seen: Step 1 measured 2.3-2.5 MB.
 - Approved imports: SceTouch (C3 era), SceSysmem (Step 1, 2026-12-09).
 - No SceAvPlayer or video decode inside SceShell. [user]
 - Launch: `psgm:open?titleid=` (LiveArea), `psgm:play?titleid=` (start). Both return 0. [log]
