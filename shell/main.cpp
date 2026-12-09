@@ -921,6 +921,7 @@ static graph::SurfacePool *surface_pool(void);
 #define ICON_BYTES (16 * 1024) /* one 64x64 RGBA icon in the pool */
 
 static int s_icon_fresh; /* app_icon read this icon from the card just now */
+static unsigned s_icon_loads; /* icons decoded on this thread, ever */
 static graph::Surface *app_icon(int app) {
     s_icon_fresh = 0;
     if (!s_icon_surf) {
@@ -965,6 +966,7 @@ static graph::Surface *app_icon(int app) {
         }
         s_icon_surf[victim] = load_cached(cache);
         s_icon_fresh = s_icon_surf[victim].get() != NULL;
+        s_icon_loads++;
         if (!s_icon_surf[victim].get() && s_cache_done) {
             /* texture memory full: drop every icon that isn't on screen, try once more */
             int freed = 0;
@@ -3020,7 +3022,7 @@ static void wave_boot_apply(float secs) {
     sceIoRemove(WAVE_LATCH);
 }
 /* Step 0 measurement: layout cost per frame while the XMB is up (no I/O per frame) */
-static unsigned s_lt_count, s_lt_worst, s_lt_over8;
+static unsigned s_lt_count, s_lt_worst, s_lt_over8, s_lt_worst_icons;
 static uint64_t s_lt_sum;
 
 /* Step 1 measurement (read only, allocates nothing): free memory at boot, on
@@ -3198,9 +3200,9 @@ static void frame(void *arg) {
         s_mem_due[0] = now_us() + 2000000, s_mem_due[1] = now_us() + 10000000;
         if (s_lt_count) {
             /* Step 0: cost of layout_bar() + layout_items() while the XMB was up */
-            xs_log("layout: %u frames, avg %u us, worst %u us, %u over 8 ms", s_lt_count, (unsigned)(s_lt_sum / s_lt_count),
-                   s_lt_worst, s_lt_over8);
-            s_lt_count = s_lt_worst = s_lt_over8 = 0;
+            xs_log("layout: %u frames, avg %u us, worst %u us (%u icon loads in it), %u over 8 ms", s_lt_count,
+                   (unsigned)(s_lt_sum / s_lt_count), s_lt_worst, s_lt_worst_icons, s_lt_over8);
+            s_lt_count = s_lt_worst = s_lt_over8 = s_lt_worst_icons = 0;
             s_lt_sum = 0;
         }
         /* the XMB belongs to the home screen only: off over apps and LiveAreas.
@@ -3297,13 +3299,14 @@ static void frame(void *arg) {
     update_clock();
     opt_glow_pulse();
     uint64_t lt0 = now_us();
+    unsigned il0 = s_icon_loads;
     layout_bar();
     layout_items();
     if (vis) {
         unsigned lt = (unsigned)(now_us() - lt0);
         s_lt_count++;
         s_lt_sum += lt;
-        if (lt > s_lt_worst) s_lt_worst = lt;
+        if (lt > s_lt_worst) s_lt_worst = lt, s_lt_worst_icons = s_icon_loads - il0;
         if (lt > 8000) s_lt_over8++;
     }
     update_background();
