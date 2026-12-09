@@ -2462,20 +2462,20 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
  * halves the image (backgrounds: 960x544 -> 480x272, stretched back). */
 /* Converts path into CACHE_DIR/cache_name (decode, shrink, re-encode).
  * Runs on the cache thread only. 1 = cache file ready, 0 = impossible. */
-/* the bubbles' round crop, with a 1.5 px soft edge */
+/* PS3-style rounded square: corner radius ICON_CORNER px, 1.5 px soft edge
+ * (alpha only; straight-alpha RGB stays, so no dark fringe). */
+#define ICON_CORNER 5.0f
 static void round_mask(uint8_t *px, int w, int h) {
-    float cx = (w - 1) * 0.5f, cy = (h - 1) * 0.5f, r = (w < h ? w : h) * 0.5f;
+    const float r = ICON_CORNER, lo = (r - 1.5f) * (r - 1.5f), hi = r * r;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
-            float dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
-            float a;
-            if (d2 <= (r - 1.5f) * (r - 1.5f)) continue;
-            if (d2 >= r * r) a = 0.0f;
-            else {
-                /* distance from the edge, without sqrt: linear in d2 over the band */
-                float lo = (r - 1.5f) * (r - 1.5f), hi = r * r;
-                a = 1.0f - (d2 - lo) / (hi - lo);
-            }
+            /* distance into a corner square, from the corner circle's centre */
+            float cx = x + 0.5f < r ? r - (x + 0.5f) : (x + 0.5f > w - r ? (x + 0.5f) - (w - r) : 0.0f);
+            float cy = y + 0.5f < r ? r - (y + 0.5f) : (y + 0.5f > h - r ? (y + 0.5f) - (h - r) : 0.0f);
+            if (cx <= 0.0f || cy <= 0.0f) continue; /* edges and middle: untouched */
+            float d2 = cx * cx + cy * cy;
+            if (d2 <= lo) continue;
+            float a = d2 >= hi ? 0.0f : 1.0f - (d2 - lo) / (hi - lo); /* linear in d2 over the band, no sqrt */
             uint8_t *p = px + (y * w + x) * 4;
             p[3] = (uint8_t)(p[3] * a);
         }
@@ -2522,7 +2522,7 @@ static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
 
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
-static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_round64b.png" /* b: box-averaged shrink */, s_apps[app].id); }
+static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_rsq64.png" /* rounded square, box-averaged shrink */, s_apps[app].id); }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
 static int cache_thread(SceSize, void *) {
