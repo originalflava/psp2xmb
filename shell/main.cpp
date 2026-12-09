@@ -371,7 +371,7 @@ static void utf8_to_w(const char *in, int in_len, wchar_t *out, int out_size) {
  * as UTF-8 they stopped at the first character ("T", "G"...). A UTF-8 title
  * never has a 0 as its second byte unless it is one character long. */
 static void sfo_text(const char *in, int in_len, wchar_t *out, int out_size) {
-    if (in_len >= 4 && in[0] && !in[1]) {
+    if (in_len >= 2 && in[0] && !in[1]) {
         int o = 0;
         for (int i = 0; i + 1 < in_len && o < out_size - 1; i += 2) {
             wchar_t w = (wchar_t)((unsigned char)in[i] | (unsigned char)in[i + 1] << 8);
@@ -396,18 +396,27 @@ static int sfo_title(const char *path, wchar_t *title, int size, wchar_t *stitle
     for (uint32_t i = 0; i < count && 20 + i * 16 + 16 <= (uint32_t)n; i++) {
         const char *e = buf + 20 + i * 16;
         uint16_t key_off = *(const uint16_t *)e;
-        uint32_t len = *(const uint32_t *)(e + 4), data_off = *(const uint32_t *)(e + 12);
+        uint32_t len = *(const uint32_t *)(e + 4), max_len = *(const uint32_t *)(e + 8), data_off = *(const uint32_t *)(e + 12);
         if (keys + key_off + 6 > (uint32_t)n || data + data_off + len > (uint32_t)n) continue;
+        /* text fields: read up to max_len (some ABM bubbles store a UTF-16
+         * title with a too-short len: "Dr. Slump" showed as "D"); the text
+         * stops at its 0 anyway */
+        uint32_t tlen = max_len > len && data + data_off + max_len <= (uint32_t)n ? max_len : len;
         if (sceClibStrcmp(buf + keys + key_off, "APP_VER") == 0 && s_sfo_version) {
             int k = 0;
             for (; k < 7 && k < (int)len && buf[data + data_off + k]; k++) s_sfo_version[k] = buf[data + data_off + k];
             s_sfo_version[k] = 0;
         }
         if (sceClibStrcmp(buf + keys + key_off, "STITLE") == 0 && stitle)
-            sfo_text(buf + data + data_off, (int)len, stitle, 64);
+            sfo_text(buf + data + data_off, (int)tlen, stitle, 64);
         if (sceClibStrcmp(buf + keys + key_off, "TITLE") == 0) {
-            sfo_text(buf + data + data_off, (int)len, title, size);
+            sfo_text(buf + data + data_off, (int)tlen, title, size);
             found = 1;
+            if (title[0] && !title[1]) { /* one character: log the raw bytes */
+                const unsigned char *d = (const unsigned char *)buf + data + data_off;
+                xs_log("sfo %s: 1-char title, len %u max %u bytes %02X %02X %02X %02X %02X %02X", path, len, max_len, d[0], d[1],
+                       d[2], d[3], d[4], d[5]);
+            }
         }
     }
     return found;
@@ -1906,6 +1915,7 @@ static void touch_input(void) {
                 if (dx > TOUCH_CAT_PX) folder_close(), down = 2; /* drag right: back */
                 return;
             }
+            s_strip_snap = 1; /* SceShell's strip must not follow this drag */
             int want = -dx / TOUCH_CAT_PX; /* finger left = next category */
             while (applied < want) move_cat(1), applied++;
             while (applied > want) move_cat(-1), applied--;
@@ -2159,12 +2169,13 @@ static int on_home_page(void) {
 static void strip_to_home(void) {
     if (!s_strip) return;
     const char *type = s_strip->GetTypeName();
-    xs_log("strip type %s", type ? type : "?");
+    static int logged;
+    if (!logged) logged = 1, xs_log("strip type %s", type ? type : "?");
     if (!type || sceClibStrncmp(type, "ScrollView", 10) != 0) return;
     ui::ScrollViewBase *sv = (ui::ScrollViewBase *)s_strip;
     static float zero[4] __attribute__((aligned(16))); /* a math::v2 of 0,0 */
     int id = sv->FindSnapID(ui::ScrollViewSnapPoint(*reinterpret_cast<const math::v2 *>(zero)));
-    xs_log("strip snap to home: id %d", id);
+    if (logged++ < 4) xs_log("strip snap to home: id %d", id);
     sv->SetPreferredSnapPoint(id >= 0 ? id : 0, 0.3f, 0);
 }
 
@@ -2375,9 +2386,14 @@ static void frame(void *arg) {
         xs_log("status bar input %s", owned ? "off" : "on");
     }
     s_input_owned = owned;
-    if (s_strip_snap) { /* a sideways drag on the XMB moved SceShell's strip: back home */
+    if (s_strip_snap) { /* a sideways drag on the XMB moved SceShell's strip: back home (at most every 100 ms) */
+        static uint64_t snap_t;
         s_strip_snap = 0;
-        if (owned && s_strip && s_strip->GetChildrenNum() > 0 && pos_x(s_strip->GetChild(0)) < -1.0f) strip_to_home();
+        if (owned && s_strip && s_strip->GetChildrenNum() > 0 && pos_x(s_strip->GetChild(0)) < -1.0f && now_us() - snap_t > 100000) {
+            snap_t = now_us();
+            xs_log("swipe: strip followed to x %d, snapping home", (int)pos_x(s_strip->GetChild(0)));
+            strip_to_home();
+        }
     }
     /* diagnostics: where SceShell's strip is (PS button, swipes), and any
      * button bits beyond the usual ones (PS?) */
@@ -2476,20 +2492,20 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
  * halves the image (backgrounds: 960x544 -> 480x272, stretched back). */
 /* Converts path into CACHE_DIR/cache_name (decode, shrink, re-encode).
  * Runs on the cache thread only. 1 = cache file ready, 0 = impossible. */
-/* PS3-style rounded square: corner radius ICON_CORNER px, 1.5 px soft edge
- * (alpha only; straight-alpha RGB stays, so no dark fringe). */
-#define ICON_CORNER 5.0f
+/* the bubbles' round crop, with a 1.5 px soft edge */
 static void round_mask(uint8_t *px, int w, int h) {
-    const float r = ICON_CORNER, lo = (r - 1.5f) * (r - 1.5f), hi = r * r;
+    float cx = (w - 1) * 0.5f, cy = (h - 1) * 0.5f, r = (w < h ? w : h) * 0.5f;
     for (int y = 0; y < h; y++)
         for (int x = 0; x < w; x++) {
-            /* distance into a corner square, from the corner circle's centre */
-            float cx = x + 0.5f < r ? r - (x + 0.5f) : (x + 0.5f > w - r ? (x + 0.5f) - (w - r) : 0.0f);
-            float cy = y + 0.5f < r ? r - (y + 0.5f) : (y + 0.5f > h - r ? (y + 0.5f) - (h - r) : 0.0f);
-            if (cx <= 0.0f || cy <= 0.0f) continue; /* edges and middle: untouched */
-            float d2 = cx * cx + cy * cy;
-            if (d2 <= lo) continue;
-            float a = d2 >= hi ? 0.0f : 1.0f - (d2 - lo) / (hi - lo); /* linear in d2 over the band, no sqrt */
+            float dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
+            float a;
+            if (d2 <= (r - 1.5f) * (r - 1.5f)) continue;
+            if (d2 >= r * r) a = 0.0f;
+            else {
+                /* distance from the edge, without sqrt: linear in d2 over the band */
+                float lo = (r - 1.5f) * (r - 1.5f), hi = r * r;
+                a = 1.0f - (d2 - lo) / (hi - lo);
+            }
             uint8_t *p = px + (y * w + x) * 4;
             p[3] = (uint8_t)(p[3] * a);
         }
@@ -2536,7 +2552,7 @@ static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
 
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
-static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_rsq64.png" /* rounded square, box-averaged shrink */, s_apps[app].id); }
+static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_round64b.png" /* b: box-averaged shrink */, s_apps[app].id); }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
 static int cache_thread(SceSize, void *) {
