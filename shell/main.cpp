@@ -964,7 +964,11 @@ static graph::Surface *app_icon(int app) {
             }
             if (ev >= 0) s_icon_surf[ev] = intrusive_ptr<graph::Surface>(), s_icon_app[ev] = -1;
         }
+        uint64_t lt = now_us();
         s_icon_surf[victim] = load_cached(cache);
+        lt = now_us() - lt;
+        static int slow;
+        if (lt > 25000 && slow++ < 10) xs_log("icon %s: %u ms to load", cache, (unsigned)(lt / 1000));
         s_icon_fresh = s_icon_surf[victim].get() != NULL;
         s_icon_loads++;
         if (!s_icon_surf[victim].get() && s_cache_done) {
