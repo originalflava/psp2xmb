@@ -1,17 +1,19 @@
 # CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 
-Pushed 2026-12-09, untested on hw: Step 2 tested OK (worst 14-28 ms), then
-- ea947f1 + fix: home strip SetActivate(false) only while s_touch_down or < 300 ms
-  after release (always-off froze SceShell's PS scroll: cards lined up, XMB on top).
-- Step 3: round_mask is now a rounded square (ICON_CORNER 5), cache `_rsq64.png`.
-  Old `*_round64b.png` files stay in the cache dir (unused, about 46 small files).
+Pushed 2026-12-09, untested on hw. Step 3 on hw: glow found, rounded icons OK.
+PS bug: both builds that SetActivate'd the home strip froze SceShell's PS scroll
+(screenshot: cards fanned out, XMB on top keeping input). Now: strip never touched
+(CLAUDE rule 11). After a sideways drag on the XMB: strip_to_home() if it moved.
+
+## New diagnostics in the log
+- `strip: x N, P pages, home H, xmb V`: strip page-0 x whenever it moves >= 16 px.
+- `buttons extra 0x...`: button bits above 0xFFFF (does SceShell see PS?).
 
 ## Next session
-1. Check the user's log/report: PS tap goes to LiveArea and back (home visible 0/1),
-   swipe left/right only moves categories, new icons have rounded corners.
-2. If PS still breaks: drop the strip SetActivate entirely and accept the swipe,
-   or ask the user for an xmbprobe run of the strip during PS.
-3. Focus glow BUILT: s_glow (RCO xmb_focus_glow, tools/make_glow.py), ICON_CACHE 10.
-   Check log for "focus glow found". Needs the NEW .rco installed too.
-4. Then Step 4: waveparam ribbon tuning (needs offsets: probe or Ghidra, ask first).
-5. H9 ring slots only if hitches > 16 ms come back.
+1. From the log: does PS move the strip (x to about -960) and hide the XMB?
+   If PS shows the card view with x unchanged, the XMB needs another "not home"
+   signal: use the strip log + `buttons extra` to pick one (no guessed offsets).
+2. Swipe: does the strip peek / snap back? `strip type` + `strip snap` lines.
+3. Boot hitch seen: layout worst 270 ms during the one-time icon re-conversion
+   (rounded icons). Expected once; recheck on a normal boot.
+4. Then Step 4 (waveparam): needs offsets from a probe or Ghidra; ask the user.

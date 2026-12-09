@@ -43,6 +43,7 @@
 8. One change per commit; build locally before pushing main. (user tests every CI artifact)
 9. Every build adds one `xs_log` line proving the new path ran. (8c23100 layout timing)
 10. Measure memory before spending it; plugin budget < 2 MiB, no video in SceShell. (user lock)
+11. Never SetActivate SceShell's home strip, not even briefly: PS button freezes in card view. (ea947f1, 2 builds)
 
 ## Session rules
 - Research cap: `state/vita_verified_facts.md`, then at most 3 `rg` lookups in local refs. Still unknown -> ask the user for a probe or Ghidra run.

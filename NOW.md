@@ -1,13 +1,15 @@
 # NOW (for you; overwritten each session)
 
 **Date:** 2026-12-09
-**Your last log:** Step 2 worked. Worst freeze went from 100-230 ms down to 14-28 ms.
+**Your last build:** glow and rounded icons work. PS button was broken by my swipe
+fix (frozen card view with the XMB still in control).
 
-**New build (install the latest CI artifact):**
-- PS button fixed: one tap goes to the running app's LiveArea again (the "cards
-  lined up with the XMB still on top" bug came from my swipe fix; now the strip
-  only ignores touch while your finger is on the screen).
-- Swipe left/right still only moves categories.
-- Icons: rounded squares instead of circles (all icons get re-made once, at boot).
+**New build:**
+- PS: I no longer touch SceShell's home strip at all, which is how PS worked
+  in the Step 1 build. One PS tap should go to the LiveArea and the XMB hides.
+- Swipe: the strip may peek a little while you swipe; when you let go it snaps
+  back home. A swipe can't land you on the LiveArea anymore.
+- The log now records the strip position and button bits, so if PS still
+  misbehaves the next log shows exactly what SceShell did.
 
-- Soft glow behind the selected icon. **Copy the new xmbshell.rco too** (the glow lives in it).
+**Please test:** PS tap on home (a few times), swipe left/right, then send the log.

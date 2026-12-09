@@ -22,7 +22,7 @@ Tag: [log] seen in device log, [code] in working code, [user] stated by user and
 - Settings: `sceAppMgrLaunchAppByName2ForShell` returns 0x000X0004 (fine). [log]
 - Idle frame cost avg 6-14 us. Hitches of 55-231 ms when icons load or a game is suspended. [log 2026-12-09]
 - Step 2 on hw: worst frame 14-28 ms (was 100-230), input arms after 7 frames. [log 2026-12-09]
-- Home strip SetActivate(false) while idle FREEZES SceShell's PS-button scroll (cards lined up). Only during touch. [log+user]
+- Home strip SetActivate(false), always or only during touch, breaks the PS button (frozen card view, XMB keeps input). Never touch it. [log+user+screenshot]
 - `exp_neg()` (main.cpp) is our libm-free exp; use it for smoothing. [code]
 - Boot guard `ux0:data/xmbshell.boot`; L held at boot skips plugins. [code]
 - Logs: `ur0:data/xmbshell/xmbshell.log` and `ux0:data/xmbshell.log` (both written per line, slow). [code]
