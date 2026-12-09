@@ -7,6 +7,9 @@ shadows, so they are baked into a 420x4 strip stretched to 420x544):
   border-left: 1px solid rgba(255,255,255,.3)
   box-shadow: -15px 0 25px rgba(0,0,0,.85)   (the 40 px left of the panel)
   box-shadow: inset 4px 0 10px rgba(0,0,0,.6)
+RGB is stored x4 (s0 = 80,80,100) and the plugin tints it with SetColor:
+0.25 grey = exactly the CSS colours (PS3 Black), a colorway's colour tints it.
+The slit is opaque white in the texture, so it reads as the tint's brightest.
 Straight alpha, standard library only."""
 import math, os, struct, zlib
 
@@ -26,7 +29,8 @@ def erf_cdf(x, sigma):  # how much of a blurred edge covers x
 
 def gradient(p):  # p: 0..1 across the panel
     s0, s1, s2 = (20/255, 20/255, 25/255, .65), (5/255, 5/255, 8/255, .90), (0, 0, 0, .95)
-    return lerp(s0, s1, p / .15) if p < .15 else lerp(s1, s2, (p - .15) / .85)
+    g = lerp(s0, s1, p / .15) if p < .15 else lerp(s1, s2, (p - .15) / .85)
+    return (g[0] * 4, g[1] * 4, g[2] * 4, g[3])
 
 row = []
 for x in range(W):
@@ -39,7 +43,7 @@ for x in range(W):
         px = gradient(p)
         depth = x - SHADOW + 0.5  # inset: a 4 px offset edge blurred 10 px
         px = over((0, 0, 0, .6 * (1 - erf_cdf(depth - 4, 5))), px)
-        if x == SHADOW: px = over((1, 1, 1, .3), px)  # the slit
+        if x == SHADOW: px = (1, 1, 1, .9)  # the slit (tinted to the panel's brightest)
     row.append(bytes(int(round(c * 255)) for c in px))
 
 raw = b"".join(b"\0" + b"".join(row) for _ in range(H))

@@ -1790,7 +1790,15 @@ static void opt_draw(void) {
     float a = s_opt_open ? 1.0f : 0.0f;
     if (s_opt_bg) {
         s_opt_bg->SetPos(480.0f - 210.0f, 0.0f, 0.0f); /* 420 wide: right edge on the screen's */
-        s_opt_bg->SetColor(1.0f, 1.0f, 1.0f, a); /* the texture carries the panel's own alpha */
+        /* the texture carries the panel's alpha; RGB x4, tinted to the colorway
+         * (the one being previewed while the Colour panel is open) */
+        int wp = s_opt_mode == OPT_WAVE ? s_opt_sel : s_wave_preset;
+        float c[3] = {0.25f, 0.25f, 0.25f};
+        if (!wave_preset_stock(wp) && wp != 1 /* PS3 Black: grey */) {
+            wave_preset_rgb(wp, c); /* the sky's horizon colour */
+            for (int i = 0; i < 3; i++) c[i] = c[i] * 0.9f;
+        }
+        s_opt_bg->SetColor(c[0], c[1], c[2], a);
     }
     if (s_opt_title) {
         static const wchar_t *const titles[7] = {L"Options", L"Information", L"Move to", L"XMB Settings", L"Hidden apps", L"Move to Folder", L"Colour"};

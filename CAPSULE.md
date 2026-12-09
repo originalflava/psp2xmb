@@ -12,6 +12,12 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 - psp2wpp loaded (taiGetModuleInfo "psp2wpp") -> wave_apply returns -7, ours off.
 - Old settings keys (silver, pearl...) no longer exist -> default PS3 Black.
 - Colour panel scrolls 8 rows (one per swatch plane).
+- Blue in PS3 Black: color_index was the slot index (29 = a Sony blue slot);
+  psp2wpp: custom waves use 0x1F only -> now 0x1F. preset_ps3_black all R==G==B.
+- Triangle panel tinted to the colorway: opt_panel.png RGB x4, SetColor 0.25 grey
+  (Black/Original) or the colorway's horizon x0.9 (the previewed one in Colour).
+- Keyboard: hw log said `name box missing` -> RCO not copied, or text_box failed to
+  build from style_text; awaiting user.
 ## Icons
 - Circle crop restored (106452b^), cache _round64b (old files reused), one
   square box 97/41, no IHDR reads. ICON_CACHE 10, 1 load/frame, none while
