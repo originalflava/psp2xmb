@@ -1,20 +1,20 @@
 # CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 
-Pushed 2026-12-09 after the a4b9f00 test (3 commits, untested on hw):
-1. Wave: preset = Sony effects_black shape/motion, colours only (black sky/fog,
-   silver edges). wave_apply registers it on all 32 slots at plugin start
-   (before SceShell picks the saved wave); no reapply on colour change needed.
-   Log: `wave: ps3black on N/32 slots (F failed), current wave C, 0 ms`.
-2. PS on home: ps_switch_poll() in on_home_page(): PS edge (0x10000) toggles
-   s_ps_switch; XMB hidden + no input/touch/snap. Off: PS again, x0 <= -480 or
-   home hidden, or x0 > -3 for 400 ms after it moved. Log `ps: switcher ...`.
-3. Icons: no circle crop; cache name _drawn64 (rebuilds; old _auto64 files unused).
+Pushed 2026-12-09 (untested on hw), after the 8bbc0e2 log:
+1. Wave: slate palette on every colour field (wave.cpp preset_ps3_black).
+   Registered at plugin start AND at theme done: the 8bbc0e2 log showed the
+   plugin-start registration alone was overwritten (stock blue wave on screen).
+2. Boot bubble flash: hide_bubbles() runs in the PageOpen hook too; if the
+   bubble group isn't built yet, home gets SetMetaAlpha(0) until it is (max 3 s).
+   Log: `bubbles hidden at page open|in frame`, `home veil off after N ms`.
+3. Icons: PS3 box 97/41 px; quad sized per icon aspect (PNG IHDR of the cache
+   file, s_icon_ar/s_row_ar); transparent border trimmed at conversion (_fit64).
+4. Layout: cat icons 76/53, BAR_Y PS3_Y(300), ITEM_SEL_Y PS3_Y(560).
+- Font: user says keep the base font (Step 6 dropped). New Rodin can't ship (licence).
+- PS switcher (8bbc0e2) works per log: toggles on PS, off on leaving home.
 
-## Open
-- Boot flash: if `current wave` at plugin start is already the saved wave, the
-  32-slot trick may be too late for frame 1; psp2wpp's next lever is hooking
-  SceShell's ScePafMisc_B9FB9BD6 (pd0:wave/waveparam.bin load), format unknown.
-- Bubble flash at boot: hide bubbles from the PageOpen hook of 5E9535B3 (not done).
-- PS3 rectangle icons (20:11, ICON0 320x176): needs pool (≈+50%/icon) and RCO
-  plane change; waiting for user go-ahead.
-- First-session layout worst 228 ms is boot + icon loading, not the wave (GPU).
+## Next
+- Log check: wave line twice (plugin start + theme done), veil timing, icon trim count.
+- If the wave still shows stock at boot until theme done: hook SceShell's
+  ScePafMisc_B9FB9BD6 (waveparam.bin load) — format unknown, research first.
+- Then: Level-2 menus (7), coldboot (8).

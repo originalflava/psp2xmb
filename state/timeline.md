@@ -9,7 +9,7 @@
 | 3 | Feel: smoothing already springs (B1); rounded-square crop BUILT; focus glow BUILT (user OK), ICON_CACHE 10 | user feel test |
 | 4 | BUILT 2026-12-09: wave presets (wave.cpp), PS3 Black + Stock | 672 B .bss |
 | 5 | Bubble-page suppression test | DROPPED: Step 1 found 7 widgets |
-| 6 | New Rodin subset font family | Step 1 headroom |
+| 6 | DROPPED 2026-12-09: user keeps the base font | - |
 | 7 | Level-2 menus (XMB Settings in place) | |
 | 8 | Coldboot via coldboot_plugin | |
 

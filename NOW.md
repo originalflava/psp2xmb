@@ -1,11 +1,10 @@
 # NOW (for you; overwritten each session)
 
 **Date:** 2026-12-09. Install the latest CI artifact.
-- Wave: PS3 Black is now Sony's own black wave (same smoothness as stock) with
-  only colours changed. It should boot straight into it. Off: `wave stock` in
-  ux0:data/xmbshell/settings.txt.
-- PS on home: XMB hides immediately, swipes/buttons go to the switcher only.
-  Press PS again or pick Home to get the XMB back.
-- Icons: all drawn as-is (no circle crop); they rebuild once on first boot.
+- Wave: near-black slate palette, no blue; applied twice at boot so it sticks.
+- Boot: the LiveArea bubbles should no longer flash (home stays blank until they're hidden).
+- Icons: PS3 sizes (97 px focused, 41 px others), each at its own shape; they rebuild once.
+- Category bar: smaller icons (76/53 px), more room under the category name.
+- Font: staying with the base font.
 
-**Please send:** the log, a photo of the wave right after boot, and of the PS switcher.
+**Please send:** the log + photos of the boot, the wave, and a game list with a wide icon.

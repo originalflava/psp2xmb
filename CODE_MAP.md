@@ -61,5 +61,5 @@ Use: find the symbol here, then read ~40 lines around file:line. Never read whol
 - CAPSULE.md (20): CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 - CLAUDE.md (51): xmbshell: PS3-style XMB inside SceShell (PS Vita 3.65 Enso, taiHEN `*main` plugin)
 - MAP.md (23): MAP: status at a glance (updated each session)
-- NOW.md (11): NOW (for you; overwritten each session)
+- NOW.md (10): NOW (for you; overwritten each session)
 - README.md (1): xmbshell
