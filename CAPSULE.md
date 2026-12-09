@@ -1,18 +1,24 @@
 # CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 
-Pushed 2026-12-09 (untested on hw): Step 7 e42fa2a, Step 8 try 959205c.
-## Step 7: XMB Settings in place
-- The XMB Settings app (system==2) -> cfg_inplace_open(): s_open_folder =
-  FOLDER_CFG (MAX_FOLDERS+1), s_flist = ENTRY_CFG(r) (MAX_APPS+64+r), CFG_ROWS 9.
-  layout_items draws them via cfg_line(); X -> launch_selected -> cfg_activate().
-  s_cfg_dirty rebinds row text. Left/O closes like a folder.
-- Wave row -> side panel OPT_WAVE "Colour": RCO planes xmb_swatch_0..7 +
-  xmb_swatch_sel (tools/make_swatch.py), swatch_draw(); up/down -> wave_preview()
-  (wave_apply 0.4 s); X saves; O/Triangle reverts to s_wave_preset.
-- k_tints: 0 Original (Sony, needs restart), 1 Silver (default) ... Ocean.
-- Hidden apps row still opens the side panel (OPT_HIDDEN); back closes it.
-## Step 8 try
-- First XMB show: s_page->SetMetaAlpha eased 0->1 over 1.4 s. Log `coldboot intro: done`.
-- Native coldboot_plugin: no local docs (research cap hit) -> needs a user probe/Ghidra.
+Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
+## Wave (shell/wave.cpp)
+- Presets: 0 Original (Sony), 1 PS3 Black (default: black sky, muted ribbon),
+  2 PS3 Auto (month colour by date, drifts around the 15th; dark-tinted night
+  21-05, ramps 05-07/18-21; re-applied every 10 min via wave_clock_tick in
+  update_clock), 3..14 months jan..dec.
+- Month colours = PS3 lines.qrc rgb-01..12.dds mid row (64x32 BGRA DDS in a
+  zlib QRCF). Sky/fog = the colour (zenith x0.42, horizon x0.80); ribbon =
+  translucent white with a hint (Inst alpha .55/.8).
+- psp2wpp loaded (taiGetModuleInfo "psp2wpp") -> wave_apply returns -7, ours off.
+- Old settings keys (silver, pearl...) no longer exist -> default PS3 Black.
+- Colour panel scrolls 8 rows (one per swatch plane).
+## Icons
+- Circle crop restored (106452b^), cache _round64b (old files reused), one
+  square box 97/41, no IHDR reads. ICON_CACHE 10, 1 load/frame, none while
+  moving (already in app_icon/s_icon_budget).
 ## Next
-- Log check: `xmb settings: open in place`, `colour swatches found`, `settings: wave X`.
+- Log check: `wave: <key> on 32/32`, `cache thread: ... circle-cropped`.
+- Not done: raw pre-scaled RGBA cache + async decode (needs Surface create+Copy
+  from raw; do only if scroll still hitches).
+- Battery %: needs ScePower_stub = new library (rule 1) -> user approval first.
+- PS3 layout tables: user sends xmb_plugin_normal.rco XML next; values /2.

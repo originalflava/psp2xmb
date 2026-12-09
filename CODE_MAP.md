@@ -64,7 +64,7 @@ Use: find the symbol here, then read ~40 lines around file:line. Never read whol
 - state/vita_verified_facts.md (42): Vita verified facts (3.65 Enso, SceShell `*main`)
 - bugs/INDEX.md (23): Bug index (status checked against code 2026-12-09; ids from xmbshell-review.md)
 - queues/feedback.md (1): Feedback inbox (append only during builds; drain at session end)
-- CAPSULE.md (18): CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
+- CAPSULE.md (24): CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 - CLAUDE.md (51): xmbshell: PS3-style XMB inside SceShell (PS Vita 3.65 Enso, taiHEN `*main` plugin)
 - MAP.md (23): MAP: status at a glance (updated each session)
 - NOW.md (12): NOW (for you; overwritten each session)
