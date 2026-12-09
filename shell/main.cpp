@@ -2423,6 +2423,30 @@ static void touch_input(void) {
 
 /* D-pad with key repeat when held; X launches. */
 static uint64_t s_bounce_t;
+/* PS3 idle dim: after 30 s without input the icons and text fade out and
+ * only the wave moves; the press that wakes it does nothing else */
+#define IDLE_US 30000000ull
+static uint64_t s_last_input;
+static int s_idle, s_idle_swallow;
+static ui::Widget *s_root;
+static void idle_tick(int active) {
+    static float a = 1.0f, set = -1.0f;
+    static uint64_t t;
+    uint64_t now = now_us();
+    float dt = t ? (float)(now - t) * 1e-6f : 0.0f;
+    t = now;
+    if (!active || s_opt_open || s_name_folder || !s_last_input) s_last_input = now, s_idle = 0;
+    if (!s_idle && now - s_last_input > IDLE_US) {
+        s_idle = 1;
+        xs_log("idle: XMB dimmed after 30 s");
+    }
+    if (!active) a = 1.0f; /* away: back at once */
+    else if (s_idle) a -= dt / 1.0f; /* 1 s out */
+    else a += dt / 0.25f; /* 0.25 s back */
+    if (a < 0.0f) a = 0.0f;
+    if (a > 1.0f) a = 1.0f;
+    if (s_root && a != set) set = a, s_root->SetMetaAlpha(a * a * (3.0f - 2.0f * a));
+}
 static void handle_input(void) {
     static unsigned held, old_buttons;
     static uint64_t next_repeat;
@@ -2432,6 +2456,22 @@ static void handle_input(void) {
     sceCtrlPeekBufferPositive(0, &pad, 1);
     unsigned pressed = pad.buttons & ~old_buttons;
     old_buttons = pad.buttons;
+    {   /* idle dim: any button, stick or touch counts; a wake press is swallowed until released */
+        SceTouchData td;
+        sce_paf_memset(&td, 0, sizeof td);
+        int touching = sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1) >= 0 && td.reportNum > 0;
+        int dx = (int)pad.lx - 128, dy = (int)pad.ly - 128;
+        int stick = (pad.lx || pad.ly) && (dx * dx + dy * dy > 60 * 60);
+        int any = pad.buttons || touching || stick;
+        if (any) {
+            if (s_idle) s_idle = 0, s_idle_swallow = 1, xs_log("idle: woken");
+            s_last_input = now_us();
+        }
+        if (s_idle_swallow) {
+            if (any) return;
+            s_idle_swallow = 0;
+        }
+    }
     if (s_name_folder) { /* the keyboard is up: its buttons */
         name_edit_poll();
         return;
@@ -2993,6 +3033,7 @@ static void frame(void *arg) {
         }
         if (armed) handle_input();
     }
+    idle_tick(vis && armed && !s_launch_frames);
     /* While the XMB has the buttons, SceShell's status bar is off for
      * input (as the hidden bubbles are): the D-pad selected the
      * notification corner under the XMB. */
@@ -3353,6 +3394,7 @@ static void open_page(void) {
     opt_draw(); /* hidden */
     s_bg = s_page->FindChild("xmb_bg");
     s_glow = s_page->FindChild("xmb_focus_glow");
+    s_root = s_page->FindChild("xmb_root");
     s_sub = (ui::Text *)s_page->FindChild("xmb_item_sub");
     s_empty = (ui::Text *)s_page->FindChild("xmb_empty");
     if (s_sub) s_sub->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
