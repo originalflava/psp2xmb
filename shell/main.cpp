@@ -1169,13 +1169,14 @@ static void layout_items(void) {
         float scale = box / ITEM_ICON_PX; /* the glow: the square box */
         float ar = 1.0f; /* every icon the same round shape in the PS3 box */
         float sx = (ar >= 1.0f ? box : box * ar) / ITEM_ICON_PX, sy = (ar >= 1.0f ? box / ar : box) / ITEM_ICON_PX;
-        /* firmware alpha tiers: focus 1, +-1 0.8, +-2 0.5, further 0.3; above the bar 0.48 */
+        /* PS3 (user's screenshot): focus 1, the rows below an even ~55% grey,
+         * fading after the third; above the bar 0.45 */
         float alpha;
-        if (r < 0.0f) alpha = 0.48f + 0.52f * f;
-        else if (d <= 1.0f) alpha = 0.8f + 0.2f * f;
-        else if (d <= 2.0f) alpha = 0.8f - 0.3f * (d - 1.0f);
-        else if (d <= 3.0f) alpha = 0.5f - 0.2f * (d - 2.0f);
-        else alpha = 0.3f;
+        if (r < 0.0f) alpha = 0.45f + 0.55f * f;
+        else if (d <= 1.0f) alpha = 0.55f + 0.45f * f;
+        else if (d <= 3.0f) alpha = 0.55f;
+        else if (d <= 4.0f) alpha = 0.55f - 0.2f * (d - 3.0f);
+        else alpha = 0.35f;
         if (pos != s_item) alpha *= 1.0f - DIM_FADE * s_dim;
         if (t) {
             float ts = 1.0f + (ITEM_TEXT_ACTIVE - 1.0f) * f;
@@ -1206,7 +1207,7 @@ static void layout_items(void) {
             }
             ic->SetPos(SEL_X + xo, y, 0.0f);
             ic->SetScale(sx, sy, 1.0f);
-            ic->SetColor(1.0f, 1.0f, 1.0f, alpha * fi * fi * (3.0f - 2.0f * fi));
+            ic->SetColor(1.0f, 1.0f, 1.0f, 0.92f * alpha * fi * fi * (3.0f - 2.0f * fi)); /* PS3: icons never fully solid */
         }
         if (s_sub && pos == s_item) {
             if (i != sub_entry || s_lists_gen != sub_gen) {
@@ -1573,8 +1574,9 @@ static void layout_bar(void) {
         float f = d > 1.0f ? 0.0f : 1.0f - d; /* 1 = selected */
         float scale = CAT_SCALE_INACTIVE + (CAT_SCALE_ACTIVE - CAT_SCALE_INACTIVE) * f;
         float y = BAR_Y + (BAR_Y_ACTIVE - BAR_Y) * f;
-        /* firmware alpha tiers: active 1, within 2 0.9, further 0.25 */
-        float alpha = d <= 1.0f ? 0.9f + 0.1f * f : d <= 2.0f ? 0.9f : d <= 3.0f ? 0.9f - 0.65f * (d - 2.0f) : 0.25f;
+        /* PS3 (user's screenshot): the selected category nearly solid, every
+         * other one see-through grey, the far ones fading out */
+        float alpha = d <= 1.0f ? 0.5f + 0.42f * f : d <= 3.0f ? 0.5f : d <= 4.0f ? 0.5f - 0.25f * (d - 3.0f) : 0.25f;
         if (i != s_selected) alpha *= (1.0f - DIM_FADE * s_dim) * (1.0f - fa);
         float fx = 0.0f; /* in a folder: the category steps 128 px left, 0.83x */
         if (i == s_selected) fx = -128.0f * fa, scale *= 1.0f - 0.17f * fa;
