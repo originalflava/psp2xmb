@@ -104,6 +104,11 @@ static int sfx_thread(SceSize, void *) {
         s_req = -1;
         if (id < 0) continue;
         int port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_MAIN, GRAIN, 48000, SCE_AUDIO_OUT_MODE_STEREO);
+        int main_err = port;
+        if (port < 0) /* SceShell may hold the main port: a voice port mixes the same */
+            port = sceAudioOutOpenPort(SCE_AUDIO_OUT_PORT_TYPE_VOICE, GRAIN, 48000, SCE_AUDIO_OUT_MODE_STEREO);
+        static int plays;
+        if (plays++ < 4) xs_log("sfx: play %s, main port 0x%08X, port 0x%08X, vol %d", k_file[id], main_err, port, s_vol);
         if (port < 0) {
             static int warned;
             if (!warned++) xs_log("sfx: no audio port 0x%08X", port);
@@ -132,7 +137,8 @@ static int sfx_thread(SceSize, void *) {
                     if (f < k) l = src[f * s.ch], r = src[f * s.ch + (s.ch - 1)];
                     buf[f * 2] = l, buf[f * 2 + 1] = r;
                 }
-                sceAudioOutOutput(port, buf); /* blocks this thread only */
+                int out = sceAudioOutOutput(port, buf); /* blocks this thread only */
+                if (out < 0 && plays <= 4) xs_log("sfx: output 0x%08X", out);
                 pos += k;
                 if (s_req >= 0) { /* newest wins */
                     next = s_req, s_req = -1;

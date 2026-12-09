@@ -27,9 +27,9 @@ Use: find the symbol here, then read ~40 lines around file:line. Never read whol
 ## shell/png.h (11 lines)
 - **defines**: XMBSHELL_PNG_H:2
 
-## shell/sfx.cpp (156 lines)
+## shell/sfx.cpp (162 lines)
 - **types**: Snd:33
-- **functions**: alias:31, sfx_enable:42, sfx_volume:44, sfx_play:49, le32:57, snd_load:60, sfx_thread:94, sfx_start:151
+- **functions**: alias:31, sfx_enable:42, sfx_volume:44, sfx_play:49, le32:57, snd_load:60, sfx_thread:94, sfx_start:157
 - **globals**: k_file:30, s_snd:38, s_req:39, s_sema:40, s_vol:43
 - **defines**: SFX_DIR "ur0:data/xmbshell/sounds/":23, GRAIN 256:24, RESIDENT_MAX (16 * 1024):25
 - **log tags**: sfx:99
