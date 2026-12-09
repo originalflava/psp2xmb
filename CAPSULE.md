@@ -8,6 +8,10 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
   on-screen keyboard in the side panel (0291d8a). Log `folder N: keyboard open`/`named`.
 - Rescan on home return when ux0:app folder count changes (rescan_if_installed);
   homebrew titles with iptv/video/player/... default to Video, music words to Music.
+- p15b fixes: switcher Home-card exit (pick X/O/tap + strip at 0 for 0.7 s clears
+  s_ps_switch), glow text copied every pass (settings value overlap), panel_repeat()
+  for panel/keyboard, sfx fade-out grain + 60 ms cursor throttle, worst layout frame
+  logs icon loads. Spikes 55/305 ms: unattributed until next log.
 - p15: keyboard works (user). Title bloom = RCO xmb_item_glow (shadow 12, white) under
   the selected title; unknown if paf shadow 0xC is a centred blur or an offset: check
   photo. PS3 Black sun_color 0. User wants a PS3-vs-ours aesthetic comparison: asked
