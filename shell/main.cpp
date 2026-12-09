@@ -1297,6 +1297,7 @@ static void launch_app(int app, int direct) {
         r = sceAppMgrLaunchAppByName2ForShell("NPXS10015", NULL, NULL);
         xs_log("settings ForShell: 0x%08X", r);
         if (r < 0) r = try_uri("settings_dlg:");
+        else if (!direct) s_la_app = app; /* lands on its LiveArea (p18): X there presses Start */
     } else if (sys) {
         r = try_uri(sys);
     } else if (!sceClibStrncmp(s_apps[app].id, "NPXS", 4)) {
@@ -3120,6 +3121,16 @@ static void la_dump(ui::Widget *w, int depth, int *lines) {
     (*lines)++;
     for (int i = 0; i < n; i++) la_dump(w->GetChild(i), depth + 1, lines);
 }
+static void la_dump_vis(ui::Widget *w, int depth, int *lines) {
+    if (!w || !w->IsVisible() || depth > 9 || *lines >= 120) return;
+    int n = w->GetChildrenNum();
+    const char *ty = w->GetTypeName();
+    const float *sz = (const float *)w->GetSize(0);
+    xs_log("la %*s%08X %s x %d size %dx%d kids %d", depth * 2, "", (unsigned)w->GetName().GetIDHash(), ty ? ty : "?",
+           (int)pos_x(w), sz ? (int)sz[0] : -1, sz ? (int)sz[1] : -1, n);
+    (*lines)++;
+    for (int i = 0; i < n; i++) la_dump_vis(w->GetChild(i), depth + 1, lines);
+}
 /* the blue haze that stays in every colorway: SceShell's home layers, once */
 static void home_probe(void) {
     static int done;
@@ -3136,26 +3147,37 @@ static void livearea_probe(void) {
     if (done || !s_strip) return;
     done = 1;
     int lines = 0;
-    for (int i = 0; i < s_strip->GetChildrenNum() && i < 4; i++) {
-        ui::Widget *pg = s_strip->GetChild(i);
-        xs_log("la page %d at x %d", i, (int)pos_x(pg));
-        if (i > 0) la_dump(pg, 0, &lines);
+    /* p18: the strip's own children are its content (scroll_view_parent) and
+     * two plane_buttons at x -450 / 450 (the page arrows): the LiveArea is in
+     * the content. Visible widgets only, with x */
+    if (s_strip->GetChildrenNum() > 0) la_dump_vis(s_strip->GetChild(0), 0, &lines);
+}
+/* the LiveArea's Start gate: the biggest visible button inside the strip's
+ * content (the home page has app_icon_2d bubbles, not buttons) */
+static void la_find_button(ui::Widget *w, int depth, ui::Widget **best, float *best_area) {
+    if (!w || !w->IsVisible() || depth > 10) return;
+    const char *ty = w->GetTypeName();
+    if (ty && sceClibStrstr(ty, "button")) {
+        const float *sz = (const float *)w->GetSize(0);
+        float a = sz ? sz[0] * sz[1] : 0.0f;
+        xs_log("livearea: button %08X %s size %dx%d", (unsigned)w->GetName().GetIDHash(), ty, sz ? (int)sz[0] : -1, sz ? (int)sz[1] : -1);
+        if (a > *best_area) *best = w, *best_area = a;
     }
+    for (int i = 0; i < w->GetChildrenNum(); i++) la_find_button(w->GetChild(i), depth + 1, best, best_area);
 }
 static int livearea_press(void) {
-    if (!s_strip) return 0;
-    for (int i = 1; i < s_strip->GetChildrenNum() && i < 6; i++) {
-        ui::Widget *pg = s_strip->GetChild(i);
-        if (!pg || !pg->IsVisible()) continue;
-        const char *ty = pg->GetTypeName();
-        if (!ty || sceClibStrncmp(ty, "plane_button", 12) != 0) continue;
-        xs_log("livearea: pressing %08X (page %d)", (unsigned)pg->GetName().GetIDHash(), i);
-        int r = ((ui::ButtonBase *)pg)->DoButtonEvent(ui::ButtonBase::CB_BTN_DECIDE);
-        xs_log("livearea: pressed 0x%08X", r);
-        return 1;
+    if (!s_strip || s_strip->GetChildrenNum() < 1) return 0;
+    ui::Widget *best = NULL;
+    float area = 0.0f;
+    la_find_button(s_strip->GetChild(0), 0, &best, &area);
+    if (!best) {
+        xs_log("livearea: no visible button to press");
+        return 0;
     }
-    xs_log("livearea: no visible button to press");
-    return 0;
+    xs_log("livearea: pressing %08X", (unsigned)best->GetName().GetIDHash());
+    int r = ((ui::ButtonBase *)best)->DoButtonEvent(ui::ButtonBase::CB_BTN_DECIDE);
+    xs_log("livearea: pressed 0x%08X", r);
+    return 1;
 }
 static void livearea_input(int on_la) {
     static int frames;
