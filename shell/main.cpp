@@ -356,6 +356,15 @@ struct App {
 };
 static App *s_apps;
 static int s_app_count;
+/* ROMs from ux0:roms (XMB Settings > ROMs, off by default): system 3 entries
+ * in Emulators, started in RetroArch (RETROVITA) with the core picked by the
+ * ROM's folder or extension. Paths kept apart: s_rom_path[s_rom_of[app]] */
+#define MAX_ROMS 160
+static int s_roms_on;
+static int s_roms_rescan; /* ROMs toggled: lists again on leaving XMB Settings */
+static char (*s_rom_path)[96];
+static short s_rom_core[MAX_ROMS];
+static short s_rom_of[MAX_APPS];
 static int s_item; /* selected position in the current category's list */
 static short *s_list[NCAT];    /* per category: app indices, sorted by title */
 static int s_list_n[NCAT];
@@ -379,7 +388,7 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 #define ENTRY_FOLDER(id) (MAX_APPS + (id))
 /* Step 7: XMB Settings opens in place like a folder; its rows are entries */
 #define ENTRY_CFG(r) (MAX_APPS + 64 + (r))
-#define CFG_ROWS 15 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange */
+#define CFG_ROWS 16 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs */
 static int s_cfg_dirty; /* a setting changed: rebind the rows' text */
 static int s_open_folder;      /* folder shown instead of the category list, 0 = none */
 static int s_folder_ret;       /* category list position to return to */
@@ -796,6 +805,110 @@ static void build_lists(void) {
     }
 }
 
+/* RetroArch Vita cores, by folder name or file extension */
+struct RomCore { const char *core; const char *words; };
+static const RomCore k_cores[] = {
+    {"fceumm", "nes fc famicom nintendo .nes .fds .unf"},
+    {"snes9x2005", "snes sfc superfamicom super nintendo .smc .sfc .swc .fig"},
+    {"gambatte", "gb gbc gameboy .gb .gbc .dmg"},
+    {"mgba", "gba advance .gba"},
+    {"genesis_plus_gx", "genesis megadrive md mastersystem sms gamegear gg segacd sega .md .gen .smd .sms .gg .sg"},
+    {"pcsx_rearmed", "psx ps1 playstation .cue .pbp .chd .m3u"},
+    {"mednafen_pce_fast", "pce pcengine turbografx tg16 .pce"},
+    {"mednafen_ngp", "ngp ngpc neogeopocket .ngp .ngc"},
+    {"mednafen_wswan", "wonderswan ws wsc .ws .wsc"},
+    {"stella2014", "atari2600 a2600 2600 .a26"},
+    {"fbalpha2012", "arcade fba fbneo mame neogeo cps1 cps2 .zip"},
+};
+#define NCORES ((int)(sizeof k_cores / sizeof k_cores[0]))
+static int word_in(const char *words, const char *w) { /* w is lower case */
+    int n = sceClibStrnlen(w, 32);
+    if (!n) return 0;
+    for (const char *p = words; *p;) {
+        const char *e = p;
+        while (*e && *e != ' ') e++;
+        if (e - p == n && !sceClibStrncmp(p, w, n)) return 1;
+        p = *e ? e + 1 : e;
+    }
+    return 0;
+}
+static void lower_copy(char *d, int n, const char *s) {
+    int i = 0;
+    for (; s[i] && i < n - 1; i++) d[i] = s[i] >= 'A' && s[i] <= 'Z' ? s[i] + 32 : s[i];
+    d[i] = 0;
+}
+static int rom_core(const char *folder, const char *file) {
+    char w[32];
+    if (folder) {
+        lower_copy(w, sizeof w, folder);
+        for (int c = 0; c < NCORES; c++)
+            if (word_in(k_cores[c].words, w)) return c;
+    }
+    const char *dot = NULL;
+    for (const char *p = file; *p; p++)
+        if (*p == '.') dot = p;
+    if (!dot) return -1;
+    lower_copy(w, sizeof w, dot);
+    for (int c = 0; c < NCORES; c++)
+        if (word_in(k_cores[c].words, w)) return c;
+    return -1;
+}
+static int s_rom_n;
+static void add_rom(const char *dir, const char *folder, const char *file) {
+    if (s_rom_n >= MAX_ROMS || s_app_count >= MAX_APPS - 1) return;
+    int core = rom_core(folder, file);
+    if (core < 0) return;
+    int k = s_rom_n++;
+    sceClibSnprintf(s_rom_path[k], 96, "%s/%s", dir, file);
+    s_rom_core[k] = (short)core;
+    int i = s_app_count++;
+    App *a = &s_apps[i];
+    sce_paf_memset(a, 0, sizeof *a);
+    sceClibSnprintf(a->id, sizeof a->id, "ROM%05d", k);
+    int t = 0;
+    for (; file[t] && t < 63; t++) a->title[t] = (unsigned char)file[t];
+    while (t > 0 && a->title[t] != '.') t--; /* no extension */
+    a->title[t > 0 ? t : 63] = 0;
+    w_copy(a->stitle, 64, a->title);
+    a->system = 3;
+    a->cat = 7; /* Emulators */
+    a->user_cat = -1;
+    a->icon_failed = a->bg_failed = 1; /* the placeholder icon */
+    s_rom_of[i] = (short)k;
+}
+static void scan_roms(void) {
+    s_rom_n = 0;
+    SceIoStat st;
+    if (sceIoGetstat("ux0:app/RETROVITA/eboot.bin", &st) < 0) {
+        xs_log("roms: RetroArch (RETROVITA) not installed, not listing");
+        return;
+    }
+    if (!s_rom_path) s_rom_path = (char (*)[96])sce_paf_malloc(96 * MAX_ROMS);
+    if (!s_rom_path) return;
+    SceUID d = sceIoDopen("ux0:roms");
+    if (d < 0) {
+        xs_log("roms: no ux0:roms (0x%08X)", d);
+        return;
+    }
+    SceIoDirent e;
+    char sub[96];
+    while (sceIoDread(d, &e) > 0 && s_rom_n < MAX_ROMS) {
+        if (e.d_name[0] == '.') continue;
+        if (!SCE_S_ISDIR(e.d_stat.st_mode)) {
+            add_rom("ux0:roms", NULL, e.d_name);
+            continue;
+        }
+        sceClibSnprintf(sub, sizeof sub, "ux0:roms/%s", e.d_name);
+        SceUID d2 = sceIoDopen(sub);
+        if (d2 < 0) continue;
+        SceIoDirent f;
+        while (sceIoDread(d2, &f) > 0 && s_rom_n < MAX_ROMS)
+            if (f.d_name[0] != '.' && !SCE_S_ISDIR(f.d_stat.st_mode)) add_rom(sub, e.d_name, f.d_name);
+        sceIoDclose(d2);
+    }
+    sceIoDclose(d);
+    xs_log("roms: %d listed%s", s_rom_n, s_rom_n >= MAX_ROMS ? " (limit)" : "");
+}
 static void scan_apps(void) {
     if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
     if (!s_apps) return;
@@ -807,6 +920,7 @@ static void scan_apps(void) {
         scan_dir("ux0:app", 0, sfo);
         scan_dir("vs0:app", 1, sfo);
     }
+    if (s_roms_on) scan_roms();
     if (s_app_count >= MAX_APPS) xs_log("apps: list full at %d, some apps not shown", MAX_APPS);
     if (s_app_count < MAX_APPS) {
         /* our own entry in Settings: the XMB's settings */
@@ -1280,6 +1394,17 @@ static void launch_app(int app, int direct) {
         cfg_inplace_open();
         return;
     }
+    if (s_apps[app].system == 3) { /* a ROM: RetroArch with core + content */
+        int k = s_rom_of[app];
+        char u[256];
+        sceClibSnprintf(u, sizeof u, "psgm:play?titleid=RETROVITA&param=app0:/%s_libretro.self&param2=%s", k_cores[s_rom_core[k]].core, s_rom_path[k]);
+        if (s_page) s_page->Hide();
+        s_launch_frames = 1;
+        int r = sceAppMgrLaunchAppByUri(0x20000, u);
+        xs_log("rom %s: 0x%08X", u, r);
+        if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
+        return;
+    }
     if (!app_runnable(app)) {
         xs_log("launch %s: no eboot.bin, not launching", s_apps[app].id);
         return;
@@ -1467,7 +1592,7 @@ static int folder_items(int id) {
 
 /* the app goes to the top of its list, cursor with it */
 static void mark_played(int app) {
-    if (app < 0 || s_apps[app].system == 2) return;
+    if (app < 0 || s_apps[app].system >= 2) return; /* not XMB Settings or ROMs (ids change per scan) */
     s_apps[app].played = ++s_played_max;
     {
         alignas(8) char raw[64]; /* as update_clock: plain integers, no destructor */
@@ -1771,6 +1896,7 @@ static int menu_actions(int *a) {
     if (s_opt_folder) a[n++] = A_OPEN, a[n++] = A_RENAME, a[n++] = A_NEW_FOLDER, a[n++] = A_DEL_FOLDER;
     else if (s_open_folder) a[n++] = A_START, a[n++] = A_INFO, a[n++] = A_OUT_FOLDER, a[n++] = A_HIDE;
     else a[n++] = A_START, a[n++] = A_INFO, a[n++] = A_MOVE, a[n++] = A_TO_FOLDER, a[n++] = A_HIDE;
+    if (!s_opt_folder && s_opt_app >= 0 && s_apps[s_opt_app].system == 3) n = 2; /* ROMs: Start, Information (ids change per scan) */
     /* ux0:app games and homebrew only, never Sony's apps or the suspended one */
     if (!s_opt_folder && s_opt_app >= 0 && s_apps[s_opt_app].system == 0 && s_opt_app != s_running_app) a[n++] = A_DELETE;
     return n;
@@ -1840,6 +1966,7 @@ static void save_settings_now(void) {
     n += sceClibSnprintf(b + n, sizeof b - n, "wave %s\n", wave_preset_key(s_wave_preset));
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\nidle %d\n", s_sort_az, s_vol_level, s_bat_on, s_idle_opt);
+    n += sceClibSnprintf(b + n, sizeof b - n, "roms %d\n", s_roms_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "order ");
     for (int r = 0; r < NCAT; r++) b[n++] = (char)('0' + cat_at_rank(r));
     b[n++] = '\n';
@@ -1866,6 +1993,7 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "volume ", 7) == 0 && l[7] >= '0' && l[7] <= '2') s_vol_level = l[7] - '0';
         if (sceClibStrncmp(l, "battery ", 8) == 0) s_bat_on = l[8] != '0';
         if (sceClibStrncmp(l, "idle ", 5) == 0 && l[5] >= '0' && l[5] <= '4') s_idle_opt = l[5] - '0';
+        if (sceClibStrncmp(l, "roms ", 5) == 0) s_roms_on = l[5] == '1';
         if (sceClibStrncmp(l, "order ", 6) == 0) { /* a permutation of 0..7, or ignored */
             uint8_t rk[NCAT];
             int seen = 0, ok = 1;
@@ -2007,6 +2135,9 @@ static void cfg_line(int r, wchar_t *line) {
         w_cat_ascii(line, 64, k_idle_name[s_idle_opt]);
     } else if (r == 14) {
         w_copy(line, 64, L"Arrange categories");
+    } else if (r == 15) {
+        w_copy(line, 64, L"ROMs (ux0:roms):  ");
+        w_cat_ascii(line, 64, s_roms_on ? "Shown" : "Hidden");
     } else {
         char b[32];
         sceClibSnprintf(b, sizeof b, "Hidden apps (%d)", hidden_count());
@@ -2287,6 +2418,11 @@ static void cfg_activate(int r) {
         xs_log("settings: idle dim %d s", k_idle_s[s_idle_opt]);
     } else if (r == 14) {
         arrange_begin();
+    } else if (r == 15) {
+        s_roms_on = !s_roms_on;
+        save_settings();
+        xs_log("settings: roms %d", s_roms_on);
+        s_roms_rescan = 1; /* after the panel: the lists change under it */
     } else {
         s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
         opt_set_mode(OPT_HIDDEN);
@@ -3557,6 +3693,11 @@ static void frame(void *arg) {
     /* debounced state.txt write: XMB in front and ~1.5 s without a move */
     if (s_state_dirty && s_xmb_front && now_us() - s_state_t > STATE_FLUSH_US) save_state();
     if (s_settings_dirty && now_us() - s_settings_t > STATE_FLUSH_US) save_settings_now();
+    if (s_roms_rescan && !s_open_folder) {
+        s_roms_rescan = 0;
+        s_ux0_dirs = -2;
+        rescan_if_installed();
+    }
     if (s_uninst_state == 2) { /* an app was deleted: the lists again */
         s_uninst_state = 0;
         xs_log("delete %s: 0x%08X", s_uninst_id, s_uninst_res);
@@ -3736,6 +3877,7 @@ static int cache_thread(SceSize, void *) {
             /* only while the XMB is in front: a conversion takes ~130 KB of
              * SceShell's heap for a moment, never while an app is starting */
             while (!s_xmb_front) sceKernelDelayThread(250 * 1000);
+            if (s_apps[i].system == 3) continue; /* ROMs: no icon */
             if (pass == 0) {
                 icon_src_path(i, path, sizeof path);
                 icon_cache_name(i, name, sizeof name);
