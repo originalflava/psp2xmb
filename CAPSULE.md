@@ -8,6 +8,9 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
   on-screen keyboard in the side panel (0291d8a). Log `folder N: keyboard open`/`named`.
 - Rescan on home return when ux0:app folder count changes (rescan_if_installed);
   homebrew titles with iptv/video/player/... default to Video, music words to Music.
+- Look (user Vita screenshot vs PS3): shadow-copy glow invisible on hw -> RCO plane
+  xmb_title_bloom (row_glow, 30%, text width 0.55 em/char). Alphas: cats 50%/.92,
+  rows 55% even then fade, icons x0.92. Needs new RCO.
 - p15c: NPXS apps arm s_la_app (Email lands on its LiveArea; X -> psgm:play then
   ForShell). Stock wave can't be restored live (no getter): labelled 'after restart'.
   Settings writes debounced (1.5 s / leaving home). Async icons NOT done: paf decode
