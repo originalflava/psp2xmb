@@ -2587,46 +2587,7 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
  *    on black): circle crop
  *  - anything else (PS1 covers, NFS U2): kept square/rectangular
  * Returns 1 when the circle crop applies. */
-static int s_icons_kept, s_icons_circle;
-static int px_near(const uint8_t *a, const uint8_t *b, int tol) {
-    for (int i = 0; i < 3; i++) {
-        int d = (int)a[i] - (int)b[i];
-        if (d > tol || d < -tol) return 0;
-    }
-    return 1;
-}
-static int wants_circle(const uint8_t *px, int w, int h) {
-    const uint8_t *c[4] = {px, px + (w - 1) * 4, px + ((h - 1) * w) * 4, px + ((h - 1) * w + w - 1) * 4};
-    for (int i = 0; i < 4; i++)
-        if (c[i][3] < 200) return 0; /* transparent corner: the art has its own shape */
-    for (int i = 1; i < 4; i++)
-        if (!px_near(c[0], c[i], 24)) return 0; /* corners differ: full-bleed art */
-    const uint8_t *m[4] = {px + (1 * w + w / 2) * 4, px + ((h - 2) * w + w / 2) * 4, px + ((h / 2) * w + 1) * 4,
-                           px + ((h / 2) * w + w - 2) * 4};
-    int art = 0;
-    for (int i = 0; i < 4; i++) art += !px_near(c[0], m[i], 48);
-    return art >= 3; /* letterbox bars (2 midpoints flat) stay rectangular */
-}
-
-/* the bubbles' round crop, with a 1.5 px soft edge */
-static void round_mask(uint8_t *px, int w, int h) {
-    float cx = (w - 1) * 0.5f, cy = (h - 1) * 0.5f, r = (w < h ? w : h) * 0.5f;
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            float dx = x - cx, dy = y - cy, d2 = dx * dx + dy * dy;
-            float a;
-            if (d2 <= (r - 1.5f) * (r - 1.5f)) continue;
-            if (d2 >= r * r) a = 0.0f;
-            else {
-                /* distance from the edge, without sqrt: linear in d2 over the band */
-                float lo = (r - 1.5f) * (r - 1.5f), hi = r * r;
-                a = 1.0f - (d2 - lo) / (hi - lo);
-            }
-            uint8_t *p = px + (y * w + x) * 4;
-            p[3] = (uint8_t)(p[3] * a);
-        }
-}
-
+static int s_icons_kept;
 static int s_convert_round; /* set by the caller for icons */
 
 static int convert_to_cache(const char *path, const char *cache_name, int shrink) {
@@ -2653,8 +2614,7 @@ static int convert_to_cache(const char *path, const char *cache_name, int shrink
         return 0;
     }
     if (s_convert_round) {
-        if (wants_circle(px, w, h)) round_mask(px, w, h), s_icons_circle++;
-        else s_icons_kept++;
+        s_icons_kept++; /* every icon as drawn: no crop (one shape rule for all) */
     }
     int r = png_write_rgba(cache, px, w, h);
     sce_paf_free(px);
@@ -2671,7 +2631,7 @@ static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
 
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
-static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_auto64.png" /* shape per icon (wants_circle), box-averaged shrink */, s_apps[app].id); }
+static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_drawn64.png" /* as drawn, box-averaged shrink */, s_apps[app].id); }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
 static int cache_thread(SceSize, void *) {
@@ -2701,7 +2661,7 @@ static int cache_thread(SceSize, void *) {
             sceKernelDelayThread(2000); /* stay out of the UI's way */
         }
     s_cache_done = 1;
-    xs_log("cache thread: %d files checked (new icons: %d kept as drawn, %d circle-cropped)", made, s_icons_kept, s_icons_circle);
+    xs_log("cache thread: %d files checked (new icons: %d, all as drawn)", made, s_icons_kept);
     return sceKernelExitDeleteThread(0);
 }
 

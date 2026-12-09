@@ -1,21 +1,20 @@
 # CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 
-Step 4 pushed 2026-12-09, untested on hw. Earlier (also untested): app-switcher
-check in on_home_page(), per-icon shape (cache _auto64).
+Pushed 2026-12-09 after the a4b9f00 test (3 commits, untested on hw):
+1. Wave: preset = Sony effects_black shape/motion, colours only (black sky/fog,
+   silver edges). wave_apply registers it on all 32 slots at plugin start
+   (before SceShell picks the saved wave); no reapply on colour change needed.
+   Log: `wave: ps3black on N/32 slots (F failed), current wave C, 0 ms`.
+2. PS on home: ps_switch_poll() in on_home_page(): PS edge (0x10000) toggles
+   s_ps_switch; XMB hidden + no input/touch/snap. Off: PS again, x0 <= -480 or
+   home hidden, or x0 > -3 for 400 ms after it moved. Log `ps: switcher ...`.
+3. Icons: no circle crop; cache name _drawn64 (rebuilds; old _auto64 files unused).
 
-## Step 4 (shell/wave.cpp, paf_wave_stub.S)
-- wave_apply(preset): resolves ScePaf by module NID (CEX list), text base via
-  sceKernelGetModuleInfo, registers the preset under scePafGraphicsCurrentWave,
-  then CurrentWave=0x20 + UpdateCurrentWave(idx, 1.5 s).
-- wave_boot_apply(0 s): first at plugin start (before the home page, settings
-  loaded early), again at theme done only if that failed. Guard + latch wave.try.
-  Re-applied with a 1.5 s blend on return home if the wave colour changed.
-- Presets: k_presets {ps3black, stock}. Add colourways = new fill function + row.
-- Log lines: `wave: ps3black on wave N (...): set R, update U` or a reason.
-
-## Next session
-1. Log: did the wave line appear, r/u values, did it look right (screenshot)?
-   Tune in preset_ps3_black only (scale.y, translation, time_step, edge colors).
-2. If boot crashed: crash.txt last stage "wave preset"; wave.try then disables it.
-3. Strip gap check / icon shapes from the previous build: verify.
-4. Next steps: New Rodin font (6), Level-2 menus incl. a Wave row (7), coldboot (8).
+## Open
+- Boot flash: if `current wave` at plugin start is already the saved wave, the
+  32-slot trick may be too late for frame 1; psp2wpp's next lever is hooking
+  SceShell's ScePafMisc_B9FB9BD6 (pd0:wave/waveparam.bin load), format unknown.
+- Bubble flash at boot: hide bubbles from the PageOpen hook of 5E9535B3 (not done).
+- PS3 rectangle icons (20:11, ICON0 320x176): needs pool (≈+50%/icon) and RCO
+  plane change; waiting for user go-ahead.
+- First-session layout worst 228 ms is boot + icon loading, not the wave (GPU).

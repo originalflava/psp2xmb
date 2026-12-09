@@ -8,7 +8,7 @@
 - `quick_menu_open()` and input-ownership code: locked.
 - Top-right date/clock (C1): stays.
 - Custom folder names: presets only, no keyboard picker.
-- Icons: shape per icon (user 2026-12-09): transparent corners kept, circle-on-flat-bg cropped round, rest rectangular. No rounded square.
+- Icons: all drawn as-is, no crop (user 2026-12-09, mixed circles looked bad). PS3 20:11 rectangle frame proposed, pool-limited.
 - Touch: sideways swipe = XMB categories only, SceShell strip must not follow (user 2026-12-09).
 - Font: subset of PS3 New Rodin (SCE-PS3-NR-*) as its own PAF font family.
 - Later: Level-2 menus (XMB Settings in place), native ScePaf coldboot (`coldboot_plugin`).
