@@ -664,9 +664,12 @@ static void save_played(void) {
     write_file(PLAYED_PATH, s.p, on);
 }
 
+/* the suspended app, listed first in its category (-1: none) */
+static int s_running_app = -1;
 /* list order: most recently used first, then by title */
 static int app_before(int a, int b) {
     if ((s_apps[a].system == 2) != (s_apps[b].system == 2)) return s_apps[a].system == 2; /* XMB Settings on top */
+    if ((a == s_running_app) != (b == s_running_app)) return a == s_running_app;
     if (!s_sort_az && s_apps[a].played != s_apps[b].played) return s_apps[a].played > s_apps[b].played;
     return wless(s_apps[a].title, s_apps[b].title);
 }
@@ -1785,6 +1788,25 @@ static void start_cat_next(void) {
     xs_log("settings: start in %d", s_start_cat);
 }
 
+/* back on the home screen: which app is suspended (once per return, not per frame) */
+static void update_running_app(void) {
+    SceInt32 ids[8];
+    int n = sceAppMgrGetRunningAppIdListForShell(ids, 8), found = -1;
+    for (int k = 0; k < n && k < 8 && found < 0; k++) {
+        char tid[16] = {0};
+        if (sceAppMgrGetNameById(ids[k], tid) < 0) continue;
+        for (int i = 0; i < s_app_count; i++)
+            if (s_apps[i].system != 2 && !sceClibStrncmp(s_apps[i].id, tid, 9)) {
+                found = i;
+                break;
+            }
+    }
+    if (found == s_running_app) return;
+    s_running_app = found;
+    xs_log("running app: %s (%d running)", found >= 0 ? s_apps[found].id : "none", n);
+    if (s_app_count) build_lists();
+}
+
 static void cfg_line(int r, wchar_t *line) {
     line[0] = 0;
     if (r == 0) {
@@ -2825,6 +2847,7 @@ static void frame(void *arg) {
     if (vis != s_last_vis) {
         if (!vis) s_launch_frames = 0;
         if (vis) read_button_assign(); /* the setting may have changed */
+        if (vis) update_running_app();
         xs_log("home visible %d", vis);
         if (vis) notice_probe(s_home);
         log_mem(vis ? "home" : "away", 1);
