@@ -3114,6 +3114,11 @@ static void open_page(void) {
     if (s_opt_glow) s_opt_glow->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     xs_log("row glow %s", s_opt_glow ? "found" : "missing (old rco?)");
     s_name_box = (ui::TextBox *)s_page->FindChild("xmb_name_box");
+    if (!s_name_box && s_plugin) {
+        /* the RCO text_box never builds (3 hw logs): ask paf's factory for one */
+        s_name_box = (ui::TextBox *)s_plugin->CallFactoryWidget("text_box", s_page);
+        xs_log("name box from factory: %p", s_name_box);
+    }
     if (s_name_box) s_name_box->SetColor(1.0f, 1.0f, 1.0f, 0.0f); /* never drawn: the IME shows the text */
     xs_log("name box %s", s_name_box ? "found" : "missing (old rco?)");
     xs_log("text shadow: PS3 25%% grey (rco)");
