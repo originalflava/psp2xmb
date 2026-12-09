@@ -1245,6 +1245,7 @@ static int app_runnable(int app) {
 
 /* One documented flag, one request: retrying with other flags showed the
  * system's error dialog for the first try and could stack launches. */
+static int s_la_app = -1; /* app whose LiveArea the XMB opened */
 static int try_uri(const char *uri) {
     int r = sceAppMgrLaunchAppByUri(0x20000, uri);
     xs_log("uri %s: 0x%08X", uri, r);
@@ -1280,15 +1281,24 @@ static void launch_app(int app, int direct) {
     } else if (sys) {
         r = try_uri(sys);
     } else if (!sceClibStrncmp(s_apps[app].id, "NPXS", 4)) {
-        /* Sony's built-in apps (Friends, Calendar...): psgm:open gives "This
-         * operation is temporarily unavailable"; SceShell's own call starts
-         * them, as for Settings */
-        r = sceAppMgrLaunchAppByName2ForShell(s_apps[app].id, NULL, NULL);
-        xs_log("launch %s ForShell: 0x%08X", s_apps[app].id, r);
-        if (r < 0) {
+        /* Sony's built-in apps (Friends, Calendar, Email...): psgm:open gives
+         * "This operation is temporarily unavailable"; SceShell's own call
+         * opens them, as for Settings. Some (Email, p15b log) land on their
+         * LiveArea: X there must start them, so it is armed for this app.
+         * From that LiveArea (direct): psgm:play first, ForShell again if refused. */
+        if (direct) {
             sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[app].id);
             r = try_uri(uri);
         }
+        if (r < 0) {
+            r = sceAppMgrLaunchAppByName2ForShell(s_apps[app].id, NULL, NULL);
+            xs_log("launch %s ForShell: 0x%08X", s_apps[app].id, r);
+        }
+        if (r < 0 && !direct) {
+            sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[app].id);
+            r = try_uri(uri);
+        }
+        if (r >= 0 && !direct) s_la_app = app; /* X on its LiveArea starts it */
     } else {
         if (!direct) {
             sceClibSnprintf(uri, sizeof uri, "psgm:open?titleid=%s", s_apps[app].id);
@@ -1505,7 +1515,6 @@ static void folder_close(void) {
     anim_go(&s_fold_anim, 0.0f, FOLD_ANIM_MS);
 }
 
-static int s_la_app = -1; /* app whose LiveArea the XMB opened */
 static void cfg_activate(int r);
 static void launch_selected(void) {
     int c = cur_cfg(s_item);
@@ -1520,7 +1529,7 @@ static void launch_selected(void) {
     }
     int app = cur_app(s_item);
     if (app < 0) return;
-    s_la_app = s_apps[app].system ? -1 : app;
+    s_la_app = s_apps[app].system ? -1 : app; /* launch_app arms it for Sony's NPXS apps too */
     launch_app(app, 0);
     mark_played(app);
     save_state();
