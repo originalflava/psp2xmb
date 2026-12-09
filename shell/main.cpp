@@ -3096,7 +3096,7 @@ static void hide_bubbles(const char *when) {
             bubble_dump(bubbles, 0, &lines);
         }
     }
-    if (s_home_veil && (s_bubbles_hidden || now_us() - s_veil_t > 3000000)) {
+    if (s_home_veil && (s_bubbles_hidden || now_us() - s_veil_t > 1500000)) { /* was 3 s: the bubbles are only found once it lifts */
         if (s_home_veil == s_home) s_home_veil->SetMetaAlpha(1.0f);
         xs_log("home veil off after %d ms (bubbles %s)", (int)((now_us() - s_veil_t) / 1000), s_bubbles_hidden ? "hidden" : "not found");
         s_home_veil = NULL;
@@ -3136,7 +3136,7 @@ static void frame(void *arg) {
     hide_bubbles("in frame");
     /* first boot: the lists, a moment after the home screen is up */
     static int frames, boot_done;
-    if (s_bubbles_hidden && !boot_done && ++frames >= 30) {
+    if (s_bubbles_hidden && !boot_done && ++frames >= 8) { /* was 30 frames */
         boot_done = 1;
         load_settings();
         read_button_assign();
