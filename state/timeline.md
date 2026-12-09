@@ -1,0 +1,19 @@
+# Timeline (one build per session; each tested on hardware before the next)
+
+## HOT
+| Step | Scope | Gate |
+|---|---|---|
+| 0 | Workflow docs, CODE_MAP, build.sh | done 2026-12-09 |
+| 1 | Memory probe, measure only: free main memory, paf heap free, pool use at boot, idle, scroll, LiveArea, game or Adrenaline suspended; list hidden topmenu bubble pages | log from user |
+| 2 | Hitches: per-slot icon invalidation, 1 icon load per frame, log ring + svc thread, vis_frames arm-on-release, png.cpp:122 leak, delete scan_bubbles/s_bubble_ref | worst frame < 16 ms with a game suspended |
+| 3 | Feel: exp_neg smoothing, rounded-square icon crop, shared 64x64 focus glow | user feel test |
+| 4 | Wave: waveparam ribbon tuning | 0 KB extra |
+| 5 | Bubble-page suppression test | only if Step 1 shows real KB |
+| 6 | New Rodin subset font family | Step 1 headroom |
+| 7 | Level-2 menus (XMB Settings in place) | |
+| 8 | Coldboot via coldboot_plugin | |
+
+---
+## COLD: history
+- 2026-12-07: A1-A2, B1-B4, C1-C3, status bar fade, touch (9b097ad).
+- Earlier: build 1 crash and memory fixes (c269088), step 0 layout timing (8c23100).

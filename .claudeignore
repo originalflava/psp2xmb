@@ -1,0 +1,12 @@
+.git/
+build/
+.toolchain/
+refs/
+*.suprx
+*.skprx
+*.velf
+*.rco
+*.zip
+*.png
+*.log
+shell/rco/texture/
