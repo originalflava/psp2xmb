@@ -2523,7 +2523,7 @@ static void livearea_input(int on_la) {
      * the home-visible timeout in frame() never runs on a LiveArea */
     static int waited;
     if (s_launch_frames) {
-        if (++waited < 90) return; /* 1.5 s */
+        if (++waited < 30) return; /* 0.5 s */
         s_launch_frames = 0, waited = 0;
         xs_log("livearea: start didn't leave, X armed again");
     }
@@ -3258,6 +3258,21 @@ static void notice_probe(ui::Widget *home) {
     static int done;
     if (done || !home) return;
     done = 1;
+    /* v3: 9910C239 is in neither home's siblings nor the shell plugin's list,
+     * and closes ~2 s after home with no button: the boot animation's plugin? */
+    static const char *const names[] = {"coldboot_plugin", "boot_plugin", "safety_plugin", "notice_plugin"};
+    for (int k = 0; k < 4; k++) {
+        Plugin *pl = Plugin::Find(names[k]);
+        if (!pl) continue;
+        int pn = (int)pl->draw_order.size(), pl_lines = 0;
+        xs_log("notice probe: %s %p, %d pages", names[k], pl, pn);
+        for (int i = 0; i < pn && i < 16; i++) {
+            ui::Scene *sc = pl->draw_order[i].page;
+            if (!sc) continue;
+            xs_log("  page %08X visible %d kids %d", (unsigned)sc->GetName().GetIDHash(), sc->IsVisible() ? 1 : 0, sc->GetChildrenNum());
+            notice_text(sc, 1, &pl_lines);
+        }
+    }
     if (!s_shell_plugin) return xs_log("notice probe: no shell plugin");
     int n = (int)s_shell_plugin->draw_order.size(), lines = 0;
     xs_log("notice probe: shell plugin %p, %d pages", s_shell_plugin, n);
@@ -3275,9 +3290,12 @@ static int is_base_page(uint32_t h) {
            h == 0x9910C239u;
 }
 
+static void *s_close_plugin; /* the plugin of the page being closed (PageClose hook) */
+extern "C" void xs_set_close_plugin(void *p) { s_close_plugin = p; }
 extern "C" void xs_page_event(uint32_t hash, int open) {
     static int count;
     if (count++ < 200) xs_log("page %s %08X", open ? "open " : "close", hash);
+    if (!open && hash == 0x9910C239u) xs_log("  (owner %p, coldboot_plugin %p)", s_close_plugin, Plugin::Find("coldboot_plugin"));
     if (is_base_page(hash)) return;
     if (open) {
         for (int i = 0; i < s_overlays; i++)

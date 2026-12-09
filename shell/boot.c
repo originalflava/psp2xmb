@@ -26,6 +26,7 @@ void xs_set_statusbar(void *scene);
 void xs_page_event(uint32_t hash, int open);
 void xs_page_closing(uint32_t hash);
 void xs_set_shell_plugin(void *plugin);
+void xs_set_close_plugin(void *plugin);
 
 static tai_hook_ref_t s_av_ref, s_open_ref, s_close_ref;
 static SceUID s_av_hook = -1, s_open_hook = -1, s_close_hook = -1;
@@ -39,6 +40,7 @@ static int page_close_patched(void *plugin, const void *id, const void *param) {
     if (id) {
         uint32_t h = id_hash(id);
         xs_page_closing(h);
+        xs_set_close_plugin(plugin);
         xs_page_event(h, 0);
     }
     return TAI_CONTINUE(int, s_close_ref, plugin, id, param);
