@@ -2343,8 +2343,11 @@ static void bubble_dump(ui::Widget *w, int depth, int *lines) {
     for (int i = 0; i < n; i++) bubble_dump(w->GetChild(i), depth + 1, lines);
 }
 
-static void frame(void *arg) {
-    (void)arg;
+/* Boot flash: the home page is veiled (meta alpha 0) from PageOpen until its
+ * bubbles exist and are hidden, at most 3 s. */
+static ui::Widget *s_home_veil;
+static uint64_t s_veil_t;
+static void hide_bubbles(const char *when) {
     if (!s_bubbles_hidden && s_home) {
         ui::Widget *bubbles = find_hash(s_home, HASH_BUBBLES, 0);
         if (bubbles) {
@@ -2355,11 +2358,21 @@ static void frame(void *arg) {
             ui::Widget *dots = find_hash(s_home, HASH_PAGE_DOTS, 0);
             if (dots) dots->Hide();
             s_bubbles_hidden = 1;
-            xs_log("bubbles hidden (dots %p)", dots);
+            xs_log("bubbles hidden %s (dots %p)", when, dots);
             int lines = 0;
             bubble_dump(bubbles, 0, &lines);
         }
     }
+    if (s_home_veil && (s_bubbles_hidden || now_us() - s_veil_t > 3000000)) {
+        if (s_home_veil == s_home) s_home_veil->SetMetaAlpha(1.0f);
+        xs_log("home veil off after %d ms (bubbles %s)", (int)((now_us() - s_veil_t) / 1000), s_bubbles_hidden ? "hidden" : "not found");
+        s_home_veil = NULL;
+    }
+}
+
+static void frame(void *arg) {
+    (void)arg;
+    hide_bubbles("in frame");
     /* first boot: the lists, a moment after the home screen is up */
     static int frames, boot_done;
     if (s_bubbles_hidden && !boot_done && ++frames >= 30) {
@@ -2873,6 +2886,11 @@ extern "C" void xs_set_home(void *scene) {
         s_overlays = 0; /* a new home starts clean: a missed close can't hide the XMB for good */
     }
     s_home = (ui::Widget *)scene;
+    hide_bubbles("at page open");
+    if (!s_bubbles_hidden && s_home) {
+        s_home->SetMetaAlpha(0.0f); /* no bubble flash: veiled until they are hidden */
+        s_home_veil = s_home, s_veil_t = now_us();
+    }
 }
 extern "C" void xs_set_statusbar(void *scene) { s_statusbar = (ui::Widget *)scene; }
 
@@ -2885,6 +2903,7 @@ extern "C" void xs_page_closing(uint32_t hash) {
         s_strip = NULL;
         s_bubble_root = NULL;
         s_bubbles_hidden = 0;
+        s_home_veil = NULL;
         s_la_app = -1; /* its LiveArea cards go with it */
     } else if (hash == 0xFFD7E3F0u) {
         xs_log("status bar closing");
