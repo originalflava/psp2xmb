@@ -1,14 +1,13 @@
 # NOW (for you; overwritten each session)
 
 **Date:** 2026-12-09
-**Confirmed working:** PS button, ABM titles, focus glow.
+**New build: Step 4, PS3 Black wave.** Install the latest CI artifact.
+- At boot the wave fades (1.5 s) to black sky, no fog, a narrower dark band with
+  silver edges, slower motion. Changes nothing on flash; a reboot without the
+  plugin is stock.
+- Off switch: add the line `wave stock` to ux0:data/xmbshell/settings.txt.
+- If changing wave colour in Settings, coming home re-applies it to the new colour.
+- Safety: if a boot ever crashes in the wave step, the plugin sits out one boot,
+  then the wave stays off for good (file ux0:data/xmbshell/wave.try; delete it to retry).
 
-**New build:**
-- App switcher (PS on home): the XMB now hides and lets go of input there,
-  so swipes only move SceShell's cards. Back on home it returns.
-- Icons: each icon keeps its own shape. Round/transparent ones as drawn, Email-style
-  circles on a black square get cropped round, PS1/NFS-style art stays rectangular.
-  All icons are re-made once after boot (give it a few seconds).
-
-**If the XMB doesn't show at all on home**, hold L at boot to skip plugins and
-send the log: the new switcher check would be misreading the home screen.
+**Please send:** a photo/screenshot of the wave + the log.

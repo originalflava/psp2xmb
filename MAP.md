@@ -13,7 +13,7 @@
 | Scroll smoothness | TESTING | Step 2 pushed |
 | Icons with game suspended | TESTING | Step 2 evicts off-screen icons |
 | Memory headroom | KNOWN | heap 2.3-2.5 MB free; texture pools nearly full |
-| Wave ribbon tuning | TODO | Step 4 |
+| Wave PS3 Black preset | TESTING | Step 4, settings.txt "wave stock" = off |
 | Icon shape per icon + glow | TESTING | cache _auto64 |
 | ABM titles | OK | max_len fix |
 | Swipe = XMB only / switcher | TESTING | XMB hides in app switcher |

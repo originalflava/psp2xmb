@@ -25,6 +25,9 @@ Tag: [log] seen in device log, [code] in working code, [user] stated by user and
 - Home strip SetActivate(false), always or only during touch, breaks the PS button (frozen card view, XMB keeps input). Never touch it. [log+user+screenshot]
 - PS press on home: buttons extra 0x40000000, then pages 2D42C31C + A3C0A317 open -> XMB hides. Works when strip untouched. [log]
 - App switcher (PS on home, glowing Home + fanned cards): strip page 0 at x -5/-23, extra page. Normal home x 0. [log 2026-12-09]
+- Wave: psp2wpp (MIT) registers a SceWaveParam (0x2A0 B) via ScePaf text+0xa7590 (FUN_810a8080) with
+  ctx text+0x7f7b8, table text+0x9d40e (CEX 3.60-3.74 same offsets); live refresh = scePafGraphicsCurrentWave=0x20
+  then scePafGraphicsUpdateCurrentWave(idx, secs). Stubs: shell/paf_wave_stub.S (NIDs from SDK db). [ref, untested]
 - `exp_neg()` (main.cpp) is our libm-free exp; use it for smoothing. [code]
 - Boot guard `ux0:data/xmbshell.boot`; L held at boot skips plugins. [code]
 - Logs: `ur0:data/xmbshell/xmbshell.log` and `ux0:data/xmbshell.log` (both written per line, slow). [code]
