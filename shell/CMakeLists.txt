@@ -32,6 +32,8 @@ target_link_libraries(xmbshell
   SceAudio_stub     # XMB sound effects (user-requested)
   ScePower_stub     # battery % next to the clock (user-approved)
   SceKernelModulemgr_stub # wave.cpp: ScePaf text base (Step 4)
+  SceSysmodule_stub_weak     # app delete: loads the promoter (user-requested)
+  ScePromoterUtil_stub_weak  # app delete: scePromoterUtilityDeletePkg, as VitaShell
   gcc)
 vita_create_self(xmbshell.suprx xmbshell UNSAFE CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/xmbshell.yml)
 

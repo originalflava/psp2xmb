@@ -27,6 +27,8 @@
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
+#include <psp2/promoterutil.h>
+#include <psp2/sysmodule.h>
 #include <psp2/touch.h>
 #include <stdarg.h>
 
@@ -1726,17 +1728,19 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
 enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME };
 /* OPT_MENU rows depend on what Triangle was pressed on */
-enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER };
+enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
 static int menu_actions(int *a) {
     int n = 0;
     if (s_opt_folder) a[n++] = A_OPEN, a[n++] = A_RENAME, a[n++] = A_NEW_FOLDER, a[n++] = A_DEL_FOLDER;
     else if (s_open_folder) a[n++] = A_START, a[n++] = A_INFO, a[n++] = A_OUT_FOLDER, a[n++] = A_HIDE;
     else a[n++] = A_START, a[n++] = A_INFO, a[n++] = A_MOVE, a[n++] = A_TO_FOLDER, a[n++] = A_HIDE;
+    /* ux0:app games and homebrew only, never Sony's apps or the suspended one */
+    if (!s_opt_folder && s_opt_app >= 0 && s_apps[s_opt_app].system == 0 && s_opt_app != s_running_app) a[n++] = A_DELETE;
     return n;
 }
 static const wchar_t *const k_action_names[] = {L"Start", L"Information", L"Move to...", L"Move to Folder...", L"Remove from Folder",
-                                                L"Hide", L"Open", L"Rename", L"Create Folder", L"Delete Folder"};
+                                                L"Hide", L"Open", L"Rename", L"Create Folder", L"Delete Folder", L"Delete"};
 /* OPT_FOLDER rows: "Create Folder", then this category's folders */
 static int folder_at(int k) {
     for (int i = 0; i < MAX_FOLDERS; i++)
@@ -1960,6 +1964,34 @@ static void cfg_line(int r, wchar_t *line) {
 }
 
 static int s_del_armed, s_del_row; /* folder waiting for its second Delete press */
+static int s_del_app = -1;         /* app waiting for its second Delete press */
+/* app deletion: Sony's promoter (as VitaShell / the LiveArea delete), on its
+ * own thread; frame() rescans when it is done */
+static volatile int s_uninst_state; /* 0 idle, 1 running, 2 finished */
+static volatile int s_uninst_res;
+static char s_uninst_id[12];
+static int uninst_thread(SceSize, void *) {
+    int r = sceSysmoduleLoadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL);
+    int loaded = r >= 0;
+    if (r >= 0) r = scePromoterUtilityInit();
+    if (r >= 0) {
+        r = scePromoterUtilityDeletePkg(s_uninst_id);
+        scePromoterUtilityExit();
+    }
+    if (loaded) sceSysmoduleUnloadModuleInternal(SCE_SYSMODULE_INTERNAL_PROMOTER_UTIL);
+    s_uninst_res = r;
+    s_uninst_state = 2;
+    return sceKernelExitDeleteThread(0);
+}
+static void app_uninstall(int app) {
+    if (s_uninst_state || app < 0 || s_apps[app].system) return;
+    sceClibMemcpy(s_uninst_id, s_apps[app].id, 10);
+    s_uninst_id[9] = 0;
+    s_uninst_state = 1;
+    SceUID t = sceKernelCreateThread("xmbshell_delete", uninst_thread, 0xA0, 0x4000, 0, 0, NULL);
+    if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) s_uninst_state = 0, xs_log("delete %s: thread 0x%08X", s_uninst_id, t);
+    else xs_log("delete %s: started", s_uninst_id);
+}
 static void opt_line(int r, wchar_t *line) {
     line[0] = 0;
     const App *a = s_opt_app >= 0 ? &s_apps[s_opt_app] : NULL;
@@ -1969,6 +2001,8 @@ static void opt_line(int r, wchar_t *line) {
         if (r < n) w_copy(line, 64, k_action_names[acts[r]]);
         if (r < n && acts[r] == A_DEL_FOLDER && s_del_armed == s_opt_folder && s_del_row == r && s_opt_sel == r)
             w_copy(line, 64, L"Delete Folder: press again");
+        if (r < n && acts[r] == A_DELETE && s_del_app == s_opt_app && s_del_row == r && s_opt_sel == r)
+            w_copy(line, 64, L"Delete app and its data? Press again");
         break;
     }
     case OPT_FOLDER:
@@ -2105,7 +2139,7 @@ static void swatch_draw(void) {
 static void opt_set_mode(int m) {
     s_opt_mode = m;
     s_opt_sel = s_opt_top = 0;
-    s_del_armed = 0;
+    s_del_armed = 0, s_del_app = -1;
     if (m == OPT_MOVE && s_opt_app >= 0) s_opt_sel = s_apps[s_opt_app].cat;
     opt_draw();
 }
@@ -2317,6 +2351,17 @@ static void opt_apply(void) {
             name_edit_begin(id);
             break;
         }
+        case A_DELETE:
+            /* first press only asks; deleting can't be undone */
+            if (s_del_app != app || s_del_row != r) {
+                s_del_app = app, s_del_row = r;
+                opt_draw();
+                break;
+            }
+            s_del_app = -1;
+            opt_close();
+            app_uninstall(app);
+            break;
         case A_DEL_FOLDER:
             /* first press only asks: the folder's apps go back to the category */
             if (s_del_armed != f || s_del_row != r) {
@@ -3329,6 +3374,12 @@ static void frame(void *arg) {
     /* debounced state.txt write: XMB in front and ~1.5 s without a move */
     if (s_state_dirty && s_xmb_front && now_us() - s_state_t > STATE_FLUSH_US) save_state();
     if (s_settings_dirty && now_us() - s_settings_t > STATE_FLUSH_US) save_settings_now();
+    if (s_uninst_state == 2) { /* an app was deleted: the lists again */
+        s_uninst_state = 0;
+        xs_log("delete %s: 0x%08X", s_uninst_id, s_uninst_res);
+        s_ux0_dirs = -2; /* forces the rescan */
+        rescan_if_installed();
+    }
     update_dim();
     update_clock();
     opt_glow_pulse();
