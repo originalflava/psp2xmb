@@ -11,6 +11,10 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 - Look: title glow REMOVED (user: bloom bar = ugly rectangle; shadow copy invisible).
   Don't retry a title glow without asking. Alphas: cats 50%/.92,
   rows 55% even then fade, icons x0.92. Needs new RCO.
+- p18: LiveArea strip pages are plane_buttons (EB5C6F62 visible); X on Sony apps =
+  DoButtonEvent(CB_BTN_DECIDE) on it (untested). Delete got 0x80103A07: steps now logged.
+  Haze not the wave sun/fog: `hp` probe dumps home layers. Arrange categories: s_cat_rank,
+  cat_vpos/cat_next by rank, settings `order`, CFG row 14, Select shortcut.
 - p17: ForShell from a LiveArea only re-opens it (new app id each time); probe
   `la ...` dumps the LiveArea tree on first X (find the Start gate next). Folder view:
   bar stays at 50%, crumb/chevron on ITEM_SEL_Y. Wave: sun + Fog0 light = zenith (haze).
