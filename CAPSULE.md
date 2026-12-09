@@ -1,6 +1,16 @@
 # CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 
 Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
+## 2026-12-09 late (untested on hw)
+- Boot WARNING notice = coldboot_plugin page 9910C239: SetMetaAlpha 0 when seen.
+- NPXS apps launch via sceAppMgrLaunchAppByName2ForShell (psgm:open = "temporarily unavailable").
+- Keyboard: text_box via CallFactoryWidget fallback; log `name box from factory`.
+- Icons: raw cache <id>_r64.raw (XR01 + RGBA), new Surface + Copy; ICON_CACHE 8.
+- XMB Settings rows 10-12: Sort, Sound volume, Battery %; Start in cycles categories
+  (start_cat); Delete Folder needs two presses; suspended app first in its category.
+- LiveArea X re-armed 0.5 s after a start that didn't leave.
+- User: no FPS counter. Emulator ROM launching (RetroArch + standalone) wanted:
+  needs user's ROM folders and emulator per system.
 ## Wave (shell/wave.cpp)
 - Presets: 0 Original (Sony), 1 PS3 Black (default: black sky, muted ribbon),
   2 PS3 Auto (month colour by date, drifts around the 15th; dark-tinted night
