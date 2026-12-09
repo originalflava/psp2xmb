@@ -15,6 +15,7 @@
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/threadmgr.h>
 #include <stdint.h>
+#include <stddef.h>
 
 extern "C" void xs_log(const char *fmt, ...);
 extern "C" void *sce_paf_malloc(size_t size);
@@ -24,8 +25,10 @@ extern "C" void *sce_paf_malloc(size_t size);
 #define RESIDENT_MAX (16 * 1024)
 
 enum { SFX_CURSOR, SFX_DECIDE, SFX_CANCEL, SFX_OPTION, SFX_CATEGORY, SFX_OK, SFX_NG, SFX_N };
-static const char *const k_file[SFX_N] = {"snd_cursor.wav", "snd_decide.wav", "snd_cancel.wav", "snd_option.wav",
-                                          "snd_category_decide.wav", "snd_system_ok.wav", "snd_system_ng.wav"};
+/* cursor, option and category are the PS3's decide sound (user: same file):
+ * loaded once, aliased. No error sound (user removed it). */
+static const char *const k_file[SFX_N] = {NULL, "snd_decide.wav", "snd_cancel.wav", NULL, NULL, "snd_system_ok.wav", NULL};
+static int alias(int id) { return id == SFX_CURSOR || id == SFX_OPTION || id == SFX_CATEGORY ? SFX_DECIDE : id; }
 
 struct Snd {
     int16_t *pcm; /* resident PCM, or NULL: stream from the file */
@@ -39,7 +42,9 @@ static SceUID s_sema = -1;
 extern "C" void sfx_enable(int on) { s_on = on; }
 
 extern "C" void sfx_play(int id) {
-    if (!s_on || s_sema < 0 || id < 0 || id >= SFX_N || !s_snd[id].ok) return;
+    if (id < 0 || id >= SFX_N) return;
+    id = alias(id);
+    if (!s_on || s_sema < 0 || !s_snd[id].ok) return;
     s_req = id;
     sceKernelSignalSema(s_sema, 1);
 }
@@ -48,6 +53,7 @@ static uint32_t le32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | 
 
 /* reads the header, keeps short sounds; 1 = playable */
 static int snd_load(int id) {
+    if (!k_file[id]) return 0;
     char path[64];
     sceClibSnprintf(path, sizeof path, SFX_DIR "%s", k_file[id]);
     SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
@@ -82,9 +88,10 @@ static int snd_load(int id) {
 
 static int sfx_thread(SceSize, void *) {
     int16_t *buf = (int16_t *)sce_paf_malloc(GRAIN * 4); /* one stereo grain */
-    int found = 0, resident = 0;
-    for (int i = 0; i < SFX_N; i++) found += snd_load(i), resident += s_snd[i].pcm ? (int)s_snd[i].bytes : 0;
-    xs_log("sfx: %d/%d sounds (%d KB resident), %s", found, SFX_N, resident / 1024, buf ? "ready" : "no buffer");
+    int found = 0, files = 0, resident = 0;
+    for (int i = 0; i < SFX_N; i++)
+        files += k_file[i] != NULL, found += snd_load(i), resident += s_snd[i].pcm ? (int)s_snd[i].bytes : 0;
+    xs_log("sfx: %d/%d sounds (%d KB resident), %s", found, files, resident / 1024, buf ? "ready" : "no buffer");
     if (!buf) return 0;
     for (;;) {
         sceKernelWaitSema(s_sema, 1, NULL);

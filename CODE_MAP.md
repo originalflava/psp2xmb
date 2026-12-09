@@ -27,12 +27,12 @@ Use: find the symbol here, then read ~40 lines around file:line. Never read whol
 ## shell/png.h (11 lines)
 - **defines**: XMBSHELL_PNG_H:2
 
-## shell/sfx.cpp (144 lines)
-- **types**: Snd:30
-- **functions**: sfx_enable:39, sfx_play:41, le32:47, snd_load:50, sfx_thread:83, sfx_start:139
-- **globals**: k_file:27, s_snd:35, s_req:36, s_sema:37
-- **defines**: SFX_DIR "ur0:data/xmbshell/sounds/":22, GRAIN 256:23, RESIDENT_MAX (16 * 1024):24
-- **log tags**: sfx:87
+## shell/sfx.cpp (151 lines)
+- **types**: Snd:33
+- **functions**: alias:31, sfx_enable:42, sfx_play:44, le32:52, snd_load:55, sfx_thread:89, sfx_start:146
+- **globals**: k_file:30, s_snd:38, s_req:39, s_sema:40
+- **defines**: SFX_DIR "ur0:data/xmbshell/sounds/":23, GRAIN 256:24, RESIDENT_MAX (16 * 1024):25
+- **log tags**: sfx:94
 
 ## shell/wave.cpp (399 lines)
 - **types**: Col:23, V4:24, WaveParam:26, Tint:197
