@@ -3010,6 +3010,7 @@ static void open_page(void) {
     s_name_box = (ui::TextBox *)s_page->FindChild("xmb_name_box");
     if (s_name_box) s_name_box->SetColor(1.0f, 1.0f, 1.0f, 0.0f); /* never drawn: the IME shows the text */
     xs_log("name box %s", s_name_box ? "found" : "missing (old rco?)");
+    xs_log("text shadow: PS3 25%% grey (rco)");
     swatch_draw(); /* hidden now: found after opt_draw, they sat at the centre until the Colour panel */
     xs_log("colour swatches %s", s_swatch[0] && s_swatch_sel ? "found" : "missing (old rco?)");
     xs_log("focus glow %s", s_glow ? "found" : "missing (old rco?)");
