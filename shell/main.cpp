@@ -916,6 +916,7 @@ static int icon_distance(int app) {
 /* Main-thread icon loads (file read + decode) are the scroll hitches: at most
  * one per frame, none while the list moves. layout_items sets the budget. */
 static int s_icon_budget;
+static uint64_t s_icon_hold_until; /* no icon loads before this (just back home) */
 static graph::SurfacePool *surface_pool(void);
 #define ICON_BYTES (16 * 1024) /* one 64x64 RGBA icon in the pool */
 
@@ -1053,6 +1054,9 @@ static void layout_items(void) {
      * waiting retry here (texture only, no text relayout) */
     static float last_scroll = -1.0f;
     s_icon_budget = fabs_(s_item_scroll - last_scroll) < 0.01f ? 1 : 0; /* settled or crawling in */
+    /* just back home (switcher, an app): SceShell is still loading its own
+     * pages and an icon read then took 442 ms (p16 log); wait 0.8 s */
+    if (now_us() < s_icon_hold_until) s_icon_budget = 0;
     last_scroll = s_item_scroll;
     for (int k = 0; k < ITEM_SLOTS && s_icon_budget > 0; k++) {
         int a = bound[k];
@@ -3196,6 +3200,7 @@ static void frame(void *arg) {
         if (!vis && s_settings_dirty) save_settings_now(); /* leaving home: an app may never give it back */
         if (!vis) s_launch_frames = 0;
         if (vis) read_button_assign(); /* the setting may have changed */
+        if (vis) s_icon_hold_until = now_us() + 800000;
         if (vis) rescan_if_installed();
         if (vis) update_running_app();
         xs_log("home visible %d", vis);
