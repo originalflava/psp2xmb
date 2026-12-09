@@ -1539,12 +1539,18 @@ static int s_opt_mode, s_opt_top; /* s_opt_top: first row shown (scrolling lists
 
 /* (s_cat_hidden: declared with the category bar) */
 #define XS_SETTINGS_PATH "ux0:data/xmbshell/settings.txt"
+/* Step 4: wave presets (wave.cpp). 0 = PS3 Black (default), see k_presets */
+extern "C" int wave_apply(int preset);
+extern "C" int wave_preset_count(void);
+extern "C" const char *wave_preset_key(int i);
+static int s_wave_preset;
 static void save_settings(void) {
     char b[128];
     int n = 0;
     for (int c = 0; c < NCAT; c++)
         if (s_cat_hidden[c]) n += sceClibSnprintf(b + n, sizeof b - n, "hide %d\n", c);
     n += sceClibSnprintf(b + n, sizeof b - n, "start_last %d\n", s_start_last);
+    n += sceClibSnprintf(b + n, sizeof b - n, "wave %s\n", wave_preset_key(s_wave_preset));
     SceUID fd = sceIoOpen(XS_SETTINGS_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (fd >= 0) sceIoWrite(fd, b, n), sceIoClose(fd);
 }
@@ -1560,6 +1566,15 @@ static void load_settings(void) {
             s_cat_hidden[l[5] - '0'] = 1;
     for (char *l = b; *l; l++)
         if (sceClibStrncmp(l, "start_last ", 11) == 0) s_start_last = l[11] != '0';
+    for (char *l = b; *l; l++)
+        if (sceClibStrncmp(l, "wave ", 5) == 0)
+            for (int i = 0; i < wave_preset_count(); i++) {
+                const char *k = wave_preset_key(i);
+                int n = 0;
+                while (k[n] && l[5 + n] == k[n]) n++;
+                char e = l[5 + n];
+                if (!k[n] && (e == '\n' || e == '\r' || e == ' ' || !e)) s_wave_preset = i;
+            }
 }
 
 static int hidden_count(void) {
@@ -2225,6 +2240,9 @@ static int s_last_vis = -1;
 static int s_show_next; /* >0: show the page after a frame of layout */
 static int s_theme_loaded;
 volatile int s_xmb_front; /* the XMB is on screen: background work may run */
+static int s_wave_applied = -1; /* wave index our preset is on, < 0: none */
+#define WAVE_LATCH "ux0:data/xmbshell/wave.try"
+extern "C" unsigned scePafGraphicsCurrentWave;
 /* Step 0 measurement: layout cost per frame while the XMB is up (no I/O per frame) */
 static unsigned s_lt_count, s_lt_worst, s_lt_over8;
 static uint64_t s_lt_sum;
@@ -2302,6 +2320,22 @@ static void frame(void *arg) {
         s_theme_loaded = 1;
         load_theme_icons();
         xs_stage("theme done");
+        /* Step 4 wave preset: inside the boot guard, plus its own latch: if
+         * a boot died in it, the latch file stays and the wave is never tried
+         * again (until the user deletes ux0:data/xmbshell/wave.try) */
+        {
+            SceUID lf = sceIoOpen(WAVE_LATCH, SCE_O_RDONLY, 0);
+            if (lf >= 0) {
+                sceIoClose(lf);
+                xs_log("wave: a boot crashed in the wave preset before: presets off (delete " WAVE_LATCH ")");
+            } else if (s_wave_preset >= 0 && wave_preset_key(s_wave_preset)[0] != 's') {
+                lf = sceIoOpen(WAVE_LATCH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+                if (lf >= 0) sceIoClose(lf);
+                xs_stage("wave preset");
+                s_wave_applied = wave_apply(s_wave_preset);
+                sceIoRemove(WAVE_LATCH);
+            }
+        }
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
         log_mem("boot", 1);
         start_log_thread();
@@ -2341,6 +2375,8 @@ static void frame(void *arg) {
     if (vis != s_last_vis) {
         if (!vis) s_launch_frames = 0;
         if (vis) read_button_assign(); /* the setting may have changed */
+        if (vis && s_wave_applied >= 0 && scePafGraphicsCurrentWave != (unsigned)s_wave_applied)
+            s_wave_applied = wave_apply(s_wave_preset); /* the user picked another wave colour */
         xs_log("home visible %d", vis);
         log_mem(vis ? "home" : "away", 1);
         s_mem_due[0] = now_us() + 2000000, s_mem_due[1] = now_us() + 10000000;

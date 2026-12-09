@@ -4,13 +4,13 @@ cmake_minimum_required(VERSION 3.16)
 if(NOT DEFINED CMAKE_TOOLCHAIN_FILE)
   set(CMAKE_TOOLCHAIN_FILE "$ENV{VITASDK}/share/vita.toolchain.cmake" CACHE PATH "VitaSDK toolchain")
 endif()
-project(xmbshell C CXX)
+project(xmbshell C CXX ASM)
 # taihen's TAI_CONTINUE needs K&R-style casts, which C23 rejects.
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_EXTENSIONS ON)
 include("$ENV{VITASDK}/share/vita.cmake" REQUIRED)
 
-add_executable(xmbshell boot.c main.cpp png.cpp libc_shim.c)
+add_executable(xmbshell boot.c main.cpp png.cpp wave.cpp paf_wave_stub.S libc_shim.c)
 target_compile_options(xmbshell PRIVATE -O2 -Wall -Wno-unused-parameter -fno-builtin -fshort-wchar
   "$<$<COMPILE_LANGUAGE:CXX>:-fno-rtti;-fno-exceptions;-Wno-sign-compare;-Wno-unused-function>"
   "-D__declspec(x)=")
@@ -26,6 +26,7 @@ target_link_libraries(xmbshell
   SceRegistryMgr_stub
   SceAppMgr_stub
   SceDriverUser_stub
+  SceKernelModulemgr_stub # wave.cpp: ScePaf text base (Step 4)
   gcc)
 vita_create_self(xmbshell.suprx xmbshell UNSAFE CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/xmbshell.yml)
 
