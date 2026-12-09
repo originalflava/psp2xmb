@@ -1862,11 +1862,10 @@ static int move_item(int it) {
  * row or a category icon is selected. In a folder, a drag to the right or a
  * tap on the breadcrumb goes back. The top 32 px stay the system's (tray). */
 #define TOUCH_CAT_PX 70
-/* a finger is on the XMB (or lifted < 300 ms ago): SceShell's home strip
- * must not take that drag. Only then: a PS press needs the strip live. */
-static volatile int s_touch_down;
-static uint64_t s_touch_up_t;
-#define TOUCH_HOLD_US 300000
+/* SceShell's home strip follows a sideways drag too (it never gets switched
+ * off: SetActivate(false) on it, even briefly, broke the PS button later).
+ * After a sideways drag on the XMB, the strip is snapped back home. */
+static int s_strip_snap;
 #define TOUCH_ROW_PX ITEM_STEP /* screen px per row */
 static void touch_input(void) {
     static int down, sx, sy, ly, axis, applied, start_item;
@@ -1884,7 +1883,6 @@ static void touch_input(void) {
             return;
         }
         down = 1, sx = x, sy = ly = y, axis = 0, applied = 0, start_item = s_item, t0 = tl = now, vy = 0.0f;
-        s_touch_down = 1;
         static int logged;
         if (!logged) logged = 1, xs_log("touch: first press at %d,%d", x, y);
         return;
@@ -1920,7 +1918,7 @@ static void touch_input(void) {
     }
     /* released */
     down = 0;
-    s_touch_down = 0, s_touch_up_t = now;
+    if (axis == 1) s_strip_snap = 1;
     if (axis == 2) {
         if (now - tl > 80000) vy = 0.0f; /* the finger stopped before lifting */
         if (vy > 700.0f || vy < -700.0f) {
@@ -2377,25 +2375,29 @@ static void frame(void *arg) {
         xs_log("status bar input %s", owned ? "off" : "on");
     }
     s_input_owned = owned;
-    /* SceShell's home strip (home page + LiveArea cards) scrolls on a touch
-     * drag too: a swipe left on the XMB slid onto the running app's
-     * LiveArea. So while a finger is on the XMB (and 300 ms after, for the
-     * flick) the strip takes no input. Only then: switched off all the time
-     * it froze SceShell's own PS-button scroll half way (cards lined up, XMB
-     * still on top). A strip SceShell rebuilt (s_strip reset on page close)
-     * is never touched. */
-    {
-        static ui::Widget *strip_off;
-        int want_off = owned && (s_touch_down || now_us() - s_touch_up_t < TOUCH_HOLD_US);
-        if (want_off && s_strip && strip_off != s_strip) {
-            s_strip->SetActivate(false);
-            strip_off = s_strip;
-        } else if (!want_off && strip_off) {
-            if (strip_off == s_strip) s_strip->SetActivate(true);
-            strip_off = NULL;
+    if (s_strip_snap) { /* a sideways drag on the XMB moved SceShell's strip: back home */
+        s_strip_snap = 0;
+        if (owned && s_strip && s_strip->GetChildrenNum() > 0 && pos_x(s_strip->GetChild(0)) < -1.0f) strip_to_home();
+    }
+    /* diagnostics: where SceShell's strip is (PS button, swipes), and any
+     * button bits beyond the usual ones (PS?) */
+    if (s_strip && s_strip->GetChildrenNum() > 0) {
+        static int last_x = 1 << 30;
+        static uint64_t last_t;
+        int x = (int)pos_x(s_strip->GetChild(0));
+        int d = x - last_x;
+        if ((d >= 16 || d <= -16) && now_us() - last_t > 250000) {
+            xs_log("strip: x %d, %d pages, home %d, xmb %d", x, s_strip->GetChildrenNum(), on_home_page(), vis);
+            last_x = x, last_t = now_us();
         }
-        static int logged;
-        if (want_off && !logged) logged = 1, xs_log("home strip: no input while a finger is on the XMB");
+    }
+    {
+        static unsigned last_extra;
+        SceCtrlData pad;
+        sce_paf_memset(&pad, 0, sizeof pad);
+        sceCtrlPeekBufferPositive(0, &pad, 1);
+        unsigned extra = pad.buttons & 0xFFFF0000u;
+        if (extra != last_extra) xs_log("buttons extra 0x%08X", extra), last_extra = extra;
     }
     statusbar_fade(owned);
     static int dumped;
