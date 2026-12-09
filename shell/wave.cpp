@@ -268,7 +268,7 @@ static void fill_tint(WaveParam *w, const Tint *t, int p_black) {
     w->Fog[0].light_color = T(t->hor, 1.0f, 1.0f);
     w->Fog[1].color = T(t->zen, 1.0f, 1.0f);
     w->Fog[1].light_color = T(t->zen, 1.0f, 0.8f);
-    w->Sky.sun_color = T(t->light, 1.0f, 1.0f);
+    w->Sky.sun_color = p_black ? C(0.0f, 0.0f, 0.0f, 1.0f) : T(t->light, 1.0f, 1.0f); /* Black: no sun haze, the sky stays pitch black */
     w->Sky.zenith_color = T(t->zen, 1.0f, 1.0f);
     w->Sky.horizon_color = T(t->hor, 1.0f, 1.0f);
     w->Sky.wave_fog_alpha = 0.0f;

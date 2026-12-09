@@ -365,6 +365,7 @@ static int s_flist_n;
 static ui::Text *s_items[ITEM_SLOTS];
 static ui::Widget *s_item_icons[ITEM_SLOTS];
 static ui::Widget *s_glow; /* soft glow behind the selected icon (RCO xmb_focus_glow) */
+static ui::Text *s_title_glow; /* the selected title again, white halo (RCO xmb_item_glow) */
 static ui::Text *s_sub, *s_empty; /* PS3 grey line under the selected item; empty-list message */
 static float s_item_scroll;
 
@@ -1074,7 +1075,7 @@ static void layout_items(void) {
     float xo = s_open_folder ? 125.0f * (1.0f - fa) : -125.0f * fa;
     drawn_cat = s_selected;
 
-    int glow_set = 0, sub_set = 0;
+    int glow_set = 0, sub_set = 0, title_glow_set = 0;
     static int sub_entry = -2, sub_gen = -1;
     if (s_empty) { /* PS3: an empty category says so */
         static int empty_shown = -1;
@@ -1176,6 +1177,19 @@ static void layout_items(void) {
             t->SetPos(snapf(ITEM_TEXT_X + ITEM_W / 2 * ts + xo), snapf(y), 0.0f);
             t->SetScale(ts, ts, 1.0f);
             t->SetColor(1.0f, 1.0f, 1.0f, alpha);
+            if (s_title_glow && pos == s_item) {
+                static int glow_entry = -2, glow_gen = -1;
+                if (i != glow_entry || s_lists_gen != glow_gen) {
+                    paf::wstring ws;
+                    t->GetString(ws);
+                    s_title_glow->SetString(ws);
+                    glow_entry = i, glow_gen = s_lists_gen;
+                }
+                s_title_glow->SetPos(snapf(ITEM_TEXT_X + ITEM_W / 2 * ts + xo), snapf(y), 0.0f);
+                s_title_glow->SetScale(ts, ts, 1.0f);
+                s_title_glow->SetColor(1.0f, 1.0f, 1.0f, f * f * (1.0f - DIM_FADE * s_dim));
+                title_glow_set = 1;
+            }
         }
         if (ic) {
             float fi = 1.0f;
@@ -1197,7 +1211,7 @@ static void layout_items(void) {
                 sub_entry = i, sub_gen = s_lists_gen;
             }
             s_sub->SetPos(snapf(ITEM_TEXT_X + ITEM_W / 2 + xo), snapf(y - 26.0f), 0.0f);
-            s_sub->SetColor(0.75f, 0.75f, 0.75f, f * f);
+            s_sub->SetColor(0.92f, 0.92f, 0.92f, f * f);
             sub_set = 1;
         }
         if (s_glow && pos == s_item) { /* follows the selected row; fades out as it scrolls away */
@@ -1208,6 +1222,7 @@ static void layout_items(void) {
         }
     }
     if (s_sub && !sub_set) s_sub->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+    if (s_title_glow && !title_glow_set) s_title_glow->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     static int fade_logged;
     if (fading && !fade_logged++) xs_log("icon fade-in: 150 ms");
     if (s_glow) { /* Hide(), not alpha 0: a hidden plane costs no fill */
@@ -3500,6 +3515,9 @@ static void open_page(void) {
     s_bg = s_page->FindChild("xmb_bg");
     s_glow = s_page->FindChild("xmb_focus_glow");
     s_root = s_page->FindChild("xmb_root");
+    s_title_glow = (ui::Text *)s_page->FindChild("xmb_item_glow");
+    if (s_title_glow) s_title_glow->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+    xs_log("title glow %s", s_title_glow ? "found" : "missing (old rco?)");
     s_sub = (ui::Text *)s_page->FindChild("xmb_item_sub");
     s_empty = (ui::Text *)s_page->FindChild("xmb_empty");
     if (s_sub) s_sub->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
