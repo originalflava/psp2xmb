@@ -40,6 +40,11 @@ static volatile int s_req = -1, s_on = 1;
 static SceUID s_sema = -1;
 
 extern "C" void sfx_enable(int on) { s_on = on; }
+static volatile int s_vol = SCE_AUDIO_VOLUME_0DB; /* XMB Settings "Sound volume" */
+extern "C" void sfx_volume(int level) { /* 0 low, 1 mid, 2 high */
+    static const int k[3] = {SCE_AUDIO_VOLUME_0DB * 30 / 100, SCE_AUDIO_VOLUME_0DB * 60 / 100, SCE_AUDIO_VOLUME_0DB};
+    s_vol = k[level < 0 || level > 2 ? 2 : level];
+}
 
 extern "C" void sfx_play(int id) {
     if (id < 0 || id >= SFX_N) return;
@@ -104,7 +109,7 @@ static int sfx_thread(SceSize, void *) {
             if (!warned++) xs_log("sfx: no audio port 0x%08X", port);
             continue;
         }
-        int vol[2] = {SCE_AUDIO_VOLUME_0DB, SCE_AUDIO_VOLUME_0DB};
+        int vol[2] = {s_vol, s_vol};
         sceAudioOutSetVolume(port, (SceAudioOutChannelFlag)(SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH), vol);
         while (id >= 0) {
             Snd &s = s_snd[id];

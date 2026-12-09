@@ -160,6 +160,10 @@ static const wchar_t *const k_cat_names[NCAT] = {L"Settings", L"Photo", L"Music"
 /* categories the user hid (XMB Settings); Settings and Game always stay */
 static char s_cat_hidden[NCAT];
 static int s_start_last = 1; /* XMB Settings: start in the last used category (else Game) */
+static int s_sort_az;      /* XMB Settings "Sort": 0 recently played first, 1 A-Z */
+static int s_vol_level = 2; /* XMB Settings "Sound volume": 0 low, 1 mid, 2 high */
+static int s_bat_on = 1;   /* XMB Settings "Battery %" next to the clock */
+static int s_clock_force;  /* redraw the clock line now */
 
 /* confirm / back follow the system setting (Japan: Circle confirms) */
 extern "C" int sceRegMgrGetKeyInt(const char *category, const char *name, int *buf);
@@ -342,7 +346,7 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 #define ENTRY_FOLDER(id) (MAX_APPS + (id))
 /* Step 7: XMB Settings opens in place like a folder; its rows are entries */
 #define ENTRY_CFG(r) (MAX_APPS + 64 + (r))
-#define CFG_ROWS 10 /* Start in, Wave, 6 categories, Hidden apps, Sounds */
+#define CFG_ROWS 13 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery */
 static int s_cfg_dirty; /* a setting changed: rebind the rows' text */
 static int s_open_folder;      /* folder shown instead of the category list, 0 = none */
 static int s_folder_ret;       /* category list position to return to */
@@ -663,7 +667,7 @@ static void save_played(void) {
 /* list order: most recently used first, then by title */
 static int app_before(int a, int b) {
     if ((s_apps[a].system == 2) != (s_apps[b].system == 2)) return s_apps[a].system == 2; /* XMB Settings on top */
-    if (s_apps[a].played != s_apps[b].played) return s_apps[a].played > s_apps[b].played;
+    if (!s_sort_az && s_apps[a].played != s_apps[b].played) return s_apps[a].played > s_apps[b].played;
     return wless(s_apps[a].title, s_apps[b].title);
 }
 
@@ -1489,6 +1493,7 @@ enum { SFX_CURSOR, SFX_DECIDE, SFX_CANCEL, SFX_OPTION, SFX_CATEGORY, SFX_OK, SFX
 extern "C" void sfx_play(int id);
 extern "C" void sfx_start(void);
 extern "C" void sfx_enable(int on);
+extern "C" void sfx_volume(int level);
 static int s_sfx_on = 1;
 static ui::Text *s_clock;
 static void wave_clock_tick(int month, int day, int hour, int minute);
@@ -1498,7 +1503,7 @@ static void update_clock(void) {
     static int shown = -1;
     if (!s_clock) return;
     uint64_t now = now_us();
-    if (now < next) return;
+    if (now < next && !s_clock_force) return;
     next = now + 2000000;
     /* a plain stack buffer, room to spare in case paf's object is bigger
      * than the header says; its fields are plain integers (no destructor run) */
@@ -1508,8 +1513,10 @@ static void update_clock(void) {
     dt.Now();
     int bat = scePowerGetBatteryLifePercent(); /* user-approved ScePower */
     if (bat < 0 || bat > 100) bat = -1;
+    if (!s_bat_on) bat = -1;
     int key = (((dt.month * 32 + dt.day) * 24 + dt.hour) * 60 + dt.minute) * 128 + (bat + 1);
-    if (key == shown) return;
+    if (key == shown && !s_clock_force) return;
+    s_clock_force = 0;
     if (shown == -1) xs_log("clock: battery %d%%", bat);
     shown = key;
     wave_clock_tick(dt.month, dt.day, dt.hour, dt.minute);
@@ -1696,18 +1703,19 @@ extern "C" void wave_set_clock(int month, int day, int hour, int minute);
 extern "C" void wave_preset_rgb(int i, float *rgb);
 static int s_wave_preset = 1; /* PS3 Black; 0 = Original (Sony), 2 = PS3 Auto, 3.. months */
 static void save_settings(void) {
-    char b[128];
+    char b[256];
     int n = 0;
     for (int c = 0; c < NCAT; c++)
         if (s_cat_hidden[c]) n += sceClibSnprintf(b + n, sizeof b - n, "hide %d\n", c);
     n += sceClibSnprintf(b + n, sizeof b - n, "start_last %d\n", s_start_last);
     n += sceClibSnprintf(b + n, sizeof b - n, "wave %s\n", wave_preset_key(s_wave_preset));
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
+    n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\n", s_sort_az, s_vol_level, s_bat_on);
     SceUID fd = sceIoOpen(XS_SETTINGS_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
     if (fd >= 0) sceIoWrite(fd, b, n), sceIoClose(fd);
 }
 static void load_settings(void) {
-    char b[256] = {0};
+    char b[384] = {0};
     SceUID fd = sceIoOpen(XS_SETTINGS_PATH, SCE_O_RDONLY, 0);
     if (fd < 0) return;
     sceIoRead(fd, b, sizeof b - 1);
@@ -1720,7 +1728,14 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "start_last ", 11) == 0) s_start_last = l[11] != '0';
     for (char *l = b; *l; l++)
         if (sceClibStrncmp(l, "sfx ", 4) == 0) s_sfx_on = l[4] != '0';
+    for (char *l = b; *l; l++) {
+        if (sceClibStrncmp(l, "sort ", 5) == 0) s_sort_az = l[5] == '1';
+        if (sceClibStrncmp(l, "volume ", 7) == 0 && l[7] >= '0' && l[7] <= '2') s_vol_level = l[7] - '0';
+        if (sceClibStrncmp(l, "battery ", 8) == 0) s_bat_on = l[8] != '0';
+    }
     sfx_enable(s_sfx_on);
+    sfx_volume(s_vol_level);
+    xs_log("settings: sort %s, volume %d, battery %d", s_sort_az ? "a-z" : "recent", s_vol_level, s_bat_on);
     for (char *l = b; *l; l++)
         if (sceClibStrncmp(l, "wave ", 5) == 0)
             for (int i = 0; i < wave_preset_count(); i++) {
@@ -1777,6 +1792,16 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 9) {
         w_copy(line, 64, L"Sounds:  ");
         w_cat_ascii(line, 64, s_sfx_on ? "On" : "Off");
+    } else if (r == 10) {
+        w_copy(line, 64, L"Sort:  ");
+        w_cat_ascii(line, 64, s_sort_az ? "A-Z" : "Recently played");
+    } else if (r == 11) {
+        static const char *const v[3] = {"Low", "Medium", "High"};
+        w_copy(line, 64, L"Sound volume:  ");
+        w_cat_ascii(line, 64, v[s_vol_level]);
+    } else if (r == 12) {
+        w_copy(line, 64, L"Battery %:  ");
+        w_cat_ascii(line, 64, s_bat_on ? "Shown" : "Hidden");
     } else {
         char b[32];
         sceClibSnprintf(b, sizeof b, "Hidden apps (%d)", hidden_count());
@@ -1951,6 +1976,22 @@ static void cfg_activate(int r) {
         sfx_enable(s_sfx_on);
         save_settings();
         xs_log("settings: sfx %s", s_sfx_on ? "on" : "off");
+    } else if (r == 10) {
+        s_sort_az = !s_sort_az;
+        save_settings();
+        build_lists(); /* not lists_changed: that would close the Settings list we're in */
+        xs_log("settings: sort %s", s_sort_az ? "a-z" : "recent");
+    } else if (r == 11) {
+        s_vol_level = (s_vol_level + 1) % 3;
+        sfx_volume(s_vol_level);
+        save_settings();
+        sfx_play(SFX_DECIDE); /* hear the new level */
+        xs_log("settings: volume %d", s_vol_level);
+    } else if (r == 12) {
+        s_bat_on = !s_bat_on;
+        s_clock_force = 1;
+        save_settings();
+        xs_log("settings: battery %d", s_bat_on);
     } else {
         s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
         opt_set_mode(OPT_HIDDEN);
@@ -2069,6 +2110,9 @@ static void opt_apply(void) {
             s_cat_hidden[c] = !s_cat_hidden[c];
             save_settings();
             s_layout_gen++; /* the bar closes up / opens */
+            opt_draw();
+        } else if (r >= 9) {
+            cfg_activate(r);
             opt_draw();
         } else {
             opt_set_mode(OPT_HIDDEN);
