@@ -808,15 +808,18 @@ static const char *system_uri(const wchar_t *t) {
 }
 
 #define CAT_GAME 4
-#define ITEM_TEXT_X (SEL_X + 78.0f) /* left edge of the item names: clear of the selected icon (90 px) */
+#define ITEM_TEXT_X (SEL_X + 82.0f) /* item names: fixed X just right of the 97 px focus box */
 #define ITEM_W 600.0f
 #define ITEM_SEL_Y PS3_Y(515.0f)        /* ITEM_FOCUS_Y */
 #define ITEM_BELOW1_Y PS3_Y(515.0f + 87.0f + 80.0f) /* + ITEM_ACTIVE_PAD + ITEM_SPACING */
 #define ITEM_STEP (80.0f * 544.0f / 1080.0f) /* ITEM_SPACING */
 #define ITEM_ABOVE_Y PS3_Y(120.0f)      /* item-above-1, above the bar */
 #define ITEM_ICON_PX 80.0f
-#define ITEM_SCALE_ACTIVE (90.0f / ITEM_ICON_PX)    /* ITEM_ICON_ACTIVE 180 */
-#define ITEM_SCALE_INACTIVE (39.0f / ITEM_ICON_PX)  /* ITEM_ICON_SIZE 78 */
+/* PS3 layout_grid_table: a square box, 194/81 px at 1080p -> 97/41 at 544p.
+ * Each icon keeps its own aspect inside the box (the quad is sized, the
+ * texture isn't padded). */
+#define ITEM_BOX_FOCUS 97.0f
+#define ITEM_BOX_UNFOCUS 41.0f
 #define ITEM_TEXT_ACTIVE (34.0f / 30.0f)            /* ITEM_TEXT_ACTIVE_SIZE / ITEM_TEXT_SIZE */
 
 static intrusive_ptr<graph::Surface> load_cached(const char *cache_name);
@@ -828,10 +831,29 @@ static volatile int s_cache_done; /* all apps processed */
 /* App icons (ur0:appmeta/<id>/icon0.png), decoded on demand: a small cache
  * keeps the ones around the selection. Zeroed memory is a valid empty
  * intrusive_ptr, so no constructors are needed. */
+#define CACHE_DIR "ux0:data/xmbshell/cache/"
 #define ICON_CACHE 10 /* 64x64 icons, 16 KB each: the 9 rows on screen + 1 ahead (pool holds ~12) */
 static int s_icon_app[ICON_CACHE];
 static int s_icon_gen[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
+static float s_icon_ar[ICON_CACHE]; /* width / height of the cached icon */
+static float s_row_ar[ITEM_SLOTS];  /* aspect of what each row shows (0 = square) */
+/* width / height from a PNG's IHDR (bytes 16..23); 1 if unreadable */
+static float png_aspect(const char *path) {
+    uint8_t b[24];
+    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+    if (fd < 0) return 1.0f;
+    int n = sceIoRead(fd, b, sizeof b);
+    sceIoClose(fd);
+    if (n != 24 || b[12] != 'I' || b[13] != 'H' || b[14] != 'D' || b[15] != 'R') return 1.0f;
+    int w = b[16] << 24 | b[17] << 16 | b[18] << 8 | b[19], h = b[20] << 24 | b[21] << 16 | b[22] << 8 | b[23];
+    return w > 0 && h > 0 ? (float)w / (float)h : 1.0f;
+}
+static float icon_aspect(int app) {
+    for (int i = 0; i < ICON_CACHE; i++)
+        if (s_icon_app[i] == app && s_icon_surf && s_icon_surf[i].get()) return s_icon_ar[i];
+    return 1.0f;
+}
 
 /* ---------- SceShell's hidden bubbles (only hidden, never borrowed: rule 3) ---------- */
 
@@ -901,6 +923,11 @@ static graph::Surface *app_icon(int app) {
             if (ev >= 0) s_icon_surf[ev] = intrusive_ptr<graph::Surface>(), s_icon_app[ev] = -1;
         }
         s_icon_surf[victim] = load_cached(cache);
+        if (s_icon_surf[victim].get()) {
+            char full[96];
+            sceClibSnprintf(full, sizeof full, CACHE_DIR "%s", cache);
+            s_icon_ar[victim] = png_aspect(full);
+        }
         if (!s_icon_surf[victim].get() && s_cache_done) {
             /* texture memory full: drop every icon that isn't on screen, try once more */
             int freed = 0;
@@ -967,6 +994,8 @@ static void layout_items(void) {
             intrusive_ptr<graph::Surface> p(surf, true);
             s_item_icons[k]->SetTexture(p);
             icon_ok[k] = 1;
+            s_row_ar[k] = icon_aspect(a);
+            drawn = -1.0f; /* re-lay this row with the icon's own shape */
         } else if (s_apps[a].icon_failed) icon_ok[k] = 1; /* keeps the placeholder */
     }
     if (drawn_cat != s_selected) {
@@ -998,6 +1027,7 @@ static void layout_items(void) {
         }
         if (bound[k] != i) {
             if (i >= MAX_APPS) { /* a folder: its name, the shared RCO folder texture */
+                s_row_ar[k] = 1.0f;
                 wchar_t w[FOLDER_NAME];
                 const char *n = s_folder_name[i - MAX_APPS - 1];
                 int q = 0;
@@ -1015,6 +1045,7 @@ static void layout_items(void) {
                 if (t) t->SetString(paf::wstring(s_apps[i].title));
                 graph::Surface *surf = ic ? app_icon(i) : NULL;
                 icon_ok[k] = surf || s_apps[i].icon_failed;
+                s_row_ar[k] = surf ? icon_aspect(i) : 1.0f;
                 if (ic && surf) {
                     intrusive_ptr<graph::Surface> p(surf, true);
                     ic->SetTexture(p);
@@ -1038,7 +1069,10 @@ static void layout_items(void) {
         else y = ITEM_ABOVE_Y + (-r - 1.0f) * ITEM_STEP;
         float d = r < 0 ? -r : r;
         float f = d > 1.0f ? 0.0f : 1.0f - d; /* 1 = selected */
-        float scale = ITEM_SCALE_INACTIVE + (ITEM_SCALE_ACTIVE - ITEM_SCALE_INACTIVE) * f;
+        float box = ITEM_BOX_UNFOCUS + (ITEM_BOX_FOCUS - ITEM_BOX_UNFOCUS) * f;
+        float scale = box / ITEM_ICON_PX; /* the glow: the square box */
+        float ar = s_row_ar[k] > 0.0f ? s_row_ar[k] : 1.0f;
+        float sx = (ar >= 1.0f ? box : box * ar) / ITEM_ICON_PX, sy = (ar >= 1.0f ? box / ar : box) / ITEM_ICON_PX;
         /* firmware alpha tiers: focus 1, +-1 0.8, +-2 0.5, further 0.3; above the bar 0.48 */
         float alpha;
         if (r < 0.0f) alpha = 0.48f + 0.52f * f;
@@ -1056,7 +1090,7 @@ static void layout_items(void) {
         }
         if (ic) {
             ic->SetPos(SEL_X + xo, y, 0.0f);
-            ic->SetScale(scale, scale, 1.0f);
+            ic->SetScale(sx, sy, 1.0f);
             ic->SetColor(1.0f, 1.0f, 1.0f, alpha);
         }
         if (s_glow && pos == s_item) { /* follows the selected row; fades out as it scrolls away */
@@ -2584,7 +2618,6 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
     return surf;
 }
 
-#define CACHE_DIR "ux0:data/xmbshell/cache/"
 
 
 /* A PNG into a texture. paf only takes plain (non-palette, non-interlaced)
@@ -2600,7 +2633,7 @@ static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
  *    on black): circle crop
  *  - anything else (PS1 covers, NFS U2): kept square/rectangular
  * Returns 1 when the circle crop applies. */
-static int s_icons_kept;
+static int s_icons_kept, s_icons_trimmed;
 static int s_convert_round; /* set by the caller for icons */
 
 static int convert_to_cache(const char *path, const char *cache_name, int shrink) {
@@ -2627,7 +2660,24 @@ static int convert_to_cache(const char *path, const char *cache_name, int shrink
         return 0;
     }
     if (s_convert_round) {
-        s_icons_kept++; /* every icon as drawn: no crop (one shape rule for all) */
+        /* every icon as drawn, no crop; a fully transparent border is
+         * trimmed so letterboxed art keeps its own aspect on screen */
+        int x0 = w, y0 = h, x1 = -1, y1 = -1;
+        for (int y = 0; y < h; y++)
+            for (int x = 0; x < w; x++)
+                if (px[(y * w + x) * 4 + 3] > 8) {
+                    if (x < x0) x0 = x;
+                    if (x > x1) x1 = x;
+                    if (y < y0) y0 = y;
+                    if (y > y1) y1 = y;
+                }
+        if (x1 >= x0 && (x0 > 0 || y0 > 0 || x1 < w - 1 || y1 < h - 1)) {
+            int nw = x1 - x0 + 1, nh = y1 - y0 + 1;
+            for (int y = 0; y < nh; y++) sceClibMemmove(px + y * nw * 4, px + ((y + y0) * w + x0) * 4, nw * 4);
+            w = nw, h = nh;
+            s_icons_trimmed++;
+        }
+        s_icons_kept++;
     }
     int r = png_write_rgba(cache, px, w, h);
     sce_paf_free(px);
@@ -2644,7 +2694,7 @@ static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
 
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
-static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_drawn64.png" /* as drawn, box-averaged shrink */, s_apps[app].id); }
+static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_fit64.png" /* as drawn, transparent border trimmed */, s_apps[app].id); }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
 static int cache_thread(SceSize, void *) {
@@ -2674,7 +2724,7 @@ static int cache_thread(SceSize, void *) {
             sceKernelDelayThread(2000); /* stay out of the UI's way */
         }
     s_cache_done = 1;
-    xs_log("cache thread: %d files checked (new icons: %d, all as drawn)", made, s_icons_kept);
+    xs_log("cache thread: %d files checked (new icons: %d as drawn, %d trimmed to their art)", made, s_icons_kept, s_icons_trimmed);
     return sceKernelExitDeleteThread(0);
 }
 
