@@ -1,14 +1,14 @@
 # NOW (for you; overwritten each session)
 
 **Date:** 2026-12-09
-**New build:** Step 1, memory probe. Nothing on screen changes. It only writes
-`mem ...` and `bub ...` lines to the log.
+**New build:** Step 2, smoothness. Install the latest CI artifact.
 
-**Please test:**
-1. Install the CI artifact and reboot. Wait 10 s on the XMB.
-2. Scroll through every category.
-3. Open one LiveArea, go back. Start a game, press PS, back to the XMB, wait 10 s.
-4. Close the game. Start Adrenaline, press PS, back to the XMB, wait 10 s, close it.
-5. Send `ur0:data/xmbshell/xmbshell.log`.
+**What should feel different:**
+- Scrolling: no freezes while icons load. New icons appear when the list stops
+  (one per frame); until then the row shows its category icon, never a wrong game icon.
+- With a game suspended, icons should still load (off-screen ones are freed first).
+- Coming back home: buttons work right away once you let go (was a 0.5 s dead zone).
+- Log file is written once a second, so its last second can be missing after a crash.
 
-**Then:** I turn the numbers into the memory budget and start Step 2 (scroll freezes).
+**Please test:** scroll fast through Game and back, start a game, PS, scroll again,
+open/close a LiveArea with O, then send `ur0:data/xmbshell/xmbshell.log`.

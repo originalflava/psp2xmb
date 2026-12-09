@@ -3,14 +3,7 @@
 ## HOT: open
 | Id | Defect | Where (see CODE_MAP) | Step |
 |---|---|---|---|
-| H1 | Frame hitches 55-231 ms: sync icon Surface::Load, several per frame | app_icon, load_png_file | 2 |
-| H2 | `s_cache_gen` bump rebinds all 9 ITEM_SLOTS per finished icon | layout_items, cache thread | 2 |
-| H3 | xs_log writes two files per line (one on ur0 flash) on the main thread | xs_log | 2 |
-| H4 | `vis_frames > 30`: 0.5 s dead input after returning home (P1-6) | frame | 2 |
-| H5 | png.cpp:122 `ow < 1 || oh < 1` returns without freeing | png.cpp | 2 |
-| H6 | scan_bubbles / s_bubble_ref dead code (never called) | main.cpp:852 | 2 |
-| H7 | Texture pools nearly full (own 15 KB, shared 15-47 KB free): icons fail. Heap has 2.3 MB spare | app_icon, surface_pool | 2 |
-| H8 | Drop sceKernelGetFreeMemorySize from log_mem (useless) + SceSysmem_stub | log_mem | 2 |
+| H9 | Ring slots (P1-3): a scroll step still rebinds 9 titles (SetString) | layout_items | 3? |
 | P0-1 | Stale s_home/s_strip pointers after SceShell closes home page: verify | PageClose hook | check |
 | P0-4 | LiveArea X uses s_la_app, not the card in view | livearea input | later |
 | P0-5 | set_focus_tree blanket toggles focus on whole trees | set_focus_tree | later |
@@ -21,6 +14,8 @@
 
 ---
 ## COLD: fixed
+- Step 2 (2026-12-09, untested on hw): H1 1 icon load/frame, H2 per-row retry, H3 log thread,
+  H4 arm-on-release, H5 png leak, H6 bubble dead code, H7 pool eviction, H8 sysmem dropped, P1-4 placeholder.
 - P0-2 deflate tables 256 KB -> 32 KB (png.cpp HASH_BITS 12).
 - P0-3 large static parse buffers removed (c269088).
 - P2-3 0xFFFFF launch flag removed; P2-1 ctrl hooks and xmb_unload removed.

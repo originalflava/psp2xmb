@@ -1,22 +1,23 @@
 # CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 
-Last code commit: a1b3864 (Step 1 memory probe). Step 1 log analysed 2026-12-09.
+Step 2 pushed 2026-12-09 (commits 71ff24d..db01e45), not yet tested on hardware.
 
-## Step 1 results (details: state/vita_verified_facts.md HOT)
-- paf heap: 2.3-2.5 MB free in normal use (not 131-260 KB). Drifts down ~200 KB/session.
-- Texture pools are the bottleneck: own 512 KB pool down to 15 KB free, shared 15-47 KB.
-- sceKernelGetFreeMemorySize: useless here (1 MiB steps, negative). Remove in Step 2 (H8).
-- Bubble tree: 7 widgets. Step 5 (suppression) dropped.
-- Hitches unchanged: worst 101-180 ms, avg up to 2.5 ms after leaving a LiveArea.
-- Open question for user: rapid home 0/1 flips after Adrenaline (log lines 125-176):
-  user pressing PS, or flicker?
+## What Step 2 changed (find via CODE_MAP)
+- png.cpp: size check before mallocs (leak).
+- Dead bubble borrowing removed; log_mem now: paf heap + pool own/shared only.
+- Icons: s_icon_budget = 1 load/frame, 0 while s_item_scroll moves >= 0.01/frame.
+  layout_items retries only rows with icon_ok[k] == 0 (texture only, no SetString).
+  app_icon evicts the farthest icon (distance > ITEM_SLOTS) when pool free < 16 KB.
+  Rows without an icon show the category icon (no stale app icon).
+- Log: after `theme done`, xs_log fills a 4 KB heap ring; log thread writes both
+  files once a second. Lines: "log thread: started", "log: N lines dropped".
+- Input home gate: 6 frames, then armed on first frame with no button held
+  ("input armed after N frames"). Was 30 frames. Input code: user approved.
 
-## Next: Step 2 (hitches + texture pool), one commit each, build gate on push
-1. png.cpp:122 leak: move `ow < 1` check above the mallocs (H5).
-2. Delete scan_bubbles / s_bubble_ref / collect_bubbles / bubble_icon (H6).
-3. Per-slot icon invalidation instead of s_cache_gen rebinding all 9 slots (H2).
-4. At most 1 icon load per frame, none during an animation (H1).
-5. Texture pool: icon cache must fit the own pool; evict off-screen first (H7).
-6. xs_log: ring buffer flushed by a worker, ux0 only (H3). vis_frames arm-on-release (H4, input code: ask first).
-7. Drop SceSysmem (H8).
-Pass: worst frame < 16 ms with a game suspended; no "texture memory full".
+## Next session
+1. Summarise the user's log: layout worst/avg/over8 per visit, icon failures,
+   mem lines, "input armed" frame counts, any "lines dropped".
+2. Pass: worst < 16 ms with a game suspended, no "texture memory full".
+3. If hitches remain: next suspects are 9x SetString per scroll step (H9, ring slots)
+   and save_played/save_user_cats on press. Measure before changing.
+4. Then Step 3 (feel): exp_neg smoothing, rounded-square crop, shared focus glow.

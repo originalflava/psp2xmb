@@ -10,8 +10,8 @@
 | Date/clock (C1), dim (C2) | OK | locked: keep clock |
 | Status bar fade | OK | |
 | Touch swipe/tap | OK | |
-| Scroll smoothness | BAD | hitches 55-231 ms (H1-H4), Step 2 |
-| Icons with game suspended | BAD | texture pools full (H7), Step 2 |
+| Scroll smoothness | TESTING | Step 2 pushed |
+| Icons with game suspended | TESTING | Step 2 evicts off-screen icons |
 | Memory headroom | KNOWN | heap 2.3-2.5 MB free; texture pools nearly full |
 | Wave ribbon tuning | TODO | Step 4 |
 | Rounded icons, glow, smoothing | TODO | Step 3 |
