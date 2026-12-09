@@ -2286,7 +2286,7 @@ static void frame(void *arg) {
     int home_shown = s_home->IsVisible() && on_home_page();
 
     /* home scene shown, and its strip on the bubble page (not a LiveArea) */
-    static int vis_frames;
+    static int vis_frames, armed;
     int qm = quick_menu_open();
     int vis = home_shown && !s_overlays && !qm;
     /* a LiveArea up on the home scene (not over an app or the Quick Menu) */
@@ -2314,7 +2314,7 @@ static void frame(void *arg) {
         if (vis) s_show_next = 1;
         else s_page->Hide(), s_show_next = 0;
         s_last_vis = vis;
-        vis_frames = 0;
+        vis_frames = 0, armed = 0;
     }
     s_xmb_front = vis && !s_launch_frames;
     {
@@ -2330,7 +2330,21 @@ static void frame(void *arg) {
         }
     }
     /* input only on the home screen, never under a LiveArea or a game */
-    if (vis && ++vis_frames > 30) handle_input();
+    /* after coming home: 6 frames, then wait for every button to be up, so a
+     * button still held from the LiveArea or game (O, X) is not a press here.
+     * Was a flat 30 frames (0.5 s of dead input). */
+    if (vis && ++vis_frames > 6) {
+        if (!armed) {
+            SceCtrlData pad;
+            sce_paf_memset(&pad, 0, sizeof pad);
+            sceCtrlPeekBufferPositive(0, &pad, 1);
+            armed = !(pad.buttons & (SCE_CTRL_SELECT | SCE_CTRL_START | SCE_CTRL_UP | SCE_CTRL_RIGHT | SCE_CTRL_DOWN |
+                                     SCE_CTRL_LEFT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER | SCE_CTRL_TRIANGLE |
+                                     SCE_CTRL_CIRCLE | SCE_CTRL_CROSS | SCE_CTRL_SQUARE));
+            if (armed) xs_log("input armed after %d frames", vis_frames);
+        }
+        if (armed) handle_input();
+    }
     /* While the XMB has the buttons, SceShell's status bar is off for
      * input (as the hidden bubbles are): the D-pad selected the
      * notification corner under the XMB. */
