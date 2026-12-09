@@ -1,17 +1,12 @@
 # NOW (for you; overwritten each session)
 
-**Date:** 2026-12-09. Install the latest CI artifact.
-- Wave: near-black slate palette, no blue; applied twice at boot so it sticks.
-- Boot: the LiveArea bubbles should no longer flash (home stays blank until they're hidden).
-- Icons: PS3 sizes (97 px focused, 41 px others), each at its own shape; they rebuild once.
-- Category bar: smaller icons (76/53 px), more room under the category name.
-- Font: staying with the base font.
+**Date:** 2026-12-09. Install the latest CI artifact: copy BOTH xmbshell.suprx and xmbshell.rco.
+- **XMB Settings now opens in place** (like a folder), its rows are list items:
+  X toggles them right there. Left or O goes back.
+- **Wave row -> "Colour" panel**: PS3 side panel with square swatches. Up/down
+  previews each colorway live on the wave; X keeps it; O or Triangle cancels.
+  Original = Sony's wave (takes effect after a restart).
+- **Coldboot (try):** on boot the XMB fades in over the wave.
+- Triangle Options panel: PS3 side-panel look.
 
-- NEW: XMB Settings > **Wave**: press X to cycle Silver, Pearl, Gold, Crimson,
-  Emerald, Violet, Ocean, Stock (Stock needs a restart). Silver is now neutral
-  and much brighter.
-
-- NEW: Triangle panel is a PS3 side panel (gradient, glowing left slit, cast + inner
-  shadow). Copy BOTH xmbshell.suprx and xmbshell.rco this time.
-
-**Please send:** the log + photos of the boot, the wave, and a game list with a wide icon.
+**Please send:** the log + photos of the Colour panel and the in-place settings.

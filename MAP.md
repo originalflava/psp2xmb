@@ -19,5 +19,5 @@
 | Swipe = XMB only / switcher | TESTING | XMB hides in app switcher |
 | PS button -> LiveArea | OK | strip never deactivated |
 | New Rodin font | TODO | Step 6 |
-| Level-2 menus | TODO | Step 7 |
-| Coldboot | TODO | Step 8 |
+| Level-2 menus | TESTING | Step 7 |
+| Coldboot | TRY (fade-in) | Step 8 |
