@@ -282,7 +282,7 @@ extern "C" const char *wave_preset_key(int i) {
     return i >= 0 && i < P_MONTH0 ? k[i] : i < NPRESETS ? k_month_key[i - P_MONTH0] : "";
 }
 extern "C" const char *wave_preset_name(int i) {
-    static const char *const n[P_MONTH0] = {"Original (Vita)", "PS3 Black", "PS3 Auto (date & time)"};
+    static const char *const n[P_MONTH0] = {"Original (after restart)", "PS3 Black", "PS3 Auto (date & time)"};
     return i >= 0 && i < P_MONTH0 ? n[i] : i < NPRESETS ? k_month_name[i - P_MONTH0] : "";
 }
 extern "C" int wave_preset_stock(int i) { return i < 0 || i >= NPRESETS || i == P_STOCK; }
