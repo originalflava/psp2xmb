@@ -3182,15 +3182,29 @@ static int convert_to_cache(const char *path, const char *cache_name, int shrink
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s", cache_name);
     SceIoStat st;
     if (sceIoGetstat(cache, &st) >= 0) return 1;
-    /* raw icon: the old circle PNG, if there, is already cropped and 64 px */
-    char old[96];
-    int from_old = 0;
+    /* raw icons (3408eae, paf refused them on hw): back to PNG, straight from
+     * the raw pixels, already cropped, no decode */
     if (s_convert_round) {
-        sceClibSnprintf(old, sizeof old, "%s", cache);
-        int n = sceClibStrnlen(old, sizeof old);
-        if (n > 8) {
-            sceClibSnprintf(old + n - 8, sizeof old - (n - 8), "_round64b.png"); /* <id>_r64.raw -> <id>_round64b.png */
-            if (sceIoGetstat(old, &st) >= 0) path = old, from_old = 1, shrink = 1;
+        char raw[96];
+        sceClibSnprintf(raw, sizeof raw, "%s", cache);
+        int n = sceClibStrnlen(raw, sizeof raw);
+        if (n > 13) {
+            sceClibSnprintf(raw + n - 13, sizeof raw - (n - 13), "_r64.raw"); /* <id>_round64b.png -> <id>_r64.raw */
+            SceUID rf = sceIoOpen(raw, SCE_O_RDONLY, 0);
+            if (rf >= 0) {
+                uint8_t hdr[8];
+                int w = 0, h = 0, ok = 0;
+                if (sceIoRead(rf, hdr, 8) == 8 && hdr[0] == 'X' && hdr[1] == 'R') w = hdr[4] | hdr[5] << 8, h = hdr[6] | hdr[7] << 8;
+                uint8_t *px = w > 0 && h > 0 && w <= 128 && h <= 128 ? (uint8_t *)sce_paf_malloc(w * h * 4) : NULL;
+                if (px && sceIoRead(rf, px, w * h * 4) == w * h * 4) ok = png_write_rgba(cache, px, w, h) == 0;
+                sceIoClose(rf);
+                if (px) sce_paf_free(px);
+                if (ok) {
+                    sceIoRemove(raw);
+                    s_icons_kept++;
+                    return 1;
+                }
+            }
         }
     }
     SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
@@ -3212,21 +3226,8 @@ static int convert_to_cache(const char *path, const char *cache_name, int shrink
         return 0;
     }
     if (s_convert_round) {
-        if (!from_old) round_mask(px, w, h); /* the bubble circle, as before the rounded-square change (106452b^) */
+        round_mask(px, w, h); /* the bubble circle, as before the rounded-square change (106452b^) */
         s_icons_kept++;
-        /* raw: "XR01", u16 w, u16 h, then w*h RGBA: no decode on the main thread */
-        int r = -1;
-        SceUID o = sceIoOpen(cache, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-        if (o >= 0) {
-            uint8_t hdr[8] = {'X', 'R', '0', '1', (uint8_t)w, (uint8_t)(w >> 8), (uint8_t)h, (uint8_t)(h >> 8)};
-            int body = w * h * 4;
-            r = sceIoWrite(o, hdr, 8) == 8 && sceIoWrite(o, px, body) == body ? 0 : -1;
-            sceIoClose(o);
-            if (r < 0) sceIoRemove(cache);
-            else if (from_old) sceIoRemove(old);
-        }
-        sce_paf_free(px);
-        return r == 0;
     }
     int r = png_write_rgba(cache, px, w, h);
     sce_paf_free(px);
@@ -3235,54 +3236,15 @@ static int convert_to_cache(const char *path, const char *cache_name, int shrink
 
 /* Loads a converted image from the cache. Main thread; never converts
  * (that is the cache thread's job), so it never stalls the UI. */
-/* Raw icon (see convert_to_cache): one 16 KB read and a copy into a new
- * texture; no PNG decoder, no decoder heap. */
-static intrusive_ptr<graph::Surface> load_raw_file(const char *path) {
-    intrusive_ptr<graph::Surface> surf;
-    SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
-    if (fd < 0) return surf;
-    uint64_t t0 = now_us();
-    uint8_t hdr[8];
-    int w = 0, h = 0;
-    if (sceIoRead(fd, hdr, 8) == 8 && hdr[0] == 'X' && hdr[1] == 'R' && hdr[2] == '0' && hdr[3] == '1')
-        w = hdr[4] | hdr[5] << 8, h = hdr[6] | hdr[7] << 8;
-    int body = w * h * 4;
-    uint8_t *px = w > 0 && h > 0 && w <= 128 && h <= 128 ? (uint8_t *)sce_paf_malloc(body) : NULL;
-    int ok = px && sceIoRead(fd, px, body) == body;
-    sceIoClose(fd);
-    if (!ok) {
-        if (px) sce_paf_free(px);
-        return surf;
-    }
-    graph::SurfacePool *pools[2] = {surface_pool(), Framework::Instance() ? Framework::Instance()->surface_pool : NULL};
-    int ref = -1, cr = -1;
-    for (int i = 0; i < 2 && !surf.get(); i++) {
-        if (!pools[i] || (i == 1 && pools[1] == pools[0])) continue;
-        if (!graph::Surface::IsAllocatableSurfacePool(pools[i], body + 1024, 256)) continue;
-        graph::Surface *s = new graph::Surface(pools[i], w, h, ImageMode_RGBA8888, ImageOrder_Linear, 1, 1, false);
-        if (!s) continue;
-        ref = s->GetRefCount();
-        surf = intrusive_ptr<graph::Surface>(s, ref == 0); /* one owner, whatever paf starts at */
-        cr = s->Copy(0, px, ImageOrder_Linear, w * 4, 0);
-        if (cr < 0) surf = intrusive_ptr<graph::Surface>();
-    }
-    sce_paf_free(px);
-    static int logged;
-    if (logged++ < 2) xs_log("icon raw %dx%d: ref %d, copy 0x%08X, %d us", w, h, ref, cr, (int)(now_us() - t0));
-    return surf;
-}
-
 static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
     char cache[96];
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s", cache_name);
-    int n = sceClibStrnlen(cache, sizeof cache);
-    if (n > 4 && !sceClibStrcmp(cache + n - 4, ".raw")) return load_raw_file(cache);
     return load_png_file(cache);
 }
 
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
-static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_r64.raw" /* raw RGBA bubble circle; made from the old <id>_round64b.png when there */, s_apps[app].id); }
+static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_round64b.png" /* the bubble circle; rebuilt from <id>_r64.raw when that is there */, s_apps[app].id); }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
 static int cache_thread(SceSize, void *) {
