@@ -38,10 +38,11 @@ target_link_libraries(xmbshell
 vita_create_self(xmbshell.suprx xmbshell UNSAFE CONFIG ${CMAKE_CURRENT_SOURCE_DIR}/xmbshell.yml)
 
 find_program(PSP2CXML psp2cxml-tool REQUIRED)
+file(GLOB RCO_TEXTURES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rco/texture/*.png) # a changed texture rebuilds the rco
 add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/xmbshell.rco
   COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_SOURCE_DIR}/rco/xmbshell.xml ${CMAKE_CURRENT_BINARY_DIR}/xmbshell.xml
   COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_CURRENT_SOURCE_DIR}/rco/texture ${CMAKE_CURRENT_BINARY_DIR}/texture
   COMMAND ${PSP2CXML} ${CMAKE_CURRENT_BINARY_DIR}/xmbshell.xml
-  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rco/xmbshell.xml
+  DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rco/xmbshell.xml ${RCO_TEXTURES}
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_custom_target(xmbshell_rco ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/xmbshell.rco)
