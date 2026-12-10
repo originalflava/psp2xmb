@@ -3955,13 +3955,22 @@ static void frame(void *arg) {
     int vis = home_shown && !s_overlays && !qm;
     { /* Step 8 (try): PS3-style coldboot - the XMB fades in over the wave the
        * first time it shows after boot (eased, 1.4 s) */
-        static uint64_t intro_t;
+        static uint64_t intro_t, first_vis;
         if (vis && !s_intro_done && s_page && !s_launch_fade_t) {
             uint64_t n = now_us();
-            if (!intro_t) intro_t = n;
-            float q = (float)(n - intro_t) / 1400000.0f;
-            if (q >= 1.0f) q = 1.0f, s_intro_done = 1, xs_log("coldboot intro: done");
-            s_page->SetMetaAlpha(q * q * (3.0f - 2.0f * q));
+            if (!first_vis) first_vis = n;
+            /* #18, PS3: the wave first, then the XMB fades in over it. The
+             * fade ran out before SceShell's wave was up (video 1:29-1:34);
+             * it waits for the wave now (at most 5 s) */
+            if (!intro_t && (scePafGraphicsCurrentWave < 0x20 || n - first_vis >= 5000000)) {
+                intro_t = n;
+                xs_log("coldboot intro: wave %u up after %d ms, fading in", scePafGraphicsCurrentWave, (int)((n - first_vis) / 1000));
+            }
+            if (intro_t) {
+                float q = (float)(n - intro_t) / 1400000.0f;
+                if (q >= 1.0f) q = 1.0f, s_intro_done = 1, xs_log("coldboot intro: done");
+                s_page->SetMetaAlpha(q * q * (3.0f - 2.0f * q));
+            }
         }
     }
     if (s_launch_fade_t) {
