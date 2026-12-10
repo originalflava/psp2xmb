@@ -1278,6 +1278,7 @@ static int s_layout_gen; /* bumped when the page is opened again: redraw everyth
 static intrusive_ptr<graph::Surface> *s_folder_tex; /* the RCO folder texture, shared by every folder row */
 static ui::Text *s_crumb, *s_chevron; /* open folder's name, and "<" */
 static ui::Widget *s_crumb_icon;
+static void set_label(void);
 /* the list's widgets see-through by m (meta alpha: their own colours stay) */
 static void list_meta(float m, float label) {
     for (int k = 0; k < ITEM_SLOTS; k++) {
@@ -1353,6 +1354,7 @@ static void layout_items(void) {
     static uint64_t sw_t;
     static float sw_m = 1.0f, sw_from = 1.0f, sw_dir;
     if (sw_cat < 0 || s_open_folder) { /* folders open/close with their own slide */
+        if (sw_cat != s_selected) set_label();
         sw_cat = s_selected;
         if (sw_phase == 1) sw_phase = 2, sw_t = tnow; /* never left see-through */
     }
@@ -1366,10 +1368,11 @@ static void layout_items(void) {
         float p = (float)(tnow - sw_t) / (SW_OUT_US * sw_from + 1.0f);
         if (p < 1.0f) {
             sw_m = sw_from * (1.0f - p);
-            list_meta(sw_m, 0.0f); /* the label already names the new category */
+            list_meta(sw_m, sw_m); /* the old label fades out with its list */
             return; /* old rows stay bound and where they were */
         }
         sw_cat = s_selected, sw_phase = 2, sw_t = tnow, sw_m = 0.0f;
+        set_label(); /* the new name, fading in with its list */
     }
     float sw_x = 0.0f;
     if (sw_phase == 2) {
@@ -3208,7 +3211,7 @@ static int move_cat(int step) {
     anim_snap(&s_item_anim, (float)s_item);
     anim_go(&s_cat_anim, (float)cat_vpos(sel), CAT_ANIM_MS);
     s_state_dirty = 1; /* written by frame() once still (launch paths save at once) */
-    set_label();
+    if (s_arrange) set_label(); /* else layout_items names it as the new list comes in (#11) */
     return 1;
 }
 
