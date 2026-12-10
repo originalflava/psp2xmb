@@ -426,6 +426,7 @@ static short *s_flist;         /* the open folder's apps (heap, like s_list) */
 static int s_flist_n;
 static ui::Text *s_items[ITEM_SLOTS];
 static ui::Widget *s_item_icons[ITEM_SLOTS];
+static ui::Widget *s_item_frames[ITEM_SLOTS]; /* PS3 20:11 plate behind an app row's icon (RCO xmb_item_frame_N) */
 static ui::Widget *s_glow; /* soft glow behind the selected icon (RCO xmb_focus_glow) */
 static ui::Text *s_sub, *s_empty; /* PS3 grey line under the selected item; empty-list message */
 static float s_item_scroll;
@@ -1140,6 +1141,7 @@ static const char *system_uri(const wchar_t *t) {
  * texture isn't padded). */
 #define ITEM_BOX_FOCUS 97.0f
 #define ITEM_BOX_UNFOCUS 41.0f
+#define FRAME_ICON_FIT 0.84f /* round icon in the 20:11 frame: 92% of its height */
 #define ITEM_TEXT_ACTIVE (34.0f / 30.0f)            /* ITEM_TEXT_ACTIVE_SIZE / ITEM_TEXT_SIZE */
 
 static intrusive_ptr<graph::Surface> load_cached(const char *cache_name);
@@ -1297,6 +1299,7 @@ static void list_meta(float m, float label) {
     for (int k = 0; k < ITEM_SLOTS; k++) {
         if (s_items[k]) s_items[k]->SetMetaAlpha(m);
         if (s_item_icons[k]) s_item_icons[k]->SetMetaAlpha(m);
+        if (s_item_frames[k]) s_item_frames[k]->SetMetaAlpha(m);
     }
     if (s_sub) s_sub->SetMetaAlpha(m);
     if (s_glow) s_glow->SetMetaAlpha(m);
@@ -1434,6 +1437,7 @@ static void layout_items(void) {
             if (bound[k] != -1) {
                 if (t) t->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
                 if (ic) ic->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+                if (s_item_frames[k]) s_item_frames[k]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
                 bound[k] = -1;
             }
             continue;
@@ -1497,6 +1501,10 @@ static void layout_items(void) {
         float scale = box / ITEM_ICON_PX; /* the glow: the square box */
         float ar = 1.0f; /* every icon the same round shape in the PS3 box */
         float sx = (ar >= 1.0f ? box : box * ar) / ITEM_ICON_PX, sy = (ar >= 1.0f ? box / ar : box) / ITEM_ICON_PX;
+        /* PS3 frame (user): app rows get the 20:11 plate, 160x88 when focused
+         * (the PS3's 320x176 icon at 960x544); the round icon sits inside it */
+        int framed = i < MAX_APPS && s_item_frames[k];
+        if (framed) sx *= FRAME_ICON_FIT, sy *= FRAME_ICON_FIT;
         /* PS3 (user's screenshot): focus 1, the rows below an even ~55% grey,
          * fading after the third; above the bar 0.45 */
         float alpha;
@@ -1522,6 +1530,13 @@ static void layout_items(void) {
             }
             ic->SetPos(SEL_X + xo, y, 0.0f);
             ic->SetScale(sx, sy, 1.0f);
+            if (ui::Widget *fw = s_item_frames[k]) {
+                if (framed) {
+                    fw->SetPos(SEL_X + xo, y, 0.0f);
+                    fw->SetScale(box * (160.0f / 97.0f) / 80.0f, box * (88.0f / 97.0f) / 44.0f, 1.0f);
+                    fw->SetColor(1.0f, 1.0f, 1.0f, alpha); /* the slot shows before its icon is read */
+                } else fw->SetColor(1.0f, 1.0f, 1.0f, 0.0f); /* folders, XMB Settings rows: no plate (PS3) */
+            }
             /* #8, PS3: no stand-in icon while it is read, and none fading in:
              * nothing until the real icon is there, then it is there */
             ic->SetColor(1.0f, 1.0f, 1.0f, icon_ok[k] ? 0.92f * alpha * fi * fi * (3.0f - 2.0f * fi) : 0.0f); /* PS3: icons never fully solid */
@@ -1547,7 +1562,11 @@ static void layout_items(void) {
     }
     if (s_sub && !sub_set) s_sub->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     static int fade_logged;
-    if (!fade_logged++) xs_log("icons: no stand-in, no fade-in, selected row read first");
+    if (!fade_logged++) {
+        int nf = 0;
+        for (int k = 0; k < ITEM_SLOTS; k++) nf += s_item_frames[k] != NULL;
+        xs_log("icons: no stand-in, no fade-in, selected row read first; PS3 frames %d/%d", nf, ITEM_SLOTS);
+    }
     if (s_glow) { /* Hide(), not alpha 0: a hidden plane costs no fill */
         static int glow_shown = -1;
         if (glow_set != glow_shown) glow_set ? s_glow->Show() : s_glow->Hide(), glow_shown = glow_set;
@@ -4762,6 +4781,9 @@ static void open_page(void) {
         s_items[k] = (ui::Text *)s_page->FindChild(id);
         sceClibSnprintf(id, sizeof id, "xmb_item_icon_%d", k);
         s_item_icons[k] = s_page->FindChild(id);
+        sceClibSnprintf(id, sizeof id, "xmb_item_frame_%d", k);
+        s_item_frames[k] = s_page->FindChild(id);
+        if (s_item_frames[k]) s_item_frames[k]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     }
     set_label();
     xs_stage("layout");
