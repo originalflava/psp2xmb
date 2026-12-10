@@ -5486,7 +5486,7 @@ static void plugin_start_cb(Plugin *plugin) {
 /* 3 MB froze SceShell (no room next to its own graphics); 1 MB with
  * small images: theme ~100 KB, 64x64 icons 16 KB each, 240x136 background
  * 130 KB. */
-#define XS_SURFACE_POOL (704 * 1024) /* p31: +192 KB for the 96 px PS3 category icons (8 x +20 KB) */ /* 1.5 MB left Adrenaline too little to start */
+#define XS_SURFACE_POOL (512 * 1024) /* user: stay at 512 - the 96 px category icons are grey + alpha PNGs */ /* 1.5 MB left Adrenaline too little to start */
 
 /* Plugin::InitParam2's members are private in the headers; same layout */
 struct InitParam2Raw {
