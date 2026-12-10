@@ -2,6 +2,9 @@
 
 Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 ## 2026-12-09 late (untested on hw)
+- p22 (aa7822b, untested on hw): auto return to the XMB when a title it started closes
+  (watch_arm in launch_app/livearea_press, watch_tick in frame). Log `watch: X started`,
+  `running`, `closed, back to the XMB` / `input on the LiveArea` / `back after N ms (restart)`.
 - Boot WARNING notice = coldboot_plugin page 9910C239: SetMetaAlpha 0 when seen.
 - NPXS apps launch via sceAppMgrLaunchAppByName2ForShell (psgm:open = "temporarily unavailable").
 - Keyboard: SceShell has NO text_box (RCO + factory 0x0 on hw). Now OPT_NAME: our own
