@@ -59,34 +59,6 @@
         <plane style="xmb_style_icon" texture="tex_focus_glow" id="xmb_focus_glow">
           <layout_hint size="112, 112" />
         </plane>
-        <!-- PS3 icon frame (20:11 plate) behind each app row's icon, drawn before the icons -->
-        <plane style="xmb_style_icon" texture="tex_icon_frame" id="xmb_item_frame_0">
-          <layout_hint size="80, 44" />
-        </plane>
-        <plane style="xmb_style_icon" texture="tex_icon_frame" id="xmb_item_frame_1">
-          <layout_hint size="80, 44" />
-        </plane>
-        <plane style="xmb_style_icon" texture="tex_icon_frame" id="xmb_item_frame_2">
-          <layout_hint size="80, 44" />
-        </plane>
-        <plane style="xmb_style_icon" texture="tex_icon_frame" id="xmb_item_frame_3">
-          <layout_hint size="80, 44" />
-        </plane>
-        <plane style="xmb_style_icon" texture="tex_icon_frame" id="xmb_item_frame_4">
-          <layout_hint size="80, 44" />
-        </plane>
-        <plane style="xmb_style_icon" texture="tex_icon_frame" id="xmb_item_frame_5">
-          <layout_hint size="80, 44" />
-        </plane>
-        <plane style="xmb_style_icon" texture="tex_icon_frame" id="xmb_item_frame_6">
-          <layout_hint size="80, 44" />
-        </plane>
-        <plane style="xmb_style_icon" texture="tex_icon_frame" id="xmb_item_frame_7">
-          <layout_hint size="80, 44" />
-        </plane>
-        <plane style="xmb_style_icon" texture="tex_icon_frame" id="xmb_item_frame_8">
-          <layout_hint size="80, 44" />
-        </plane>
         <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_item_icon_0">
           <layout_hint size="80, 80" />
         </plane>
@@ -286,7 +258,6 @@
     <texture src="texture/swatch_sel.png" type="texture/png" id="tex_swatch_sel" />
     <texture src="texture/row_glow.png" type="texture/png" id="tex_row_glow" />
     <texture src="texture/folder.png" type="texture/png" id="tex_folder" />
-    <texture src="texture/icon_frame.png" type="texture/png" id="tex_icon_frame" />
   </texturetable>
   <filetable />
 </resource>
