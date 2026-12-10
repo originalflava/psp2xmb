@@ -409,7 +409,8 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 #define ENTRY_FOLDER(id) (MAX_APPS + (id))
 /* Step 7: XMB Settings opens in place like a folder; its rows are entries */
 #define ENTRY_CFG(r) (MAX_APPS + 64 + (r))
-#define CFG_ROWS 19 /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off */
+static int s_sub_off; /* user: no "Last played / Version" line under the selected item */
+#define CFG_ROWS 20 /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
 #define ROM_CONSOLES 12 /* k_cores */
 /* with ROMs shown, one "<console> emulator" row per console follows */
 static int cfg_rows(void);
@@ -1526,7 +1527,7 @@ static void layout_items(void) {
              * nothing until the real icon is there, then it is there */
             ic->SetColor(1.0f, 1.0f, 1.0f, icon_ok[k] ? 0.92f * alpha * fi * fi * (3.0f - 2.0f * fi) : 0.0f); /* PS3: icons never fully solid */
         }
-        if (s_sub && pos == s_item) {
+        if (s_sub && pos == s_item && !s_sub_off) {
             if (i != sub_entry || s_lists_gen != sub_gen) {
                 wchar_t w[48];
                 sub_line(i, w);
@@ -2279,6 +2280,7 @@ static void save_settings_now(void) {
         b[n++] = 10;
     }
     if (s_wave_off) n += sceClibSnprintf(b + n, sizeof b - n, "waveoff 1\n");
+    if (s_sub_off) n += sceClibSnprintf(b + n, sizeof b - n, "subline 0\n");
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\nidle %d\n", s_sort_az, s_vol_level, s_bat_on, s_idle_opt);
     n += sceClibSnprintf(b + n, sizeof b - n, "roms %d\n", s_roms_on);
@@ -2313,6 +2315,7 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "idle ", 5) == 0 && l[5] >= '0' && l[5] <= '4') s_idle_opt = l[5] - '0';
         if (sceClibStrncmp(l, "roms ", 5) == 0) s_roms_on = l[5] == '1';
         if (sceClibStrncmp(l, "waveoff 1", 9) == 0) s_wave_off = 1;
+        if (sceClibStrncmp(l, "subline 0", 9) == 0) s_sub_off = 1;
         if (sceClibStrncmp(l, "wavec ", 6) == 0 && l[6] >= '0' && l[6] <= '2' && l[7] == ' ' && wavec()) {
             uint8_t v[WC];
             int ok = 1, nv = 9;
@@ -2437,7 +2440,7 @@ static int opt_count(void) {
     case OPT_UCAT: return ucat_count() + (ucat_count() < UCATS);
     case OPT_UCAT_ITEM: return 3;
     case OPT_SELECT: return s_sel_opts ? s_sel_n + 2 : 0;
-    case OPT_WAVE_EDIT: return 8;
+    case OPT_WAVE_EDIT: return 15;
     case OPT_WAVE_RGB: return 3;
     case OPT_CFG: return cfg_rows();
     case OPT_HIDDEN: return hidden_count();
@@ -2541,6 +2544,9 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 15) {
         w_copy(line, 64, L"ROMs (ux0:roms):  ");
         w_cat_ascii(line, 64, s_roms_on ? "Shown" : "Hidden");
+    } else if (r == 19) {
+        w_copy(line, 64, L"Game info line:  ");
+        w_cat_ascii(line, 64, s_sub_off ? "Hidden" : "Shown");
     } else if (r == 18) {
         w_copy(line, 64, L"Wave:  ");
         w_cat_ascii(line, 64, s_wave_off ? "Off" : "On");
@@ -2655,8 +2661,10 @@ static void opt_line(int r, wchar_t *line) {
         break;
     }
     case OPT_WAVE_EDIT: { /* PS3: plain names; a colour swatch or a slider bar beside them (slider_draw) */
-        static const wchar_t *const n[8] = {L"Sky", L"Horizon", L"Ribbon", L"Saturation", L"Shine", L"Glow", L"Wave Height", L"Wave Speed"};
-        w_copy(line, 64, n[r < 8 ? r : 0]);
+        static const wchar_t *const n[15] = {L"Sky Red", L"Sky Green", L"Sky Blue", L"Horizon Red", L"Horizon Green", L"Horizon Blue",
+                                             L"Ribbon Red", L"Ribbon Green", L"Ribbon Blue", L"Saturation", L"Shine", L"Glow",
+                                             L"Wave Height", L"Wave Speed", L"Reset to Default"};
+        w_copy(line, 64, n[r < 15 ? r : 0]);
         break;
     }
     case OPT_WAVE_RGB: {
@@ -2797,15 +2805,17 @@ static void opt_draw(void) {
 /* XMB Settings > Wave: PS3 'Colour' swatches, stacked by the rows */
 static ui::Widget *s_swatch[8], *s_swatch_sel;
 /* Custom wave editor: PS3 slider bars, one per slider row on screen */
-#define SLIDERS 5
+#define SLIDERS 10 /* every row on screen can be one */
 #define SL_L (480.0f - 180.0f) /* track's left end, 140 wide, right of the names */
 #define SL_W 140.0f
 static ui::Widget *s_sl_track[SLIDERS], *s_sl_fill[SLIDERS], *s_sl_knob[SLIDERS];
 static uint8_t *wedit_val(int r) { /* the value a row edits, or NULL (a colour row) */
     if (!s_wavec || s_wedit < 0) return NULL;
     if (s_opt_mode == OPT_WAVE_RGB && r >= 0 && r < 3) return &s_wavec[s_wedit * WC + s_wpart * 3 + r];
-    if (s_opt_mode == OPT_WAVE_EDIT && r == 3) return &s_wavec[s_wedit * WC + 13]; /* Saturation */
-    if (s_opt_mode == OPT_WAVE_EDIT && r >= 4 && r < 8) return &s_wavec[s_wedit * WC + 9 + (r - 4)];
+    if (s_opt_mode != OPT_WAVE_EDIT) return NULL;
+    if (r >= 0 && r < 9) return &s_wavec[s_wedit * WC + r]; /* sky, horizon, ribbon RGB: first (user) */
+    if (r == 9) return &s_wavec[s_wedit * WC + 13];                /* Saturation */
+    if (r >= 10 && r < 14) return &s_wavec[s_wedit * WC + 9 + (r - 10)]; /* Shine, Glow, Height, Speed */
     return NULL;
 }
 static void slider_draw(void) {
@@ -2816,8 +2826,9 @@ static void slider_draw(void) {
         if (!v || !s_sl_track[used] || !s_sl_fill[used] || !s_sl_knob[used]) continue;
         float f = *v / 255.0f, y = 140.0f - k * 40.0f, a = r == s_opt_sel ? 1.0f : 0.6f;
         float c[3] = {1.0f, 1.0f, 1.0f};
-        if (s_opt_mode == OPT_WAVE_RGB) /* the channel's own colour, softened */
-            for (int i = 0; i < 3; i++) c[i] = i == r ? 1.0f : 0.35f;
+        int ch = s_opt_mode == OPT_WAVE_RGB ? r : s_opt_mode == OPT_WAVE_EDIT && r < 9 ? r % 3 : -1;
+        if (ch >= 0) /* the channel's own colour, softened */
+            for (int i = 0; i < 3; i++) c[i] = i == ch ? 1.0f : 0.35f;
         s_sl_track[used]->SetPos(SL_L + SL_W * 0.5f, y, 0.0f);
         s_sl_track[used]->SetColor(1.0f, 1.0f, 1.0f, 0.22f * a);
         s_sl_fill[used]->SetScale(f > 0.004f ? f : 0.004f, 1.0f, 1.0f);
@@ -2839,17 +2850,18 @@ static void swatch_draw(void) {
         for (int k = 0; k < 8; k++) {
             if (!s_swatch[k]) continue;
             int r = s_opt_top + k;
-            if (r >= 3) {
+            if (r >= 9 || r % 3 || k >= OPT_VISIBLE) {
                 s_swatch[k]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
                 continue;
             }
-            const uint8_t *v = &s_wavec[s_wedit * WC + r * 3];
+            const uint8_t *v = &s_wavec[s_wedit * WC + r];
             float y = 140.0f - k * 40.0f;
             s_swatch[k]->SetPos(480.0f - 345.0f, y, 0.0f);
             s_swatch[k]->SetColor(v[0] / 255.0f, v[1] / 255.0f, v[2] / 255.0f, 1.0f);
-            if (s_swatch_sel && r == s_opt_sel) s_swatch_sel->SetPos(480.0f - 345.0f, y, 0.0f);
+            if (s_swatch_sel && r == s_opt_sel - s_opt_sel % 3) s_swatch_sel->SetPos(480.0f - 345.0f, y, 0.0f);
         }
-        if (s_swatch_sel) s_swatch_sel->SetColor(1.0f, 1.0f, 1.0f, s_opt_sel < 3 ? 1.0f : 0.0f);
+        if (s_swatch_sel) /* ring on the colour being changed */
+            s_swatch_sel->SetColor(1.0f, 1.0f, 1.0f, s_opt_sel < 9 && s_opt_sel - s_opt_sel % 3 >= s_opt_top ? 1.0f : 0.0f);
         return;
     }
     int on = s_opt_open && s_opt_mode == OPT_WAVE;
@@ -3021,6 +3033,11 @@ static void cfg_activate(int r) {
         ucat_panel_open(0);
     } else if (r == 17) {
         select_pick_open();
+    } else if (r == 19) {
+        s_sub_off = !s_sub_off;
+        save_settings();
+        s_layout_gen++;
+        xs_log("settings: game info line %s", s_sub_off ? "hidden" : "shown");
     } else if (r == 18) {
         s_wave_off = !s_wave_off;
         save_settings();
@@ -3397,10 +3414,14 @@ static void opt_apply(void) {
         opt_close();
         return;
     case OPT_WAVE_EDIT:
-        if (r < 3) {
-            s_wpart = r;
-            opt_set_mode(OPT_WAVE_RGB);
-            xs_log("wave: custom %d %s colour (slider bars)", s_wedit + 1, r == 0 ? "sky" : r == 1 ? "horizon" : "ribbon");
+        if (r == 14 && s_wavec && s_wedit >= 0) { /* Reset to Default: this slot's colours and sliders */
+            uint8_t *v = &s_wavec[s_wedit * WC];
+            sceClibMemcpy(v, wave_custom_default(s_wedit), 9);
+            v[9] = 128, v[10] = 0, v[11] = 128, v[12] = 128, v[13] = 128;
+            s_wedit_dirty = 1;
+            save_settings();
+            opt_draw();
+            xs_log("wave: custom %d reset to default", s_wedit + 1);
         }
         return;
     case OPT_WAVE_RGB:

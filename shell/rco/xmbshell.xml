@@ -256,6 +256,51 @@
         <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_4">
           <layout_hint size="14, 14" />
         </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_track_5">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_fill_5">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_5">
+          <layout_hint size="14, 14" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_track_6">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_fill_6">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_6">
+          <layout_hint size="14, 14" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_track_7">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_fill_7">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_7">
+          <layout_hint size="14, 14" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_track_8">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_fill_8">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_8">
+          <layout_hint size="14, 14" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_track_9">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_fill_9">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_9">
+          <layout_hint size="14, 14" />
+        </plane>
         <text_box style="xmb_style_item" id="xmb_name_box">
           <layout_hint size="400, 44" />
         </text_box>
