@@ -1483,6 +1483,22 @@ static int app_runnable(int app) {
 /* One documented flag, one request: retrying with other flags showed the
  * system's error dialog for the first try and could stack launches. */
 static int s_la_app = -1; /* app whose LiveArea the XMB opened */
+
+/* Back to the XMB when a title the XMB started closes (Return-to-Launcher's
+ * method: the title's process, which stays alive while it is suspended).
+ * Gone for 1.5 s = closed (RetroArch restarts itself once at launch). */
+#define WATCH_POLL_US 200000
+#define WATCH_GONE_US 1500000
+#define WATCH_START_US 60000000 /* it must start within 60 s (LiveArea first) */
+static const char *s_watch_id; /* 9-char title ID, or NULL */
+static int s_watch_seen, s_watch_cancel;
+static uint64_t s_watch_t, s_watch_gone;
+static void watch_arm(const char *id) {
+    s_watch_id = id, s_watch_seen = 0, s_watch_cancel = 0;
+    s_watch_t = now_us(), s_watch_gone = 0;
+    xs_log("watch: %.9s started from the XMB", id);
+}
+
 static int try_uri(const char *uri) {
     int r = sceAppMgrLaunchAppByUri(0x20000, uri);
     xs_log("uri %s: 0x%08X", uri, r);
@@ -1509,6 +1525,7 @@ static void launch_app(int app, int direct) {
             int r = sceAppMgrLaunchAppByUri(0xFFFFF, u);
             xs_log("rom %s: 0x%08X", u, r);
             if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
+            if (r >= 0) watch_arm(pick + 1);
             return;
         }
         char cf[40];
@@ -1531,6 +1548,7 @@ static void launch_app(int app, int direct) {
         int r = sceAppMgrLaunchAppByUri(0xFFFFF, u); /* the flags RetroArch launchers (RetroFlow) use */
         xs_log("rom %s: 0x%08X", u, r);
         if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
+        if (r >= 0) watch_arm("RETROVITA");
         return;
     }
     if (!app_runnable(app)) {
@@ -1577,6 +1595,7 @@ static void launch_app(int app, int direct) {
         }
     }
     if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
+    if (r >= 0) watch_arm(s_apps[app].id);
 }
 
 static float s_scroll;
@@ -2242,6 +2261,7 @@ static void rescan_if_installed(void) {
     if (s_icon_surf)
         for (int i = 0; i < ICON_CACHE; i++) s_icon_surf[i] = intrusive_ptr<graph::Surface>(), s_icon_app[i] = -1;
     s_running_app = -1;
+    s_watch_id = NULL; /* it may point into s_apps */
     s_open_folder = 0, anim_snap(&s_fold_anim, 0.0f);
     scan_apps();
     load_state();
@@ -3542,6 +3562,7 @@ static void livearea_input(int on_la) {
                 mark_played(s_la_app);
                 save_state();
                 s_launch_frames = 1;
+                watch_arm(s_apps[s_la_app].id);
                 return;
             }
         }
@@ -3551,6 +3572,74 @@ static void livearea_input(int on_la) {
     } else if (pressed & s_btn_back) {
         strip_to_home();
     }
+}
+
+/* the watched title's process (running or suspended) still exists */
+static int watch_alive(void) {
+    char id[10], n[16];
+    sce_paf_memset(id, 0, sizeof id);
+    sce_paf_memset(n, 0, sizeof n);
+    sceClibStrncpy(id, s_watch_id, 9);
+    SceUID pid = -1;
+    if (sceAppMgrGetIdByName(&pid, id) < 0 || pid <= 0) return 0;
+    return sceAppMgrGetNameById(pid, n) >= 0;
+}
+
+/* vis: the XMB is up; on_la: a LiveArea is up on the home scene. A title the
+ * XMB started that closes (from its LiveArea, a quit or a crash) leaves the
+ * user on its LiveArea: the strip goes back home, as O does there. A new
+ * press or touch 0.4 s after the close keeps the LiveArea. */
+static void watch_tick(int vis, int on_la) {
+    if (!s_watch_id) return;
+    uint64_t now = now_us();
+    if (s_watch_gone && !s_watch_cancel && now - s_watch_gone > 400000) {
+        static unsigned old;
+        static int touched;
+        static uint64_t base; /* the close these samples belong to */
+        SceCtrlData pad;
+        sce_paf_memset(&pad, 0, sizeof pad);
+        sceCtrlPeekBufferPositive(0, &pad, 1);
+        SceTouchData td;
+        sce_paf_memset(&td, 0, sizeof td);
+        sceTouchPeek(SCE_TOUCH_PORT_FRONT, &td, 1);
+        int touch = td.reportNum > 0;
+        if (base == s_watch_gone && ((pad.buttons & ~old) || (touch && !touched))) {
+            s_watch_cancel = 1;
+            xs_log("watch: %.9s closed, input on the LiveArea: staying there", s_watch_id);
+        }
+        base = s_watch_gone, old = pad.buttons, touched = touch; /* held from before: not new */
+    }
+    static uint64_t next;
+    if (now < next) return;
+    next = now + WATCH_POLL_US;
+    int alive = watch_alive();
+    if (!s_watch_seen) {
+        if (alive) {
+            s_watch_seen = 1;
+            xs_log("watch: %.9s running", s_watch_id);
+        } else if ((vis && !s_launch_frames && now - s_watch_t > 3000000) || now - s_watch_t > WATCH_START_US) {
+            xs_log("watch: %.9s never started, off", s_watch_id);
+            s_watch_id = NULL;
+        }
+        return;
+    }
+    if (alive) {
+        if (s_watch_gone) xs_log("watch: %.9s back after %d ms (restart)", s_watch_id, (int)((now - s_watch_gone) / 1000));
+        s_watch_gone = 0, s_watch_cancel = 0;
+        return;
+    }
+    if (!s_watch_gone) {
+        s_watch_gone = now;
+        return;
+    }
+    if (now - s_watch_gone < WATCH_GONE_US) return;
+    if (vis) xs_log("watch: %.9s closed, XMB already up", s_watch_id);
+    else if (on_la && !s_watch_cancel) {
+        xs_log("watch: %.9s closed, back to the XMB", s_watch_id);
+        strip_to_home();
+    } else if (!s_watch_cancel)
+        xs_log("watch: %.9s closed, not on a LiveArea: left alone", s_watch_id);
+    s_watch_id = NULL;
 }
 
 /* The plugin is loaded once and stays: unloading it under a live SceShell
@@ -3753,7 +3842,9 @@ static void frame(void *arg) {
         }
     }
     /* a LiveArea up on the home scene (not over an app or the Quick Menu) */
-    livearea_input(s_home->IsVisible() && !on_home_page() && !s_overlays && !qm);
+    int on_la = s_home->IsVisible() && !on_home_page() && !s_overlays && !qm;
+    livearea_input(on_la);
+    watch_tick(vis, on_la); /* a title the XMB started closed: back home */
     /* a launch that never left home (failed): show the XMB again */
     if (s_launch_frames && vis && ++s_launch_frames > 240) {
         s_launch_frames = 0;
