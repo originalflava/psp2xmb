@@ -2,6 +2,8 @@
 
 Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 ## 2026-12-09 late (untested on hw)
+- p25 (untested on hw): custom categories, 4 slots 8..11 (RCO xmb_cat_8..11, NEW RCO NEEDED), XMB Settings row 16
+  'Custom categories' -> create/rename/icon/delete. settings.txt read buffer 384->1024 (order line was cut).
 - p24 (untested on hw): user wants what the PS3 does for every review item. Pushed: emulator pick list
   (9b39a37, no * marks 92a1ff5), boot flash b8515d8, #11 category fade/slide 590e0b0, #19 launch fade b039dd5,
   #20 return fade 478a594, #10 bar fades out in folders f7b782b, #8 no icon stand-in/fade 4424563,
