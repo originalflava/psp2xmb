@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -4498,8 +4498,17 @@ static void sb_dump(ui::Widget *w, int depth, int *lines) {
     for (int i = 0; i < n; i++) sb_dump(w->GetChild(i), depth + 1, lines);
 }
 
+/* user (blue frames): Sony's focus frame was drawn around the hidden bubble
+ * grid and the LiveArea strip's hidden edge button after the XMB handed the
+ * buttons back. Turned on again, focus now goes to visible widgets only: a
+ * hidden one (and all under it) stays unfocusable, so no frame on it. */
+static int s_focus_kept_off;
 static void set_focus_tree(ui::Widget *w, bool on, int depth) {
     if (!w || depth > 24) return;
+    if (on && !w->IsVisible()) {
+        s_focus_kept_off++;
+        return;
+    }
     w->EnableFocusEvent(on);
     int n = w->GetChildrenNum();
     for (int i = 0; i < n; i++) set_focus_tree(w->GetChild(i), on, depth + 1);
@@ -5349,8 +5358,10 @@ static void frame(void *arg) {
          * corner): no focus anywhere in the status bar or the hidden home
          * page while the XMB has the buttons. */
         if (s_statusbar) s_statusbar->SetActivate(!owned), set_focus_tree(s_statusbar, !owned, 0);
+        s_focus_kept_off = 0;
         set_focus_tree(s_home, !owned, 0);
         xs_log("status bar input %s", owned ? "off" : "on");
+        if (!owned) xs_log("focus: home handed back, %d hidden widgets kept unfocusable (no blue frame)", s_focus_kept_off);
     }
     s_input_owned = owned;
     strip_touch(owned);
