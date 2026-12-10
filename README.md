@@ -17,7 +17,7 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
 
 **The XMB**
 - PS3 layout and motion: the category bar, an item list that scrolls up and down, the focus glow, and the label animations.
-- PS3 category icons, including the wrench for Settings.
+- PS3 category icons.
 - Eight categories: **Settings, Photo, Music, Video, Game, Network, Utilities, Emulators**. Your apps are sorted into them automatically.
 - **Custom categories**: make your own, rename them, reorder them, and delete one with Triangle.
 - **Folders**: group apps inside a category. Opening a folder slides it aside, PS3-style.
@@ -26,14 +26,13 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
 - A clock, date and battery readout, top right.
 
 **Your apps**
-- Every app in `ux0:app` and the system apps in `vs0:app`, with their own icons.
-- PS3-style icons for Sony system apps (Settings, Friends, Remote Play, PS Store, Messages).
+- Every app in `ux0:app` and the system apps in `vs0:app`.
 - Sort by most recently played, or alphabetically.
 - Triangle menu on any app: **Start, Information, Move to, Move to Folder, Hide, Rename, Delete**.
 - Hidden apps can be brought back in XMB Settings.
 - Press X on a LiveArea to start the app, just like tapping its Start gate.
 
-**ROMs and emulators**
+**ROMs and emulators** **[WIP]**
 - Optional: ROMs in `ux0:roms/<console>/` appear in the Emulators category.
 - They start straight into RetroArch with the right core.
 - You can choose an emulator per console.
