@@ -889,7 +889,8 @@ static int emu_options(int c, char out[][16], int max) {
     }
     return n;
 }
-static int cfg_rows(void) { return CFG_ROWS + (s_roms_on ? ROM_CONSOLES : 0); }
+static int cfg_rows(void) { return CFG_ROWS + (s_roms_on ? ROM_CONSOLES : 0) + 1; } /* + Reset XMB Settings, always last */
+static int cfg_reset_row(void) { return cfg_rows() - 1; }
 /* an emulator choice as the user knows it: the app's own title, or "RetroArch <core>" */
 static void emu_name(const char *x, char *b, int n) {
     if (x[0] != '#') {
@@ -2255,7 +2256,7 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
 /* ---------- the side panel: Options (Triangle) and XMB Settings ----------
  * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
-enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT, OPT_WAVE_RGB };
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT, OPT_WAVE_RGB, OPT_RESET };
 /* OPT_MENU rows depend on what Triangle was pressed on */
 enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
@@ -2530,6 +2531,7 @@ static int opt_count(void) {
     case OPT_UCAT: return ucat_count() + (ucat_count() < UCATS);
     case OPT_UCAT_ITEM: return 3;
     case OPT_SELECT: return s_sel_opts ? s_sel_n + 2 : 0;
+    case OPT_RESET: return 2;
     case OPT_WAVE_EDIT: return 15;
     case OPT_WAVE_RGB: return 3;
     case OPT_CFG: return cfg_rows();
@@ -2598,6 +2600,10 @@ static void update_running_app(void) {
 
 static void cfg_line(int r, wchar_t *line) {
     line[0] = 0;
+    if (r == cfg_reset_row()) {
+        w_copy(line, 64, L"Reset XMB Settings");
+        return;
+    }
     if (r >= CFG_ROWS) {
         emu_line(r - CFG_ROWS, line);
         return;
@@ -2762,6 +2768,9 @@ static void opt_line(int r, wchar_t *line) {
         w_copy(line, 64, n[r < 3 ? r : 0]);
         break;
     }
+    case OPT_RESET:
+        w_copy(line, 64, r == 0 ? L"Yes" : L"No");
+        break;
     case OPT_SELECT:
         if (r == 0) w_copy(line, 64, L"Arrange categories");
         else if (r == 1) w_copy(line, 64, L"Off");
@@ -2838,6 +2847,8 @@ static void opt_draw(void) {
             s_opt_title->SetString(paf::wstring(t));
         } else if (s_opt_mode == OPT_SELECT) {
             s_opt_title->SetString(paf::wstring(L"Select button"));
+        } else if (s_opt_mode == OPT_RESET) {
+            s_opt_title->SetString(paf::wstring(L"Reset all XMB settings?"));
         } else if (s_opt_mode == OPT_WAVE_EDIT) {
             wchar_t t[48];
             char d[8];
@@ -3060,8 +3071,43 @@ static void wave_preview(void) {
     if (s_opt_mode == OPT_WAVE && !wave_preset_stock(s_opt_sel)) wave_apply(s_opt_sel, 0.4f);
 }
 
+/* XMB Settings > Reset XMB Settings > Yes (user): every setting back to
+ * its default - start category, wave colour + custom colours + on/off,
+ * sounds, sort, volume, battery, idle dim, ROMs, Select button, emulators,
+ * category order and hidden categories, game info line. Kept: custom
+ * categories and the apps in them, folders, hidden apps (user content). */
+static void reset_all_settings(void) {
+    int roms = s_roms_on;
+    s_start_cat = -1, s_sort_az = 0, s_vol_level = 2, s_bat_on = 1, s_idle_opt = 1, s_roms_on = 0, s_sfx_on = 1;
+    s_sub_off = 0, s_wave_off = 0, s_wave_preset = 1;
+    wave_set_ribbon_off(0);
+    if (s_wavec)
+        for (int k = 0; k < 3; k++) {
+            uint8_t *v = &s_wavec[k * WC];
+            sceClibMemcpy(v, wave_custom_default(k), 9);
+            v[9] = 128, v[10] = 0, v[11] = 128, v[12] = 128, v[13] = 128;
+        }
+    if (s_select_act) sce_paf_free(s_select_act), s_select_act = NULL;
+    sce_paf_memset(s_emu, 0, sizeof s_emu);
+    sce_paf_memset(s_cat_hidden, 0, sizeof s_cat_hidden);
+    for (int c = 0; c < NCAT; c++) s_cat_rank[c] = (uint8_t)c;
+    save_settings_now();
+    s_wave_applied = wave_apply(s_wave_preset, 0.4f);
+    if (roms) s_roms_rescan = 1; /* ROMs leave the lists */
+    s_layout_gen++, s_cfg_dirty = 1;
+    xs_log("settings: reset to defaults (custom categories, folders, hidden apps kept)");
+}
+
 /* X on an in-place XMB Settings row */
 static void cfg_activate(int r) {
+    if (r == cfg_reset_row()) { /* PS3: a Yes / No question first, No selected */
+        s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
+        opt_set_mode(OPT_RESET);
+        s_opt_sel = 1;
+        opt_draw();
+        xs_log("settings: reset asked");
+        return;
+    }
     if (r >= CFG_ROWS) {
         emu_pick_open(r - CFG_ROWS); /* a list, not X-cycling (user) */
         return;
@@ -3428,6 +3474,11 @@ static void opt_apply(void) {
         } else {
             opt_set_mode(OPT_HIDDEN);
         }
+        return;
+    case OPT_RESET:
+        if (r == 0) reset_all_settings();
+        else xs_log("settings: reset cancelled");
+        opt_close();
         return;
     case OPT_SELECT:
         if (r == 0) {
