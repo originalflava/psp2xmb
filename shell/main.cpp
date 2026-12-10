@@ -1256,6 +1256,17 @@ static int s_layout_gen; /* bumped when the page is opened again: redraw everyth
 static intrusive_ptr<graph::Surface> *s_folder_tex; /* the RCO folder texture, shared by every folder row */
 static ui::Text *s_crumb, *s_chevron; /* open folder's name, and "<" */
 static ui::Widget *s_crumb_icon;
+/* the list's widgets see-through by m (meta alpha: their own colours stay) */
+static void list_meta(float m, float label) {
+    for (int k = 0; k < ITEM_SLOTS; k++) {
+        if (s_items[k]) s_items[k]->SetMetaAlpha(m);
+        if (s_item_icons[k]) s_item_icons[k]->SetMetaAlpha(m);
+    }
+    if (s_sub) s_sub->SetMetaAlpha(m);
+    if (s_glow) s_glow->SetMetaAlpha(m);
+    if (s_empty) s_empty->SetMetaAlpha(m);
+    if (s_label) s_label->SetMetaAlpha(label);
+}
 static void layout_items(void) {
     static int bound[ITEM_SLOTS];
     static char icon_ok[ITEM_SLOTS]; /* the row shows its own app's icon */
@@ -1310,6 +1321,44 @@ static void layout_items(void) {
             drawn = -1.0f; /* re-lay this row with the icon's own shape */
         } else if (s_apps[a].icon_failed) icon_ok[k] = 1; /* keeps the placeholder */
     }
+    /* #11, PS3 category switch (video 0:52.3): the old list fades out
+     * (SW_OUT_US), then the new one fades in sliding from the side it came
+     * from (SW_IN_US). It swapped in one frame. Same widgets, meta alpha only. */
+#define SW_OUT_US 60000
+#define SW_IN_US 110000
+#define SW_SLIDE 40.0f
+    static int sw_cat = -1, sw_phase; /* 1 = old list going, 2 = new one coming */
+    static uint64_t sw_t;
+    static float sw_m = 1.0f, sw_from = 1.0f, sw_dir;
+    if (sw_cat < 0 || s_open_folder) { /* folders open/close with their own slide */
+        sw_cat = s_selected;
+        if (sw_phase == 1) sw_phase = 2, sw_t = tnow; /* never left see-through */
+    }
+    if (sw_cat != s_selected) {
+        if (sw_phase != 1) {
+            sw_phase = 1, sw_t = tnow, sw_from = sw_m;
+            sw_dir = cat_vpos(s_selected) > cat_vpos(sw_cat) ? 1.0f : -1.0f;
+            static int logged;
+            if (!logged++) xs_log("category switch: fade out %d ms, slide+fade in %d ms", SW_OUT_US / 1000, SW_IN_US / 1000);
+        }
+        float p = (float)(tnow - sw_t) / (SW_OUT_US * sw_from + 1.0f);
+        if (p < 1.0f) {
+            sw_m = sw_from * (1.0f - p);
+            list_meta(sw_m, 0.0f); /* the label already names the new category */
+            return; /* old rows stay bound and where they were */
+        }
+        sw_cat = s_selected, sw_phase = 2, sw_t = tnow, sw_m = 0.0f;
+    }
+    float sw_x = 0.0f;
+    if (sw_phase == 2) {
+        float p = (float)(tnow - sw_t) / SW_IN_US;
+        if (p >= 1.0f) p = 1.0f, sw_phase = 0;
+        float e = p * p * (3.0f - 2.0f * p);
+        sw_m = e;
+        sw_x = sw_dir * SW_SLIDE * (1.0f - e);
+        list_meta(e, e);
+        drawn = -1.0f; /* lay out every frame of the slide */
+    }
     if (drawn_cat != s_selected) {
         for (int k = 0; k < ITEM_SLOTS; k++) bound[k] = -2;
     }
@@ -1320,7 +1369,7 @@ static void layout_items(void) {
     drawn_fa = fa;
     /* opening a folder slides its apps in from the right, closing slides the
      * category list back in from the left */
-    float xo = s_open_folder ? 125.0f * (1.0f - fa) : -125.0f * fa;
+    float xo = (s_open_folder ? 125.0f * (1.0f - fa) : -125.0f * fa) + sw_x;
     drawn_cat = s_selected;
 
     int glow_set = 0, sub_set = 0;
