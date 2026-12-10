@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", " 0x8", "dropped", "probe:", "custom category"};
+                                    "X gate", "####", " 0x8", "dropped", "custom category", "store row"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -4548,7 +4548,6 @@ static ui::Widget *s_strip; /* found again whenever SceShell opens a new home pa
  * the strip leaving for a LiveArea / app, or the strip resting back at home
  * (x 0) for 400 ms after it had moved. */
 static int s_ps_switch;
-static void switcher_probe(void);
 static void ps_switch_poll(float x0) {
     static unsigned old;
     static int moved;
@@ -4588,7 +4587,6 @@ static void ps_switch_poll(float x0) {
         return;
     }
     if (!s_ps_switch) return;
-    if (now - home_t > 800000) switcher_probe(); /* user: the store row (once) */
     if (x0 <= -480.0f || !s_home->IsVisible()) {
         s_ps_switch = 0;
         xs_log("ps: switcher off (left home)");
@@ -4604,10 +4602,25 @@ static void ps_switch_poll(float x0) {
     }
 }
 
+/* user: the PS Store row at the bottom of the PS-button switcher. The
+ * switcher dump (p40): plane 7D744DC2, 960x170 at y 459, three 282x108
+ * plane_buttons, a direct child of the home strip 9CC405A3. Hidden whenever
+ * SceShell shows it (looked up each time, never held). */
+#define HASH_STORE_ROW 0x7D744DC2u
+static void hide_store_row(ui::Widget *strip) {
+    for (int i = 0; i < strip->GetChildrenNum(); i++) {
+        ui::Widget *w = strip->GetChild(i);
+        if (!w || w->GetName().GetIDHash() != HASH_STORE_ROW || !w->IsVisible()) continue;
+        w->Hide();
+        static int logged;
+        if (logged++ < 2) xs_log("switcher: store row %08X hidden", HASH_STORE_ROW);
+    }
+}
 static int on_home_page(void) {
     if (!s_home) return 0;
     if (!s_strip) s_strip = find_hash(s_home, HASH_HOME_SCROLL, 0);
     ui::Widget *strip = s_strip;
+    if (strip) hide_store_row(strip);
     if (!strip || strip->GetChildrenNum() < 1) return 1;
     float x0 = pos_x(strip->GetChild(0));
     ps_switch_poll(x0);
@@ -4698,37 +4711,6 @@ static void la_dump_vis(ui::Widget *w, int depth, int *lines) {
            (int)pos_x(w), sz ? (int)sz[0] : -1, sz ? (int)sz[1] : -1, n);
     (*lines)++;
     for (int i = 0; i < n; i++) la_dump_vis(w->GetChild(i), depth + 1, lines);
-}
-/* user: find the PS Store row at the bottom of the switcher. One-shot probe,
- * 0.8 s after the switcher first opens: the home scene's visible widgets with
- * screen x/y (centre, y down), size and type, to ux0:data/xmbshell/switcher_dump.txt
- * (its own file: too big for the log ring). Read-only. */
-static void sw_dump(ui::Widget *w, int depth, float x, float y, SceUID fd, int *lines) {
-    if (!w || !w->IsVisible() || depth > 14 || *lines >= 400) return;
-    x += pos_x(w), y += pos_y(w);
-    const char *ty = w->GetTypeName();
-    const float *sz = (const float *)w->GetSize(0);
-    char b[128];
-    int n = sceClibSnprintf(b, sizeof b, "%*s%08X %s at %d,%d size %dx%d alpha %d%% kids %d\n", depth * 2, "", (unsigned)w->GetName().GetIDHash(),
-                            ty ? ty : "?", (int)(480.0f + x), (int)(272.0f - y), sz ? (int)sz[0] : -1, sz ? (int)sz[1] : -1,
-                            (int)(w->GetMetaAlpha() * 100.0f), w->GetChildrenNum());
-    if (n > 0) sceIoWrite(fd, b, n < (int)sizeof b ? n : (int)sizeof b - 1);
-    (*lines)++;
-    for (int i = 0; i < w->GetChildrenNum(); i++) sw_dump(w->GetChild(i), depth + 1, x, y, fd, lines);
-}
-static void switcher_probe(void) {
-    static int done;
-    if (done || !s_home) return;
-    done = 1;
-    ui::Widget *root = s_home;
-    for (int up = 0; up < 2 && root->GetParent(); up++) root = root->GetParent();
-    SceUID fd = sceIoOpen("ux0:data/xmbshell/switcher_dump.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
-    if (fd < 0) return;
-    int lines = 0;
-    sw_dump(root, 0, 0.0f, 0.0f, fd, &lines);
-    if (s_statusbar) sw_dump(s_statusbar, 0, 0.0f, 0.0f, fd, &lines);
-    sceIoClose(fd);
-    xs_log("switcher probe: %d widgets in ux0:data/xmbshell/switcher_dump.txt (X gate unaffected)", lines);
 }
 /* the blue haze that stays in every colorway: SceShell's home layers, once */
 static void home_probe(void) {
