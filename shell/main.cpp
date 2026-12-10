@@ -1287,7 +1287,7 @@ static const char *system_uri(const wchar_t *t) {
 }
 
 #define CAT_GAME 4
-#define ITEM_TEXT_X (SEL_X + 82.0f) /* item names: fixed X just right of the 97 px focus box */
+#define ITEM_TEXT_X (SEL_X + 78.0f) /* item names: the same ~34 px right of the 88 px focus box */
 #define ITEM_W 600.0f
 #define ITEM_SEL_Y PS3_Y(560.0f)        /* focus row: clear of the category label */
 /* row pitch at 1080p: the PS3 table's 80 left the 41 px boxes touching on
@@ -1300,8 +1300,8 @@ static const char *system_uri(const wchar_t *t) {
 /* PS3 layout_grid_table: a square box, 194/81 px at 1080p -> 97/41 at 544p.
  * Each icon keeps its own aspect inside the box (the quad is sized, the
  * texture isn't padded). */
-#define ITEM_BOX_FOCUS 97.0f
-#define ITEM_BOX_UNFOCUS 41.0f
+#define ITEM_BOX_FOCUS 88.0f /* user: 97 (the PS3 194 at 1080p) felt too big */
+#define ITEM_BOX_UNFOCUS 38.0f /* user: was 41 */
 #define ITEM_TEXT_ACTIVE (34.0f / 30.0f)            /* ITEM_TEXT_ACTIVE_SIZE / ITEM_TEXT_SIZE */
 
 static intrusive_ptr<graph::Surface> load_cached(const char *cache_name);
