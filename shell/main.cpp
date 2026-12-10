@@ -1516,6 +1516,18 @@ static void layout_items(void) {
 }
 
 static int s_launch_frames; /* >0 while a launch is under way */
+/* #19: PS3 launch handoff - the XMB fades out (it was cut in one frame, both
+ * clocks seen together for a frame on the video); frame() finishes the fade
+ * and hides the page, even once SceShell has left the home screen */
+#define LAUNCH_FADE_US 200000
+static uint64_t s_launch_fade_t;
+static void launch_fade_out(void) {
+    if (s_page) s_launch_fade_t = now_us();
+}
+static void launch_failed(void) { /* the XMB back at once, solid */
+    s_launch_fade_t = 0, s_launch_frames = 0;
+    if (s_page) s_page->SetMetaAlpha(1.0f), s_page->Show();
+}
 
 /* an installed app must have something to run: without eboot.bin the Vita
  * shows "could not find the application" */
@@ -1567,11 +1579,11 @@ static void launch_app(int app, int direct) {
         if (pick[0] == '#') { /* a standalone emulator: the ROM as its parameter */
             char u[200];
             sceClibSnprintf(u, sizeof u, "psgm:play?titleid=%.9s&param=%s", pick + 1, s_rom_path[k]);
-            if (s_page) s_page->Hide();
+            launch_fade_out();
             s_launch_frames = 1;
             int r = sceAppMgrLaunchAppByUri(0xFFFFF, u);
             xs_log("rom %s: 0x%08X", u, r);
-            if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
+            if (r < 0) launch_failed();
             if (r >= 0) watch_arm(pick + 1);
             return;
         }
@@ -1590,11 +1602,11 @@ static void launch_app(int app, int direct) {
             xs_log("rom: RetroArch was suspended, closed 0x%08X", d);
             sceKernelDelayThread(300 * 1000);
         }
-        if (s_page) s_page->Hide();
+        launch_fade_out();
         s_launch_frames = 1;
         int r = sceAppMgrLaunchAppByUri(0xFFFFF, u); /* the flags RetroArch launchers (RetroFlow) use */
         xs_log("rom %s: 0x%08X", u, r);
-        if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
+        if (r < 0) launch_failed();
         if (r >= 0) watch_arm("RETROVITA");
         return;
     }
@@ -1604,8 +1616,8 @@ static void launch_app(int app, int direct) {
     }
     char uri[64];
     const char *sys = s_apps[app].system ? system_uri(s_apps[app].title) : NULL;
-    /* off at once; input stays off until SceShell has left the home screen */
-    if (s_page) s_page->Hide();
+    /* fades out (#19); input stays off until SceShell has left the home screen */
+    launch_fade_out();
     s_launch_frames = 1;
     int r = -1;
     if (sys && sceClibStrcmp(sys, "psgm:play?titleid=NPXS10015") == 0) {
@@ -1641,7 +1653,7 @@ static void launch_app(int app, int direct) {
             r = try_uri(uri);
         }
     }
-    if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
+    if (r < 0) launch_failed();
     if (r >= 0) watch_arm(s_apps[app].id);
 }
 
@@ -3940,13 +3952,23 @@ static void frame(void *arg) {
        * first time it shows after boot (eased, 1.4 s) */
         static int intro_done;
         static uint64_t intro_t;
-        if (vis && !intro_done && s_page) {
+        if (vis && !intro_done && s_page && !s_launch_fade_t) {
             uint64_t n = now_us();
             if (!intro_t) intro_t = n;
             float q = (float)(n - intro_t) / 1400000.0f;
             if (q >= 1.0f) q = 1.0f, intro_done = 1, xs_log("coldboot intro: done");
             s_page->SetMetaAlpha(q * q * (3.0f - 2.0f * q));
         }
+    }
+    if (s_launch_fade_t) {
+        float p = (float)(now_us() - s_launch_fade_t) / LAUNCH_FADE_US;
+        if (p >= 1.0f) {
+            s_launch_fade_t = 0;
+            s_page->Hide();
+            s_page->SetMetaAlpha(1.0f); /* solid again for the return */
+            static int logged;
+            if (!logged++) xs_log("launch: XMB faded out over %d ms", LAUNCH_FADE_US / 1000);
+        } else s_page->SetMetaAlpha(1.0f - p * p * (3.0f - 2.0f * p));
     }
     /* a LiveArea up on the home scene (not over an app or the Quick Menu) */
     int on_la = s_home->IsVisible() && !on_home_page() && !s_overlays && !qm;
@@ -3979,7 +4001,8 @@ static void frame(void *arg) {
         /* the XMB belongs to the home screen only: off over apps and LiveAreas.
          * Shown next frame, after this frame's layout */
         if (vis) s_show_next = 1;
-        else s_page->Hide(), s_show_next = 0;
+        else if (!s_launch_fade_t) s_page->Hide(), s_show_next = 0; /* a launch fade hides it when done */
+        else s_show_next = 0;
         s_last_vis = vis;
         vis_frames = 0, armed = 0;
     }
