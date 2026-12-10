@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", " 0x8", "dropped", "status line:"};
+                                    "X gate", "####", " 0x8", "dropped", "status line:", "probe:", "custom category"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -1300,7 +1300,7 @@ static const char *sys_ps3_name(int app) {
     if (!s_apps[app].system || s_apps[app].system >= 2) return NULL;
     for (unsigned i = 0; i < sizeof k_sys_ps3 / sizeof k_sys_ps3[0]; i++)
         if (wcontains(s_apps[app].title, k_sys_ps3[i][0])) {
-            static unsigned have, known, logged; /* per name: bit = file there / looked / logged */
+            static unsigned have, known; /* per name: bit = file there / looked */
             unsigned b = 1u << i;
             if (!(known & b)) {
                 char p[64];
@@ -1308,7 +1308,12 @@ static const char *sys_ps3_name(int app) {
                 SceIoStat st;
                 known |= b;
                 if (sceIoGetstat(p, &st) >= 0) have |= b;
-                else if (!(logged & b)) logged |= b, xs_log("icons: sys_%s.png missing, using built-in", k_sys_ps3[i][1]);
+                else {
+                    /* once per file (p37: remoteplay twice - two titles share it) */
+                    int dup = 0;
+                    for (unsigned j = 0; j < i; j++) dup |= (known >> j & 1) && !sceClibStrcmp(k_sys_ps3[j][1], k_sys_ps3[i][1]);
+                    if (!dup) xs_log("icons: sys_%s.png missing, using built-in", k_sys_ps3[i][1]);
+                }
             }
             return have & b ? k_sys_ps3[i][1] : NULL;
         }
@@ -2431,7 +2436,7 @@ static int s_sfx_on = 1;
 static ui::Text *s_clock;
 static void wave_clock_tick(int month, int day, int hour, int minute);
 static ui::Widget *s_clock_line;
-static ui::Widget *s_wifi[4], *s_bt, *s_info_line;
+static ui::Widget *s_wifi[4], *s_bt;
 extern "C" int xs_wifi_percent(void);
 /* top left, the clock's twin (user): Wi-Fi bars when connected (lit by
  * signal), the Bluetooth rune when Bluetooth is on; polled with the clock */
@@ -2454,7 +2459,8 @@ static void update_netbar(void) {
         if (bt) s_bt->Show();
         else s_bt->Hide();
         /* next to the bars, or in their place without Wi-Fi */
-        s_bt->SetPos((bars < 0 ? 16.0f + 8.0f : 16.0f + 25.0f + 10.0f + 8.0f) - 480.0f, 272.0f - 48.0f, 0.0f);
+        /* user: the very top-left corner, 25% smaller (12x18) */
+        s_bt->SetPos((bars < 0 ? 4.0f + 6.0f : 4.0f + 19.0f + 5.0f + 6.0f) - 480.0f, 272.0f - 4.0f - 9.0f, 0.0f);
     }
 }
 static void update_clock(void) {
@@ -2568,7 +2574,7 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
 enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT, OPT_WAVE_RGB, OPT_RESET, OPT_SHOWHIDE, OPT_UCAT_ICON, OPT_UCAT_APPS };
 /* OPT_MENU rows depend on what Triangle was pressed on */
-enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE };
+enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE, A_DEL_CAT };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
 static int menu_actions(int *a) {
     int n = 0;
@@ -2577,10 +2583,12 @@ static int menu_actions(int *a) {
     else a[n++] = A_START, a[n++] = A_INFO, a[n++] = A_MOVE, a[n++] = A_TO_FOLDER, a[n++] = A_HIDE;
     /* ux0:app games and homebrew only, never Sony's apps or the suspended one */
     if (!s_opt_folder && s_opt_app >= 0 && s_apps[s_opt_app].system == 0 && s_opt_app != s_running_app) a[n++] = A_DELETE;
+    /* user: a custom category can be deleted from the XMB itself */
+    if (!s_open_folder && s_selected >= NCAT_FIXED && cat_exists(s_selected)) a[n++] = A_DEL_CAT;
     return n;
 }
 static const wchar_t *const k_action_names[] = {L"Start", L"Information", L"Move to...", L"Move to Folder...", L"Remove from Folder",
-                                                L"Hide", L"Open", L"Rename", L"Create Folder", L"Delete Folder", L"Delete"};
+                                                L"Hide", L"Open", L"Rename", L"Create Folder", L"Delete Folder", L"Delete", L"Delete Category"};
 /* OPT_FOLDER rows: "Create Folder", then this category's folders */
 static int folder_at(int k) {
     for (int i = 0; i < MAX_FOLDERS; i++)
@@ -3345,9 +3353,15 @@ static void opt_set_mode(int m) {
     opt_draw();
 }
 
+static int s_ucat_from_xmb; /* the category panel came from Triangle on the XMB: closes after a delete */
+static void ucat_item_open(int c, int arm_delete);
 static void opt_open(void) {
     s_opt_folder = cur_folder(s_item);
     s_opt_app = cur_app(s_item);
+    if (!s_opt_folder && s_opt_app < 0 && !s_open_folder && s_selected >= NCAT_FIXED && cat_exists(s_selected)) {
+        ucat_item_open(s_selected, 0); /* an empty custom category: its own panel (Rename, Icon, apps, Delete) */
+        return;
+    }
     if (!s_opt_folder && (s_opt_app < 0 || s_apps[s_opt_app].system == 2)) return; /* XMB Settings has no Options */
     s_opt_open = 1;
     opt_set_mode(OPT_MENU);
@@ -3619,7 +3633,7 @@ static int ucat_app_count(void) {
     return n;
 }
 static void ucat_panel_open(int sel_cat) {
-    s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
+    s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1, s_ucat_from_xmb = 0;
     opt_set_mode(OPT_UCAT);
     for (int r = 0; r < ucat_count(); r++)
         if (ucat_at(r) == sel_cat) s_opt_sel = r;
@@ -3634,6 +3648,16 @@ static int default_cat(int i) {
     return a->system ? system_cat(a->title) : homebrew_cat(a->id, a->title);
 }
 /* its apps and folders back where they came from (folders: Game) */
+/* a custom category's panel straight from the XMB (Triangle), Delete armed
+ * when picked from the menu: one more X confirms */
+static void ucat_item_open(int c, int arm_delete) {
+    s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
+    s_ucat_cur = c, s_ucat_from_xmb = 1;
+    opt_set_mode(OPT_UCAT_ITEM);
+    if (arm_delete) s_opt_sel = 3, s_ucat_del = 1;
+    opt_draw();
+    xs_log("custom category %d: Triangle on the XMB%s", c, arm_delete ? ", Delete Category - X to confirm" : "");
+}
 static void ucat_delete(int c) {
     if (!cat_exists(c)) return;
     int moved = 0;
@@ -3757,6 +3781,7 @@ static void opt_apply(void) {
             xs_log("move: %s is in %d", s_apps[app].id, s_apps[app].cat);
             break;
         case A_TO_FOLDER: opt_set_mode(OPT_FOLDER); break;
+        case A_DEL_CAT: ucat_item_open(s_selected, 1); break;
         case A_OUT_FOLDER:
             folder_assign(app, 0);
             lists_changed();
@@ -3926,7 +3951,8 @@ static void opt_apply(void) {
             opt_draw();
         } else {
             ucat_delete(c);
-            ucat_panel_open(0);
+            if (s_ucat_from_xmb) s_ucat_from_xmb = 0, opt_close(); /* from the XMB: done */
+            else ucat_panel_open(0);
         }
         return;
     }
@@ -4024,7 +4050,8 @@ static void opt_back(void) {
         s_opt_sel = row;
         opt_draw();
     } else if (s_opt_mode == OPT_UCAT_ITEM) {
-        ucat_panel_open(s_ucat_cur);
+        if (s_ucat_from_xmb) s_ucat_from_xmb = 0, opt_close(); /* opened from the XMB: back is back to it */
+        else ucat_panel_open(s_ucat_cur);
     } else if (s_opt_mode == OPT_WAVE_RGB) { /* back to Custom N, on this colour */
         int p = s_wpart;
         opt_set_mode(OPT_WAVE_EDIT);
@@ -4523,6 +4550,7 @@ static ui::Widget *s_strip; /* found again whenever SceShell opens a new home pa
  * the strip leaving for a LiveArea / app, or the strip resting back at home
  * (x 0) for 400 ms after it had moved. */
 static int s_ps_switch;
+static void switcher_probe(void);
 static void ps_switch_poll(float x0) {
     static unsigned old;
     static int moved;
@@ -4562,6 +4590,7 @@ static void ps_switch_poll(float x0) {
         return;
     }
     if (!s_ps_switch) return;
+    if (now - home_t > 800000) switcher_probe(); /* user: the store row (once) */
     if (x0 <= -480.0f || !s_home->IsVisible()) {
         s_ps_switch = 0;
         xs_log("ps: switcher off (left home)");
@@ -4671,6 +4700,37 @@ static void la_dump_vis(ui::Widget *w, int depth, int *lines) {
            (int)pos_x(w), sz ? (int)sz[0] : -1, sz ? (int)sz[1] : -1, n);
     (*lines)++;
     for (int i = 0; i < n; i++) la_dump_vis(w->GetChild(i), depth + 1, lines);
+}
+/* user: find the PS Store row at the bottom of the switcher. One-shot probe,
+ * 0.8 s after the switcher first opens: the home scene's visible widgets with
+ * screen x/y (centre, y down), size and type, to ux0:data/xmbshell/switcher_dump.txt
+ * (its own file: too big for the log ring). Read-only. */
+static void sw_dump(ui::Widget *w, int depth, float x, float y, SceUID fd, int *lines) {
+    if (!w || !w->IsVisible() || depth > 14 || *lines >= 400) return;
+    x += pos_x(w), y += pos_y(w);
+    const char *ty = w->GetTypeName();
+    const float *sz = (const float *)w->GetSize(0);
+    char b[128];
+    int n = sceClibSnprintf(b, sizeof b, "%*s%08X %s at %d,%d size %dx%d alpha %d%% kids %d\n", depth * 2, "", (unsigned)w->GetName().GetIDHash(),
+                            ty ? ty : "?", (int)(480.0f + x), (int)(272.0f - y), sz ? (int)sz[0] : -1, sz ? (int)sz[1] : -1,
+                            (int)(w->GetMetaAlpha() * 100.0f), w->GetChildrenNum());
+    if (n > 0) sceIoWrite(fd, b, n < (int)sizeof b ? n : (int)sizeof b - 1);
+    (*lines)++;
+    for (int i = 0; i < w->GetChildrenNum(); i++) sw_dump(w->GetChild(i), depth + 1, x, y, fd, lines);
+}
+static void switcher_probe(void) {
+    static int done;
+    if (done || !s_home) return;
+    done = 1;
+    ui::Widget *root = s_home;
+    for (int up = 0; up < 2 && root->GetParent(); up++) root = root->GetParent();
+    SceUID fd = sceIoOpen("ux0:data/xmbshell/switcher_dump.txt", SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd < 0) return;
+    int lines = 0;
+    sw_dump(root, 0, 0.0f, 0.0f, fd, &lines);
+    if (s_statusbar) sw_dump(s_statusbar, 0, 0.0f, 0.0f, fd, &lines);
+    sceIoClose(fd);
+    xs_log("switcher probe: %d widgets in ux0:data/xmbshell/switcher_dump.txt (X gate unaffected)", lines);
 }
 /* the blue haze that stays in every colorway: SceShell's home layers, once */
 static void home_probe(void) {
@@ -5714,16 +5774,15 @@ static void open_page(void) {
     if (s_clock_line) s_clock_line->SetPos(944.0f - 110.0f - 480.0f, 272.0f - 66.0f, 0.0f), s_clock_line->SetColor(1.0f, 1.0f, 1.0f, 0.25f);
     { /* the clock's twin, top left: same height, same 220 px line */
         static const char *const wn[4] = {"xmb_wifi_0", "xmb_wifi_1", "xmb_wifi_2", "xmb_wifi_3"};
-        static const float wh[4] = {7.0f, 12.0f, 17.0f, 22.0f};
+        static const float wh[4] = {5.0f, 9.0f, 13.0f, 17.0f};
         for (int i = 0; i < 4; i++) {
             s_wifi[i] = s_page->FindChild(wn[i]);
-            /* 4 px bars 3 px apart, bottoms on the clock text's baseline (screen y 60) */
-            if (s_wifi[i]) s_wifi[i]->SetPos(16.0f + 2.0f + i * 7.0f - 480.0f, 272.0f - 60.0f + wh[i] * 0.5f, 0.0f), s_wifi[i]->Hide();
+            /* user: very top left, 25% smaller - 3 px bars 2 px apart, bottoms 21 px from the top */
+            if (s_wifi[i]) s_wifi[i]->SetPos(4.0f + 1.5f + i * 5.0f - 480.0f, 272.0f - 21.0f + wh[i] * 0.5f, 0.0f), s_wifi[i]->Hide();
         }
         s_bt = s_page->FindChild("xmb_bt");
         if (s_bt) s_bt->Hide();
-        s_info_line = s_page->FindChild("xmb_info_line");
-        if (s_info_line) s_info_line->SetPos(16.0f + 110.0f - 480.0f, 272.0f - 66.0f, 0.0f), s_info_line->SetColor(1.0f, 1.0f, 1.0f, 0.25f);
+        xs_log("status line: top-left corner, 75%% size, no line");
     }
     if (s_dim_plane) s_dim_plane->SetColor(0.0f, 0.0f, 0.0f, 0.0f), s_dim_plane->SetPos(0.0f, 0.0f, 0.0f);
     if (s_bg) {

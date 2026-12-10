@@ -140,24 +140,21 @@
         <plane style="xmb_style_icon" id="xmb_clock_line">
           <layout_hint size="220, 1" />
         </plane>
-        <!-- top left, mirroring the clock (user): Wi-Fi bars, Bluetooth, the same line -->
+        <!-- top-left corner (user): Wi-Fi bars, Bluetooth, small -->
         <plane style="xmb_style_icon" id="xmb_wifi_0">
-          <layout_hint size="4, 7" />
+          <layout_hint size="3, 5" />
         </plane>
         <plane style="xmb_style_icon" id="xmb_wifi_1">
-          <layout_hint size="4, 12" />
+          <layout_hint size="3, 9" />
         </plane>
         <plane style="xmb_style_icon" id="xmb_wifi_2">
-          <layout_hint size="4, 17" />
+          <layout_hint size="3, 13" />
         </plane>
         <plane style="xmb_style_icon" id="xmb_wifi_3">
-          <layout_hint size="4, 22" />
+          <layout_hint size="3, 17" />
         </plane>
         <plane style="xmb_style_icon" texture="tex_bt" id="xmb_bt">
-          <layout_hint size="16, 24" />
-        </plane>
-        <plane style="xmb_style_icon" id="xmb_info_line">
-          <layout_hint size="220, 1" />
+          <layout_hint size="12, 18" />
         </plane>
         <!-- Options panel (Triangle) -->
         <!-- PS3 side panel: gradient, slit, cast + inner shadow baked by tools/make_panel.py
