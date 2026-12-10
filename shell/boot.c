@@ -31,6 +31,58 @@ void xs_set_close_plugin(void *plugin);
 static tai_hook_ref_t s_av_ref, s_open_ref, s_close_ref;
 static SceUID s_av_hook = -1, s_open_hook = -1, s_close_hook = -1;
 
+/* ---- font probe (user: PS3 Latin font, step 1 of 2): log-only hooks on the
+ * system font library, to see which fonts SceShell opens and how. Nothing is
+ * changed: every call goes straight through. First 40 calls logged. */
+#define PVF_LIB 0x68D59260
+enum { PV_OPEN, PV_FILE, PV_FILE_SUB, PV_MEM, PV_MEM_SUB, PV_DEF_LTN, PV_DEF_JPN, PV_N };
+static tai_hook_ref_t s_pv_ref[PV_N];
+static SceUID s_pv_hook[PV_N] = {-1, -1, -1, -1, -1, -1, -1};
+static int s_pv_logged;
+#define PV_LOG(...) do { if (s_pv_logged < 40) s_pv_logged++, xs_log(__VA_ARGS__); } while (0)
+static int pv_open(int lib, int index, unsigned mode, int *err) {
+    int r = TAI_CONTINUE(int, s_pv_ref[PV_OPEN], lib, index, mode, err);
+    PV_LOG("font: scePvfOpen lib %08X index %d mode %u -> %08X err %08X", lib, index, mode, r, err ? *err : 0);
+    return r;
+}
+static int pv_file(int lib, const char *file, unsigned mode, int *err) {
+    int r = TAI_CONTINUE(int, s_pv_ref[PV_FILE], lib, file, mode, err);
+    PV_LOG("font: scePvfOpenUserFile \"%.80s\" mode %u -> %08X err %08X", file ? file : "(null)", mode, r, err ? *err : 0);
+    return r;
+}
+static int pv_file_sub(int lib, const char *file, unsigned mode, int sub, int *err) {
+    int r = TAI_CONTINUE(int, s_pv_ref[PV_FILE_SUB], lib, file, mode, sub, err);
+    PV_LOG("font: scePvfOpenUserFileWithSubfontIndex \"%.80s\" mode %u sub %d -> %08X", file ? file : "(null)", mode, sub, r);
+    return r;
+}
+static int pv_mem(int lib, const void *addr, unsigned size, int *err) {
+    int r = TAI_CONTINUE(int, s_pv_ref[PV_MEM], lib, addr, size, err);
+    PV_LOG("font: scePvfOpenUserMemory %p size %u -> %08X err %08X", addr, size, r, err ? *err : 0);
+    return r;
+}
+static int pv_mem_sub(int lib, const void *addr, unsigned size, int sub, int *err) {
+    int r = TAI_CONTINUE(int, s_pv_ref[PV_MEM_SUB], lib, addr, size, sub, err);
+    PV_LOG("font: scePvfOpenUserMemoryWithSubfontIndex %p size %u sub %d -> %08X", addr, size, sub, r);
+    return r;
+}
+static int pv_def_ltn(int lib, int *err) {
+    int r = TAI_CONTINUE(int, s_pv_ref[PV_DEF_LTN], lib, err);
+    PV_LOG("font: scePvfOpenDefaultLatinFontOnSharedMemory -> %08X err %08X", r, err ? *err : 0);
+    return r;
+}
+static int pv_def_jpn(int lib, int *err) {
+    int r = TAI_CONTINUE(int, s_pv_ref[PV_DEF_JPN], lib, err);
+    PV_LOG("font: scePvfOpenDefaultJapaneseFontOnSharedMemory -> %08X err %08X", r, err ? *err : 0);
+    return r;
+}
+static void font_probe_hooks(void) {
+    static const uint32_t nid[PV_N] = {0xE35434BB, 0xD535520F, 0x10452B86, 0x9E65E4ED, 0xA81570EB, 0x9CBC1A46, 0xFEEE373A};
+    static const void *const fn[PV_N] = {pv_open, pv_file, pv_file_sub, pv_mem, pv_mem_sub, pv_def_ltn, pv_def_jpn};
+    for (int i = 0; i < PV_N; i++) s_pv_hook[i] = taiHookFunctionExport(&s_pv_ref[i], "SceLibPvf", PVF_LIB, nid[i], fn[i]);
+    xs_log("font probe: export hooks open %08X file %08X filesub %08X mem %08X memsub %08X defltn %08X defjpn %08X",
+           s_pv_hook[0], s_pv_hook[1], s_pv_hook[2], s_pv_hook[3], s_pv_hook[4], s_pv_hook[5], s_pv_hook[6]);
+}
+
 /* IDParam: paf::string (12 bytes) then the id hash */
 static uint32_t id_hash(const void *id) { return *(const uint32_t *)((const char *)id + 12); }
 
@@ -102,6 +154,7 @@ int module_start(SceSize args, const void *argp) {
     /* SceShell import of SceAVConfig: sceAVConfigRegisterCallback */
     s_av_hook = taiHookFunctionImport(&s_av_ref, "SceShell", 0x79E0F03F, 0xFB5E3E74, av_register_patched);
     xs_log("hook sceAVConfigRegisterCallback 0x%08X", s_av_hook);
+    font_probe_hooks(); /* log-only (user OK'd this on the boot path) */
     if (s_av_hook < 0) {
         sceIoRemove(GUARD_PATH);
         return SCE_KERNEL_START_NO_RESIDENT;
@@ -112,6 +165,8 @@ int module_start(SceSize args, const void *argp) {
 int module_stop(SceSize args, const void *argp) {
     (void)args;
     (void)argp;
+    for (int i = 0; i < PV_N; i++)
+        if (s_pv_hook[i] >= 0) taiHookRelease(s_pv_hook[i], s_pv_ref[i]);
     if (s_close_hook >= 0) taiHookRelease(s_close_hook, s_close_ref);
     if (s_open_hook >= 0) taiHookRelease(s_open_hook, s_open_ref);
     if (s_av_hook >= 0) taiHookRelease(s_av_hook, s_av_ref);
