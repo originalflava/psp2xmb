@@ -1630,6 +1630,7 @@ static int s_layout_gen; /* bumped when the page is opened again: redraw everyth
 static intrusive_ptr<graph::Surface> *s_folder_tex; /* the RCO folder texture, shared by every folder row */
 static ui::Text *s_crumb; /* open folder's name */
 static ui::Widget *s_crumb_icon;
+static int s_crumb_cfg; /* the crumb shows XMB Settings' icon: back to the folder once it has faded */
 static void set_label(void);
 /* the list's widgets see-through by m (meta alpha: their own colours stay) */
 static void list_meta(float m, float label) {
@@ -2282,6 +2283,7 @@ static void mark_played(int app) {
 
 static void folder_open(int id) {
     if (!folder_exists(id) || s_open_folder) return;
+    if (s_crumb_cfg && s_crumb_icon && s_folder_tex && s_folder_tex->get()) s_crumb_icon->SetTexture(*s_folder_tex), s_crumb_cfg = 0;
     s_folder_ret = s_item;
     s_open_folder = id;
     rebuild_flist();
@@ -2302,6 +2304,13 @@ static void folder_open(int id) {
 static void cfg_inplace_open(void) {
     if (s_open_folder) return;
     s_folder_ret = s_item;
+    if (s_crumb_icon) { /* user: XMB Settings' own icon on the crumb, not the folder (the focused row's, ring slot s_item mod 9) */
+        intrusive_ptr<graph::Surface> c;
+        ui::Widget *ic = s_item_icons[(s_item % ITEM_SLOTS + ITEM_SLOTS) % ITEM_SLOTS];
+        if (ic) ic->GetTexture(c);
+        if (c.get()) s_crumb_icon->SetTexture(c), s_crumb_cfg = 1;
+        xs_log("xmb settings: crumb icon %s", c.get() ? "is the XMB Settings icon" : "missing, folder kept");
+    }
     s_open_folder = FOLDER_CFG;
     s_cfg_group = -1;
     rebuild_flist();
@@ -2425,6 +2434,7 @@ static void layout_bar(void) {
         float cx = SEL_X + (158.0f - 480.0f - SEL_X) * fa, cs = ITEM_BOX_FOCUS / 64.0f;
         static int logged;
         if (fa >= 1.0f && !logged++) xs_log("folder crumb: %d px at x %d, no chevron", (int)ITEM_BOX_FOCUS, (int)cx);
+        if (s_crumb_cfg && fa < 0.01f && s_crumb_icon && s_folder_tex && s_folder_tex->get()) s_crumb_icon->SetTexture(*s_folder_tex), s_crumb_cfg = 0;
         if (s_crumb_icon) s_crumb_icon->SetPos(cx, ITEM_SEL_Y, 0.0f), s_crumb_icon->SetScale(cs, cs, 1.0f), s_crumb_icon->SetColor(1.0f, 1.0f, 1.0f, 0.92f * fa);
         if (s_crumb) s_crumb->SetPos(cx, ITEM_SEL_Y - ITEM_BOX_FOCUS / 2 - 12.0f, 0.0f), s_crumb->SetColor(1.0f, 1.0f, 1.0f, fa);
     }
