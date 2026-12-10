@@ -4243,8 +4243,15 @@ static void livearea_input(int on_la) {
         xs_log("livearea: start didn't leave, X armed again");
     }
     waited = 0;
-    if (pressed & s_btn_ok) {
-        xs_log("livearea: start %s", s_apps[s_la_app].id);
+    /* bug P0-4: the XMB opens a title's LiveArea as the card next to home
+     * (strip x -960); swiped to another card, X would have started the
+     * XMB's title, not the one in view. Only that card starts it now; on the
+     * others X is left alone (a tap on Start works as always) */
+    int card = s_strip && s_strip->GetChildrenNum() > 0 ? (int)((-pos_x(s_strip->GetChild(0)) + 480.0f) / 960.0f) : 1;
+    if ((pressed & s_btn_ok) && card != 1) {
+        xs_log("livearea: X on card %d, the XMB opened card 1 (%s): not started", card, s_apps[s_la_app].id);
+    } else if (pressed & s_btn_ok) {
+        xs_log("livearea: start %s (card %d)", s_apps[s_la_app].id, card);
         if (!sceClibStrncmp(s_apps[s_la_app].id, "NPXS", 4)) {
             livearea_probe();
             /* Sony's apps: psgm:play is refused (C2-12570-5) and ForShell only
