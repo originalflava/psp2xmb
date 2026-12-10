@@ -409,6 +409,9 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 #define ENTRY_FOLDER(id) (MAX_APPS + (id))
 /* Step 7: XMB Settings opens in place like a folder; its rows are entries */
 #define ENTRY_CFG(r) (MAX_APPS + 64 + (r))
+static int s_cfg_group = -1; /* XMB Settings group open in place, -1: the top level */
+static int cfg_top_rows(short *out);
+static int cfg_group_rows(int g, short *out);
 static int s_sub_off; /* user: no "Last played / Version" line under the selected item */
 #define CFG_ROWS 20 /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
 #define ROM_CONSOLES 12 /* k_cores */
@@ -787,7 +790,9 @@ static void rebuild_flist(void) {
     if (!s_flist) s_flist = (short *)sce_paf_malloc(sizeof(short) * MAX_APPS);
     if (!s_flist) return;
     if (s_open_folder == FOLDER_CFG) {
-        for (int r = 0; r < cfg_rows(); r++) s_flist[s_flist_n++] = (short)ENTRY_CFG(r);
+        short rows[48];
+        int n = s_cfg_group < 0 ? cfg_top_rows(rows) : cfg_group_rows(s_cfg_group, rows);
+        for (int r = 0; r < n; r++) s_flist[s_flist_n++] = (short)ENTRY_CFG(rows[r]);
         return;
     }
     for (int i = 0; i < s_app_count; i++) {
@@ -889,8 +894,47 @@ static int emu_options(int c, char out[][16], int max) {
     }
     return n;
 }
+/* Show / Hide Categories: every category but Settings and Game (always on the bar) */
+static int showhide_cat(int r) {
+    for (int c = 1; c < NCAT; c++)
+        if (c != 4 && cat_exists(c) && r-- == 0) return c;
+    return -1;
+}
+static int showhide_count(void) {
+    int n = 0;
+    while (showhide_cat(n) >= 0) n++;
+    return n;
+}
 static int cfg_rows(void) { return CFG_ROWS + (s_roms_on ? ROM_CONSOLES : 0) + 1; } /* + Reset XMB Settings, always last */
 static int cfg_reset_row(void) { return cfg_rows() - 1; }
+/* XMB Settings, PS3-style (user): the top level lists groups that open their
+ * own list in place (as a folder does), plus Select button, Hidden apps and
+ * Reset straight on it. A group row is ENTRY_CFG(CFG_GROUP0 + g); inside a
+ * group the rows are the same row ids as before. */
+#define CFG_GROUP0 100
+enum { G_THEME, G_CATS, G_DISPLAY, G_SOUND, G_ROMS, NGROUPS };
+static const wchar_t *const k_grp_name[NGROUPS] = {L"Theme", L"Categories", L"Display", L"Sound", L"ROMs & Emulators"};
+static int cfg_group_rows(int g, short *out) {
+    static const signed char rows[NGROUPS][5] = {
+        {1, 18, -1},          /* Wave colour, Wave on/off */
+        {0, 14, 2, 16, -1},   /* Start in, Arrange, Show / Hide, Custom categories */
+        {10, 19, 12, 13, -1}, /* Sort, Game info line, Battery, Idle dim */
+        {9, 11, -1},          /* Sounds, Volume */
+        {15, -1}};            /* ROMs, then one emulator row per console */
+    int n = 0;
+    for (int i = 0; i < 5 && rows[g][i] >= 0; i++) out[n++] = (short)rows[g][i];
+    if (g == G_ROMS && s_roms_on)
+        for (int c = 0; c < ROM_CONSOLES; c++) out[n++] = (short)(CFG_ROWS + c);
+    return n;
+}
+static int cfg_top_rows(short *out) {
+    static const short top[] = {CFG_GROUP0 + G_THEME, CFG_GROUP0 + G_CATS, CFG_GROUP0 + G_DISPLAY, CFG_GROUP0 + G_SOUND,
+                                17 /* Select button: a row, not a group (user) */, 8 /* Hidden apps */, CFG_GROUP0 + G_ROMS};
+    int n = 0;
+    for (unsigned i = 0; i < sizeof top / sizeof top[0]; i++) out[n++] = top[i];
+    out[n++] = (short)cfg_reset_row();
+    return n;
+}
 /* an emulator choice as the user knows it: the app's own title, or "RetroArch <core>" */
 static void emu_name(const char *x, char *b, int n) {
     if (x[0] != '#') {
@@ -2000,6 +2044,7 @@ static void cfg_inplace_open(void) {
     if (s_open_folder) return;
     s_folder_ret = s_item;
     s_open_folder = FOLDER_CFG;
+    s_cfg_group = -1;
     rebuild_flist();
     s_item = 0;
     anim_snap(&s_item_anim, 0.0f);
@@ -2010,6 +2055,18 @@ static void cfg_inplace_open(void) {
 
 static void folder_close(void) {
     if (!s_open_folder) return;
+    if (s_open_folder == FOLDER_CFG && s_cfg_group >= 0) { /* back to the groups, on this one */
+        int g = s_cfg_group;
+        s_cfg_group = -1;
+        rebuild_flist();
+        s_item = 0;
+        for (int i = 0; i < s_flist_n; i++)
+            if (s_flist[i] == ENTRY_CFG(CFG_GROUP0 + g)) s_item = i;
+        anim_snap(&s_item_anim, (float)s_item);
+        if (s_crumb) s_crumb->SetString(paf::wstring(L"XMB Settings"));
+        xs_log("xmb settings: back to the groups");
+        return;
+    }
     int id = s_open_folder;
     s_open_folder = 0;
     s_flist_n = 0;
@@ -2256,7 +2313,7 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
 /* ---------- the side panel: Options (Triangle) and XMB Settings ----------
  * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
-enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT, OPT_WAVE_RGB, OPT_RESET };
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT, OPT_WAVE_RGB, OPT_RESET, OPT_SHOWHIDE };
 /* OPT_MENU rows depend on what Triangle was pressed on */
 enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
@@ -2532,6 +2589,7 @@ static int opt_count(void) {
     case OPT_UCAT_ITEM: return 3;
     case OPT_SELECT: return s_sel_opts ? s_sel_n + 2 : 0;
     case OPT_RESET: return 2;
+    case OPT_SHOWHIDE: return showhide_count();
     case OPT_WAVE_EDIT: return 15;
     case OPT_WAVE_RGB: return 3;
     case OPT_CFG: return cfg_rows();
@@ -2600,6 +2658,14 @@ static void update_running_app(void) {
 
 static void cfg_line(int r, wchar_t *line) {
     line[0] = 0;
+    if (r >= CFG_GROUP0) {
+        w_copy(line, 64, k_grp_name[(r - CFG_GROUP0) % NGROUPS]);
+        return;
+    }
+    if (r == 2) { /* the 6 category rows became one panel (user) */
+        w_copy(line, 64, L"Show / Hide Categories");
+        return;
+    }
     if (r == cfg_reset_row()) {
         w_copy(line, 64, L"Reset XMB Settings");
         return;
@@ -2771,6 +2837,12 @@ static void opt_line(int r, wchar_t *line) {
     case OPT_RESET:
         w_copy(line, 64, r == 0 ? L"Yes" : L"No");
         break;
+    case OPT_SHOWHIDE: {
+        int c = showhide_cat(r);
+        w_copy(line, 64, L"");
+        if (c >= 0) w_cat_ascii(line, 64, cat_name(c)), w_cat_ascii(line, 64, s_cat_hidden[c] ? ":  Hidden" : ":  Shown");
+        break;
+    }
     case OPT_SELECT:
         if (r == 0) w_copy(line, 64, L"Arrange categories");
         else if (r == 1) w_copy(line, 64, L"Off");
@@ -2847,6 +2919,8 @@ static void opt_draw(void) {
             s_opt_title->SetString(paf::wstring(t));
         } else if (s_opt_mode == OPT_SELECT) {
             s_opt_title->SetString(paf::wstring(L"Select button"));
+        } else if (s_opt_mode == OPT_SHOWHIDE) {
+            s_opt_title->SetString(paf::wstring(L"Show / Hide Categories"));
         } else if (s_opt_mode == OPT_RESET) {
             s_opt_title->SetString(paf::wstring(L"Reset all XMB settings?"));
         } else if (s_opt_mode == OPT_WAVE_EDIT) {
@@ -3094,12 +3168,28 @@ static void reset_all_settings(void) {
     save_settings_now();
     s_wave_applied = wave_apply(s_wave_preset, 0.4f);
     if (roms) s_roms_rescan = 1; /* ROMs leave the lists */
+    if (s_open_folder == FOLDER_CFG) rebuild_flist();
     s_layout_gen++, s_cfg_dirty = 1;
     xs_log("settings: reset to defaults (custom categories, folders, hidden apps kept)");
 }
 
 /* X on an in-place XMB Settings row */
 static void cfg_activate(int r) {
+    if (r >= CFG_GROUP0) { /* a group: its list, in place */
+        s_cfg_group = (r - CFG_GROUP0) % NGROUPS;
+        rebuild_flist();
+        s_item = 0;
+        anim_snap(&s_item_anim, 0.0f);
+        if (s_crumb) s_crumb->SetString(paf::wstring(k_grp_name[s_cfg_group]));
+        xs_log("xmb settings: group %d open (%d rows)", s_cfg_group, s_flist_n);
+        return;
+    }
+    if (r == 2) { /* Show / Hide Categories: one panel, every category (custom ones too) */
+        s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
+        opt_set_mode(OPT_SHOWHIDE);
+        xs_log("xmb settings: show / hide panel (%d categories)", opt_count());
+        return;
+    }
     if (r == cfg_reset_row()) { /* PS3: a Yes / No question first, No selected */
         s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
         opt_set_mode(OPT_RESET);
@@ -3158,6 +3248,7 @@ static void cfg_activate(int r) {
         save_settings();
         xs_log("settings: roms %d", s_roms_on);
         s_roms_rescan = 1; /* after the panel: the lists change under it */
+        if (s_open_folder == FOLDER_CFG) rebuild_flist(); /* the emulator rows come / go */
     } else if (r == 16) {
         ucat_panel_open(0);
     } else if (r == 17) {
@@ -3475,6 +3566,17 @@ static void opt_apply(void) {
             opt_set_mode(OPT_HIDDEN);
         }
         return;
+    case OPT_SHOWHIDE: { /* X toggles; the panel stays open */
+        int c = showhide_cat(r);
+        if (c >= 0) {
+            s_cat_hidden[c] = !s_cat_hidden[c];
+            save_settings();
+            s_layout_gen++; /* the bar closes up / opens */
+            xs_log("settings: category %d %s", c, s_cat_hidden[c] ? "hidden" : "shown");
+            opt_draw();
+        }
+        return;
+    }
     case OPT_RESET:
         if (r == 0) reset_all_settings();
         else xs_log("settings: reset cancelled");
@@ -3789,6 +3891,7 @@ static unsigned panel_repeat(unsigned buttons, unsigned pressed) {
  * Circle / Triangle / Start finish. The order is saved with the settings. */
 static void arrange_begin(void) {
     if (s_open_folder) folder_close();
+    if (s_open_folder) folder_close(); /* from a settings group: the groups, then out */
     s_arrange = 1;
     set_label();
     xs_log("arrange: on");
