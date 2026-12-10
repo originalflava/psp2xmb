@@ -244,9 +244,20 @@ static void black_tint(Tint *t) {
 extern "C" void wave_set_clock(int month, int day, int hour, int minute) { (void)month, (void)day, (void)hour, (void)minute; }
 /* a custom slot: the user's sky (zenith), horizon (fog) and ribbon */
 static void custom_tint(Tint *t, int slot) {
-    const uint8_t *v = s_custom ? s_custom + slot * 13 : k_custom_default[slot];
+    const uint8_t *v = s_custom ? s_custom + slot * 14 : k_custom_default[slot];
+    /* Saturation (byte 13, 128 = as picked): each colour away from / towards
+     * its own grey, 0 = black and white, 255 = about twice as vivid */
+    float sat = s_custom ? v[13] / 128.0f : 1.0f, cs[9];
+    for (int q = 0; q < 3; q++) {
+        const uint8_t *c = v + q * 3;
+        float l = (0.299f * c[0] + 0.587f * c[1] + 0.114f * c[2]) / 255.0f;
+        for (int i = 0; i < 3; i++) {
+            float x = l + (c[i] / 255.0f - l) * sat;
+            cs[q * 3 + i] = x < 0.0f ? 0.0f : x > 1.0f ? 1.0f : x;
+        }
+    }
     for (int i = 0; i < 3; i++) {
-        float sky = v[i] / 255.0f, hor = v[3 + i] / 255.0f, rib = v[6 + i] / 255.0f;
+        float sky = cs[i], hor = cs[3 + i], rib = cs[6 + i];
         t->zen[i] = sky;
         t->hor[i] = hor;
         t->body[i] = rib * 0.45f; /* translucent body, the edge in the full colour (as the months) */

@@ -2237,7 +2237,7 @@ extern "C" int wave_preset_custom(int i); /* its slot 0-2, or -1 */
  * first edited or loaded; settings.txt "wavec <slot> <26 hex>" (18: old,
  * colours only). A slot: sky, horizon, ribbon RGB, then shine, glow,
  * height, speed (128 = the PS3 Black shape; glow 0 = none) */
-#define WC 13
+#define WC 14 /* + saturation (byte 13) */
 static uint8_t *s_wavec;
 static int s_wpart; /* OPT_WAVE_RGB: 0 sky, 1 horizon, 2 ribbon */
 static int s_wave_off; /* user: the wave not drawn (XMB Settings > Wave) */
@@ -2249,6 +2249,7 @@ static uint8_t *wavec(void) {
         for (int k = 0; k < 3; k++) {
             sceClibMemcpy(s_wavec + k * WC, wave_custom_default(k), 9);
             s_wavec[k * WC + 9] = 128, s_wavec[k * WC + 10] = 0, s_wavec[k * WC + 11] = 128, s_wavec[k * WC + 12] = 128;
+            s_wavec[k * WC + 13] = 128;
         }
         wave_custom_set(s_wavec);
     }
@@ -2323,7 +2324,7 @@ static void load_settings(void) {
                     if (d < 0) ok = 0;
                     x = x * 16 + d;
                 }
-                if (!ok && j == 9) ok = 1, j = WC; /* old line: colours only */
+                if (!ok && j >= 9) ok = 1, j = WC; /* older line (18 or 26 hex): the rest keep their defaults */
                 else v[j] = (uint8_t)x, nv = j + 1;
             }
             if (ok) sceClibMemcpy(s_wavec + (l[6] - '0') * WC, v, nv);
@@ -2436,7 +2437,7 @@ static int opt_count(void) {
     case OPT_UCAT: return ucat_count() + (ucat_count() < UCATS);
     case OPT_UCAT_ITEM: return 3;
     case OPT_SELECT: return s_sel_opts ? s_sel_n + 2 : 0;
-    case OPT_WAVE_EDIT: return 7;
+    case OPT_WAVE_EDIT: return 8;
     case OPT_WAVE_RGB: return 3;
     case OPT_CFG: return cfg_rows();
     case OPT_HIDDEN: return hidden_count();
@@ -2654,8 +2655,8 @@ static void opt_line(int r, wchar_t *line) {
         break;
     }
     case OPT_WAVE_EDIT: { /* PS3: plain names; a colour swatch or a slider bar beside them (slider_draw) */
-        static const wchar_t *const n[7] = {L"Sky", L"Horizon", L"Ribbon", L"Shine", L"Glow", L"Wave Height", L"Wave Speed"};
-        w_copy(line, 64, n[r < 7 ? r : 0]);
+        static const wchar_t *const n[8] = {L"Sky", L"Horizon", L"Ribbon", L"Saturation", L"Shine", L"Glow", L"Wave Height", L"Wave Speed"};
+        w_copy(line, 64, n[r < 8 ? r : 0]);
         break;
     }
     case OPT_WAVE_RGB: {
@@ -2796,14 +2797,15 @@ static void opt_draw(void) {
 /* XMB Settings > Wave: PS3 'Colour' swatches, stacked by the rows */
 static ui::Widget *s_swatch[8], *s_swatch_sel;
 /* Custom wave editor: PS3 slider bars, one per slider row on screen */
-#define SLIDERS 4
+#define SLIDERS 5
 #define SL_L (480.0f - 180.0f) /* track's left end, 140 wide, right of the names */
 #define SL_W 140.0f
 static ui::Widget *s_sl_track[SLIDERS], *s_sl_fill[SLIDERS], *s_sl_knob[SLIDERS];
 static uint8_t *wedit_val(int r) { /* the value a row edits, or NULL (a colour row) */
     if (!s_wavec || s_wedit < 0) return NULL;
     if (s_opt_mode == OPT_WAVE_RGB && r >= 0 && r < 3) return &s_wavec[s_wedit * WC + s_wpart * 3 + r];
-    if (s_opt_mode == OPT_WAVE_EDIT && r >= 3 && r < 7) return &s_wavec[s_wedit * WC + 9 + (r - 3)];
+    if (s_opt_mode == OPT_WAVE_EDIT && r == 3) return &s_wavec[s_wedit * WC + 13]; /* Saturation */
+    if (s_opt_mode == OPT_WAVE_EDIT && r >= 4 && r < 8) return &s_wavec[s_wedit * WC + 9 + (r - 4)];
     return NULL;
 }
 static void slider_draw(void) {
@@ -4923,7 +4925,7 @@ static void open_page(void) {
         sceClibSnprintf(sid, sizeof sid, "xmb_slider_knob_%d", k);
         s_sl_knob[k] = s_page->FindChild(sid);
     }
-    xs_log("wave editor: slider bars %s", s_sl_knob[SLIDERS - 1] ? "found" : "missing (old rco?)");
+    xs_log("wave editor: %d slider bars (saturation) %s", SLIDERS, s_sl_knob[SLIDERS - 1] ? "found" : "missing (old rco?)");
     s_opt_glow = s_page->FindChild("xmb_opt_glow");
     if (s_opt_glow) s_opt_glow->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     xs_log("row glow %s", s_opt_glow ? "found" : "missing (old rco?)");

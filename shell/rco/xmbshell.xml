@@ -247,6 +247,15 @@
         <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_3">
           <layout_hint size="14, 14" />
         </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_track_4">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_fill_4">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_4">
+          <layout_hint size="14, 14" />
+        </plane>
         <text_box style="xmb_style_item" id="xmb_name_box">
           <layout_hint size="400, 44" />
         </text_box>
