@@ -95,7 +95,23 @@ static int pv_mem_sub(int lib, const void *addr, unsigned size, int sub, int *er
     PV_LOG("font: scePvfOpenUserMemoryWithSubfontIndex %p size %u sub %d -> %08X", addr, size, sub, r);
     return r;
 }
+/* p26p/p27: the Latin text SceShell draws comes from this shared default font
+ * (the two scePvfOpen by index are cn0 / kr0). The PS3 Latin font from the
+ * memory card instead, when the user put it there; any error: Sony's. */
 static int pv_def_ltn(int lib, int *err) {
+    static int (*file_fn)(int, const char *, unsigned, int *);
+    if (!file_fn) taiGetModuleExportFunc("SceLibPvf", PVF_LIB, 0xD535520F, (uintptr_t *)&file_fn);
+    SceUID fd = file_fn ? sceIoOpen(PS3_LATIN_FONT, SCE_O_RDONLY, 0) : -1;
+    if (fd >= 0) {
+        sceIoClose(fd);
+        int e = 0;
+        int f = file_fn(lib, PS3_LATIN_FONT, 0 /* file-based stream: read as needed */, &e);
+        xs_log("font: default Latin -> PS3 Latin font %08X err %08X%s", f, e, f && !e ? "" : ", Sony's kept");
+        if (f && !e) {
+            if (err) *err = 0;
+            return f;
+        }
+    } else xs_log("font: no " PS3_LATIN_FONT ", Sony's Latin font");
     int r = TAI_CONTINUE(int, s_pv_ref[PV_DEF_LTN], lib, err);
     PV_LOG("font: scePvfOpenDefaultLatinFontOnSharedMemory -> %08X err %08X", r, err ? *err : 0);
     return r;
