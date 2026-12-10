@@ -4549,10 +4549,15 @@ static void frame(void *arg) {
              * fade ran out before SceShell's wave was up (video 1:29-1:34);
              * it waits for the wave now (at most 10 s: 5 ran out ~1 s before
              * the wave on the p25 log) */
-            if (!intro_t && (scePafGraphicsCurrentWave < 0x20 || n - first_vis >= 10000000)) {
+            /* user (p27: 3.7-5.4 s of nothing bothered them): no wait for the
+             * wave any more; the XMB fades in 0.3 s after home is up and the
+             * wave arrives behind it whenever SceShell has it */
+            if (!intro_t && n - first_vis >= 300000) {
                 intro_t = n, s_intro_fading = 1;
-                xs_log("coldboot intro: wave %u up after %d ms, fading in", scePafGraphicsCurrentWave, (int)((n - first_vis) / 1000));
+                xs_log("coldboot intro: fading in %d ms after home, wave %s", (int)((n - first_vis) / 1000), scePafGraphicsCurrentWave < 0x20 ? "up" : "not up yet");
             }
+            static int wave_seen;
+            if (!wave_seen && scePafGraphicsCurrentWave < 0x20) wave_seen = 1, xs_log("coldboot intro: wave %u up %d ms after home", scePafGraphicsCurrentWave, (int)((n - first_vis) / 1000));
             if (intro_t) {
                 float q = (float)(n - intro_t) / 1400000.0f;
                 if (q >= 1.0f) q = 1.0f, s_intro_done = 1, xs_log("coldboot intro: done");
