@@ -426,6 +426,8 @@ static int cfg_rows(void);
 static void emu_line(int c, wchar_t *line);
 static void emu_pick_open(int c);
 static void ucat_panel_open(int sel_cat);
+static int ucat_app_at(int r);
+static int ucat_app_count(void);
 static void name_cat_begin(int c);
 static void ucat_tex(int c);
 static void ucat_delete(int c);
@@ -2497,7 +2499,7 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
 /* ---------- the side panel: Options (Triangle) and XMB Settings ----------
  * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
-enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT, OPT_WAVE_RGB, OPT_RESET, OPT_SHOWHIDE };
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT, OPT_WAVE_RGB, OPT_RESET, OPT_SHOWHIDE, OPT_UCAT_ICON, OPT_UCAT_APPS };
 /* OPT_MENU rows depend on what Triangle was pressed on */
 enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
@@ -2772,7 +2774,9 @@ static int opt_count(void) {
     case OPT_INFO: return 4;
     case OPT_MOVE: return move_count();
     case OPT_UCAT: return ucat_count() + (ucat_count() < UCATS);
-    case OPT_UCAT_ITEM: return 3;
+    case OPT_UCAT_ITEM: return 4;
+    case OPT_UCAT_ICON: return NCAT_FIXED;
+    case OPT_UCAT_APPS: return ucat_app_count();
     case OPT_SELECT: return s_sel_opts ? s_sel_n + 2 : 0;
     case OPT_RESET: return 2;
     case OPT_SHOWHIDE: return showhide_count();
@@ -3043,8 +3047,19 @@ static void opt_line(int r, wchar_t *line) {
         w_copy(line, 64, L"");
         if (r == 0) w_cat_ascii(line, 64, "Rename");
         if (r == 1) w_cat_ascii(line, 64, "Icon:  "), w_cat_ascii(line, 64, s_ucat_cur >= NCAT_FIXED ? cat_name(s_ucat_icon[s_ucat_cur - NCAT_FIXED]) : "");
-        if (r == 2) w_cat_ascii(line, 64, s_ucat_del && s_opt_sel == 2 ? "Delete: press again (apps go back)" : "Delete");
+        if (r == 2) w_cat_ascii(line, 64, "Add / remove apps");
+        if (r == 3) w_cat_ascii(line, 64, s_ucat_del && s_opt_sel == 3 ? "Delete: press again (apps go back)" : "Delete");
         break;
+    case OPT_UCAT_ICON: /* the built-in categories whose icon it can borrow */
+        w_copy(line, 64, L""), w_cat_ascii(line, 64, cat_name(r));
+        break;
+    case OPT_UCAT_APPS: { /* every app; the ones in this category say so */
+        int i = ucat_app_at(r);
+        if (i < 0) break;
+        w_copy(line, 64, s_apps[i].title);
+        if (s_apps[i].cat == s_ucat_cur) w_cat_ascii(line, 64, "   (added)");
+        break;
+    }
     case OPT_CFG: cfg_line(r, line); break;
     case OPT_WAVE: w_copy(line, 64, L""), w_cat_ascii(line, 64, wave_preset_name(r)); break;
     case OPT_EMU: {
@@ -3123,7 +3138,7 @@ static void opt_draw(void) {
         } else if (s_opt_mode == OPT_WAVE_RGB) {
             static const wchar_t *const n[3] = {L"Sky", L"Horizon", L"Ribbon"};
             s_opt_title->SetString(paf::wstring(n[s_wpart]));
-        } else if (s_opt_mode == OPT_UCAT || s_opt_mode == OPT_UCAT_ITEM) {
+        } else if (s_opt_mode == OPT_UCAT || s_opt_mode == OPT_UCAT_ITEM || s_opt_mode == OPT_UCAT_ICON || s_opt_mode == OPT_UCAT_APPS) {
             wchar_t t[48];
             w_copy(t, 48, L"");
             w_cat_ascii(t, 48, s_opt_mode == OPT_UCAT ? "Custom categories" : cat_name(s_ucat_cur));
@@ -3516,6 +3531,17 @@ static void ucat_tex(int c) {
     src->GetTexture(t);
     if (t.get()) s_cat[c]->SetTexture(t);
 }
+/* Add / remove apps: installed apps and Sony's (no ROMs, not XMB Settings) */
+static int ucat_app_at(int r) {
+    for (int i = 0; i < s_app_count; i++)
+        if (s_apps[i].system != 2 && s_apps[i].system != 3 && r-- == 0) return i;
+    return -1;
+}
+static int ucat_app_count(void) {
+    int n = 0;
+    while (ucat_app_at(n) >= 0) n++;
+    return n;
+}
 static void ucat_panel_open(int sel_cat) {
     s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
     opt_set_mode(OPT_UCAT);
@@ -3810,13 +3836,15 @@ static void opt_apply(void) {
         if (!cat_exists(c)) return opt_close();
         if (r == 0) {
             name_cat_begin(c);
-        } else if (r == 1) { /* the next built-in category's icon */
-            uint8_t *ic = &s_ucat_icon[c - NCAT_FIXED];
-            *ic = (uint8_t)((*ic + 1) % NCAT_FIXED);
-            ucat_tex(c);
-            save_settings();
-            xs_log("custom category %d: icon of %s", c, cat_name(*ic));
+        } else if (r == 1) { /* user: a list to pick from, not X cycling */
+            opt_set_mode(OPT_UCAT_ICON);
+            s_opt_sel = s_ucat_icon[c - NCAT_FIXED];
             opt_draw();
+        } else if (r == 2) { /* user: put apps in it (it was empty: "0 apps back") */
+            opt_set_mode(OPT_UCAT_APPS);
+            s_opt_sel = 0;
+            opt_draw();
+            xs_log("custom category %d: app list (%d apps)", c, ucat_app_count());
         } else if (!s_ucat_del) {
             s_ucat_del = 1;
             opt_draw();
@@ -3824,6 +3852,30 @@ static void opt_apply(void) {
             ucat_delete(c);
             ucat_panel_open(0);
         }
+        return;
+    }
+    case OPT_UCAT_ICON: { /* commits the pick, back to the category's panel */
+        int c = s_ucat_cur;
+        if (cat_exists(c) && r >= 0 && r < NCAT_FIXED) {
+            s_ucat_icon[c - NCAT_FIXED] = (uint8_t)r;
+            ucat_tex(c);
+            save_settings();
+            xs_log("custom category %d: icon of %s (picked from the list)", c, cat_name(r));
+        }
+        opt_set_mode(OPT_UCAT_ITEM);
+        s_opt_sel = 1;
+        opt_draw();
+        return;
+    }
+    case OPT_UCAT_APPS: { /* X adds the app, or takes it back to where it came from */
+        int c = s_ucat_cur, i = ucat_app_at(r);
+        if (!cat_exists(c) || i < 0) return;
+        if (s_apps[i].cat == c) s_apps[i].user_cat = -1, s_apps[i].cat = (char)default_cat(i);
+        else s_apps[i].user_cat = (char)c, s_apps[i].cat = (char)c;
+        save_user_cats();
+        lists_changed();
+        xs_log("custom category %d: %s %s", c, s_apps[i].id, s_apps[i].cat == c ? "added" : "taken out");
+        opt_draw();
         return;
     }
     case OPT_EMU:
@@ -3890,6 +3942,11 @@ static void opt_back(void) {
     } else if (s_opt_mode == OPT_WAVE) { /* back: the saved colorway again */
         wave_apply(s_wave_preset, 0.4f);
         opt_close();
+    } else if (s_opt_mode == OPT_UCAT_ICON || s_opt_mode == OPT_UCAT_APPS) { /* back to the category's panel, on that row */
+        int row = s_opt_mode == OPT_UCAT_ICON ? 1 : 2;
+        opt_set_mode(OPT_UCAT_ITEM);
+        s_opt_sel = row;
+        opt_draw();
     } else if (s_opt_mode == OPT_UCAT_ITEM) {
         ucat_panel_open(s_ucat_cur);
     } else if (s_opt_mode == OPT_WAVE_RGB) { /* back to Custom N, on this colour */
@@ -4559,24 +4616,26 @@ static void livearea_probe(void) {
 }
 /* the LiveArea's Start gate: the biggest visible button inside the strip's
  * content (the home page has app_icon_2d bubbles, not buttons) */
-static void la_find_button(ui::Widget *w, int depth, ui::Widget **best, float *best_area) {
+static void la_find_button(ui::Widget *w, int depth, ui::Widget **best, float *best_area, float x) {
     if (!w || !w->IsVisible() || depth > 10) return;
+    x += pos_x(w); /* screen x of this widget (paf: 0 = the screen centre) */
     const char *ty = w->GetTypeName();
     /* p32: the biggest "button" was a 840x150 button_base - the LiveArea's
      * link frame (it opened the browser). The Start gate is a plane_button */
     if (ty && !sceClibStrncmp(ty, "plane_button", 13)) {
         const float *sz = (const float *)w->GetSize(0);
         float a = sz ? sz[0] * sz[1] : 0.0f;
-        xs_log("livearea: button %08X %s size %dx%d", (unsigned)w->GetName().GetIDHash(), ty, sz ? (int)sz[0] : -1, sz ? (int)sz[1] : -1);
-        if (a > *best_area) *best = w, *best_area = a;
+        int on_screen = x > -480.0f && x < 480.0f; /* the gate of the card in view, not a neighbour's */
+        xs_log("livearea: button %08X %s size %dx%d at x %d%s", (unsigned)w->GetName().GetIDHash(), ty, sz ? (int)sz[0] : -1, sz ? (int)sz[1] : -1, (int)x, on_screen ? "" : " (other card)");
+        if (on_screen && a > *best_area) *best = w, *best_area = a;
     }
-    for (int i = 0; i < w->GetChildrenNum(); i++) la_find_button(w->GetChild(i), depth + 1, best, best_area);
+    for (int i = 0; i < w->GetChildrenNum(); i++) la_find_button(w->GetChild(i), depth + 1, best, best_area, x);
 }
 static int livearea_press(void) {
     if (!s_strip || s_strip->GetChildrenNum() < 1) return 0;
     ui::Widget *best = NULL;
     float area = 0.0f;
-    la_find_button(s_strip->GetChild(0), 0, &best, &area);
+    la_find_button(s_strip->GetChild(0), 0, &best, &area, 0.0f); /* as the card formula: the content x is the scroll */
     if (!best) {
         xs_log("livearea: no visible button to press");
         return 0;
@@ -4630,6 +4689,10 @@ static void livearea_input(int on_la) {
                 watch_arm(s_apps[s_la_app].id);
                 return;
             }
+            /* p32: falling back to our launch re-ran ForShell, which only
+             * re-opens this LiveArea ("started" -> "closed, staying there") */
+            xs_log("livearea: %s has no Start gate in view - left to a tap", s_apps[s_la_app].id);
+            return;
         }
         mark_played(s_la_app);
         save_state();
