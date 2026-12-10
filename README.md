@@ -64,6 +64,8 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
    ```
 5. Reboot.
 
+**Tip:** psp2xmb works nicely with NoLockScreen (`ur0:tai/nolockscreen.suprx`): wake the Vita and you land straight on the XMB.
+
 ### Uninstall
 Remove the `ur0:tai/psp2xmb.suprx` line from `config.txt` and reboot. Your settings stay in `ux0:data/psp2xmb/` in case you come back.
 
