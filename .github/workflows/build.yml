@@ -47,6 +47,7 @@ jobs:
           cp build/shell/psp2xmb.suprx release/ur0/tai/
           cp build/shell/psp2xmb.rco release/ur0/data/psp2xmb/
           cp -r build/shell/icons release/ur0/data/psp2xmb/
+          cp -r build/shell/sounds release/ur0/data/psp2xmb/
           cp README.md release/
 
       - uses: actions/upload-artifact@v4

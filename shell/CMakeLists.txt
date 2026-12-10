@@ -48,3 +48,5 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/psp2xmb.rco
 add_custom_target(psp2xmb_rco ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/psp2xmb.rco)
 # the selected category's 96 px PS3 icon (main.cpp cat_hd_update): copy build/shell/icons to ur0:data/psp2xmb/icons
 file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/icons DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
+# PS3 sound effects (sfx.cpp): copy build/shell/sounds to ur0:data/psp2xmb/sounds
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/sounds DESTINATION ${CMAKE_CURRENT_BINARY_DIR})

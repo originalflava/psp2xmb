@@ -40,7 +40,7 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
 
 **Theme**
 - **Live wave colours**: presets plus a custom colour editor. They apply instantly, and nothing on flash is touched.
-- Optional PS3 sound effects (see *Sounds* below).
+- PS3 sound effects for moving, opening and going back.
 - Optional custom category icons from a theme folder.
 
 **Built to stay out of the way**
@@ -54,10 +54,11 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
 
 1. Download the latest release zip.
 2. Copy `psp2xmb.suprx` to `ur0:tai/`.
-3. Copy the `psp2xmb` folder (it holds `psp2xmb.rco` and `icons/`) to `ur0:data/`. You should end up with:
+3. Copy the `psp2xmb` folder (it holds `psp2xmb.rco`, `icons/` and `sounds/`) to `ur0:data/`. You should end up with:
    ```
    ur0:data/psp2xmb/psp2xmb.rco
    ur0:data/psp2xmb/icons/*.png
+   ur0:data/psp2xmb/sounds/*.wav
    ```
 4. Add the plugin under `*main` in `ur0:tai/config.txt`:
    ```
@@ -66,12 +67,7 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
    ```
 5. Reboot.
 
-### Sounds (optional)
-psp2xmb can play the PS3's own cursor sounds. They're Sony's audio, so they aren't included. If you have them, put these 48 kHz 16-bit WAV files in `ur0:data/psp2xmb/sounds/`:
-```
-snd_decide.wav   snd_cancel.wav   snd_system_ok.wav
-```
-Without them, the XMB is simply silent.
+Sounds can be turned off or made quieter in **XMB Settings → Sound**.
 
 ### Uninstall
 Remove the `ur0:tai/psp2xmb.suprx` line from `config.txt` and reboot. Your settings stay in `ux0:data/psp2xmb/` in case you come back.
@@ -117,4 +113,4 @@ The output goes to `build/shell/`: `psp2xmb.suprx`, `psp2xmb.rco`, and `icons/`.
 
 - Wave parameter layout from [psp2wpp](https://github.com/Princess-of-Sleeping/psp2wpp) by Princess-of-Sleeping (MIT).
 - Built with [VitaSDK](https://vitasdk.org) and taiHEN.
-- The XMB design and icons are Sony's. psp2xmb is a fan project, not affiliated with Sony Interactive Entertainment.
+- The XMB design, icons and sound effects are Sony's. psp2xmb is a fan project, not affiliated with Sony Interactive Entertainment.

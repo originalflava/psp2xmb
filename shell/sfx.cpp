@@ -1,5 +1,5 @@
-/* PS3 XMB sound effects (user-supplied WAVs in ur0:data/psp2xmb/sounds/,
- * not shipped: Sony's sounds stay out of the repo).
+/* PS3 XMB sound effects (WAVs in ur0:data/psp2xmb/sounds/, shipped in the
+ * release from shell/sounds/).
  *
  * Never blocks a frame: sfx_play() only stores a request and signals a
  * semaphore. One audio thread (started after "theme done", rule 6) owns all
