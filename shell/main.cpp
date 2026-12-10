@@ -383,7 +383,8 @@ static int s_app_count;
 #define MAX_ROMS 160
 static int s_roms_on;
 static int s_roms_rescan; /* ROMs toggled: lists again on leaving XMB Settings */
-static char (*s_rom_path)[96];
+#define ROM_PATH 160 /* "ux0:/roms/Nintendo - Game Boy Advance/<No-Intro name>.zip" */
+static char (*s_rom_path)[ROM_PATH];
 static short s_rom_core[MAX_ROMS];
 static short s_rom_of[MAX_APPS];
 static int s_item; /* selected position in the current category's list */
@@ -845,10 +846,10 @@ static void build_lists(void) {
 /* cores: candidates in order, the first one in ux0:app/RETROVITA is used */
 struct RomCore { const char *name; const char *cores; const char *words; const char *apps; /* standalone emulators: title words */ };
 static const RomCore k_cores[] = {
-    {"NES", "fceumm nestopia quicknes", "nes fc famicom nintendo .nes .fds .unf", "nes"},
-    {"SNES", "snes9x2005 snes9x2010 snes9x2002 snes9x", "snes sfc superfamicom super .smc .sfc .swc .fig", "snes9x snes"},
-    {"Game Boy", "gambatte mgba", "gb gbc gameboy .gb .gbc .dmg", "gambatte"},
-    {"Game Boy Advance", "mgba gpsp vba_next", "gba advance .gba", "mgba gpsp"},
+    {"NES", "fceumm nestopia quicknes", "nes fc famicom nintendonintendoentertainment .nes .fds .unf", "nes"},
+    {"SNES", "snes9x2005 snes9x2010 snes9x2002 snes9x", "snes sfc superfamicom supernintendo .smc .sfc .swc .fig", "snes9x snes"},
+    {"Game Boy", "gambatte mgba", "gb gbc gameboy gameboycolor .gb .gbc .dmg", "gambatte"},
+    {"Game Boy Advance", "mgba gpsp vba_next", "gba advance gameboyadvance .gba", "mgba gpsp"},
     {"Mega Drive", "genesis_plus_gx picodrive", "genesis megadrive md mastersystem sms gamegear gg segacd sega .md .gen .smd .sms .gg .sg", "picodrive genesis"},
     {"PlayStation", "pcsx_rearmed", "psx ps1 playstation .cue .pbp .chd .m3u", "pcsx"},
     {"PC Engine", "mednafen_pce_fast", "pce pcengine turbografx tg16 .pce", "pce"},
@@ -937,6 +938,10 @@ static int cfg_top_rows(short *out) {
 }
 /* an emulator choice as the user knows it: the app's own title, or "RetroArch <core>" */
 static void emu_name(const char *x, char *b, int n) {
+    if (x[0] == '-') {
+        sceClibSnprintf(b, n, "Off");
+        return;
+    }
     if (x[0] != '#') {
         sceClibSnprintf(b, n, "RetroArch %s", x);
         return;
@@ -1018,12 +1023,39 @@ static void lower_copy(char *d, int n, const char *s) {
     for (; s[i] && i < n - 1; i++) d[i] = s[i] >= 'A' && s[i] <= 'Z' ? s[i] + 32 : s[i];
     d[i] = 0;
 }
+/* p28: the user's folders are RetroArch / No-Intro names ("Nintendo - Game
+ * Boy Advance", "Sega - Genesis"): none matched a whole word, so every .zip
+ * in them fell to Arcade by its extension. The folder name is now reduced to
+ * lower-case letters and digits and the LONGEST keyword (3+ letters) found
+ * inside it wins: "gameboyadvance" beats "gameboy", "snes" beats "nes". */
+static int rom_core_folder(const char *folder) {
+    char w[64];
+    int n = 0;
+    for (const char *p = folder; *p && n < 63; p++) {
+        char c = *p >= 'A' && *p <= 'Z' ? *p + 32 : *p;
+        if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) w[n++] = c;
+    }
+    w[n] = 0;
+    int best = -1, best_len = 2;
+    for (int c = 0; c < NCORES; c++)
+        for (const char *p = k_cores[c].words; *p;) {
+            const char *e = p;
+            while (*e && *e != ' ') e++;
+            int len = (int)(e - p);
+            if (*p != '.' && len > best_len && len < 32) {
+                char k[32];
+                sceClibSnprintf(k, sizeof k, "%.*s", len, p);
+                if (sceClibStrstr(w, k)) best = c, best_len = len;
+            }
+            p = *e ? e + 1 : e;
+        }
+    return best;
+}
 static int rom_core(const char *folder, const char *file) {
     char w[32];
     if (folder) {
-        lower_copy(w, sizeof w, folder);
-        for (int c = 0; c < NCORES; c++)
-            if (word_in(k_cores[c].words, w)) return c;
+        int c = rom_core_folder(folder);
+        if (c >= 0) return c;
     }
     const char *dot = NULL;
     for (const char *p = file; *p; p++)
@@ -1035,12 +1067,17 @@ static int rom_core(const char *folder, const char *file) {
     return -1;
 }
 static int s_rom_n;
+static int s_rom_off_skipped;
 static void add_rom(const char *dir, const char *folder, const char *file) {
     if (s_rom_n >= MAX_ROMS || s_app_count >= MAX_APPS - 1) return;
     int core = rom_core(folder, file);
     if (core < 0) return;
+    if (s_emu[core][0] == '-') { /* this console is Off (XMB Settings > ROMs & Emulators) */
+        s_rom_off_skipped++;
+        return;
+    }
     int k = s_rom_n++;
-    sceClibSnprintf(s_rom_path[k], 96, "ux0:/%s/%s", dir + 4, file); /* ux0:/roms/... as RetroArch launchers pass it */
+    sceClibSnprintf(s_rom_path[k], ROM_PATH, "ux0:/%s/%s", dir + 4, file); /* ux0:/roms/... as RetroArch launchers pass it */
     s_rom_core[k] = (short)core;
     int i = s_app_count++;
     App *a = &s_apps[i];
@@ -1066,7 +1103,7 @@ static void scan_roms(void) {
         xs_log("roms: RetroArch (RETROVITA) not installed, not listing");
         return;
     }
-    if (!s_rom_path) s_rom_path = (char (*)[96])sce_paf_malloc(96 * MAX_ROMS);
+    if (!s_rom_path) s_rom_path = (char (*)[ROM_PATH])sce_paf_malloc(ROM_PATH * MAX_ROMS);
     if (!s_rom_path) return;
     SceUID d = sceIoDopen("ux0:roms");
     if (d < 0) {
@@ -1090,7 +1127,8 @@ static void scan_roms(void) {
         sceIoDclose(d2);
     }
     sceIoDclose(d);
-    xs_log("roms: %d listed%s", s_rom_n, s_rom_n >= MAX_ROMS ? " (limit)" : "");
+    xs_log("roms: %d listed%s, %d skipped (console Off)", s_rom_n, s_rom_n >= MAX_ROMS ? " (limit)" : "", s_rom_off_skipped);
+    s_rom_off_skipped = 0;
 }
 static void scan_apps(void) {
     if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
@@ -1298,7 +1336,10 @@ static int pf_take(int app, const char *cache, uint8_t **buf, int *size) {
                 return 1;
             }
             if (p->state == PF_FAIL) return p->state = PF_FREE, -1;
-            return now_us() - p->t > 400000 ? -1 : 0; /* stuck: read it here */
+            /* p28: the 400 ms fallback read 39 icons on the UI thread while the
+             * card was busy (ROM rescan + cache thread): 0.4-1.4 s each. The row
+             * waits for the prefetch instead, however long */
+            return 0;
         }
         if (p->state == PF_FREE && fr < 0) fr = i;
     }
@@ -1754,7 +1795,7 @@ static void launch_app(int app, int direct) {
         int k = s_rom_of[app];
         const char *pick = s_emu[s_rom_core[k]];
         if (pick[0] == '#') { /* a standalone emulator: the ROM as its parameter */
-            char u[200];
+            char u[256];
             sceClibSnprintf(u, sizeof u, "psgm:play?titleid=%.9s&param=%s", pick + 1, s_rom_path[k]);
             launch_fade_out();
             s_launch_frames = 1;
@@ -1871,8 +1912,20 @@ static int parse_int(const char **p) {
  * into are kept: only unfiled ROMs are placed. */
 static int folder_create(int cat, const char *name);
 static void folders_changed(void);
+static int console_folder(int id) { /* an auto-made console folder (named after a console, in Emulators) */
+    if (id < 1 || id > MAX_FOLDERS || !s_folder_name[id - 1][0] || s_folder_cat[id - 1] != 7) return 0;
+    for (int c = 0; c < NCORES; c++)
+        if (!sceClibStrncmp(s_folder_name[id - 1], k_cores[c].name, FOLDER_NAME)) return 1;
+    return 0;
+}
 static void rom_folders(void) {
-    int made = 0;
+    int made = 0, refiled = 0, dropped = 0;
+    /* p28: a ROM filed in another console's folder (the old detection put
+     * every .zip in Arcade) goes to its own; user folders are kept */
+    for (int i = 0; i < s_app_count; i++)
+        if (s_apps[i].system == 3 && console_folder(s_folder_id[i]) &&
+            sceClibStrncmp(s_folder_name[s_folder_id[i] - 1], k_cores[s_rom_core[s_rom_of[i]]].name, FOLDER_NAME))
+            s_folder_id[i] = 0, refiled++;
     for (int i = 0; i < s_app_count; i++) {
         if (s_apps[i].system != 3 || s_folder_id[i]) continue;
         const char *name = k_cores[s_rom_core[s_rom_of[i]]].name;
@@ -1882,7 +1935,13 @@ static void rom_folders(void) {
         if (!id) id = folder_create(7, name), made += id != 0;
         if (id) s_folder_id[i] = (uint8_t)id;
     }
-    if (made) xs_log("roms: %d console folders made", made);
+    for (int k = 1; k <= MAX_FOLDERS; k++) { /* console folders left empty (Arcade after p28) go */
+        if (!console_folder(k)) continue;
+        int n = 0;
+        for (int i = 0; i < s_app_count && !n; i++) n = s_folder_id[i] == k;
+        if (!n) s_folder_name[k - 1][0] = 0, dropped++;
+    }
+    if (made || refiled || dropped) xs_log("roms: %d console folders made, %d ROMs re-filed, %d empty console folders removed", made, refiled, dropped);
     if (s_roms_on) return;
     /* ROMs off: their console folders go when empty */
     for (int k = 0; k < MAX_FOLDERS; k++) {
@@ -2627,8 +2686,10 @@ static void rescan_if_installed(void) {
     s_running_app = -1;
     s_watch_id = NULL; /* it may point into s_apps */
     s_open_folder = 0, anim_snap(&s_fold_anim, 0.0f);
+    uint64_t rt = now_us();
     scan_apps();
     load_state();
+    xs_log("apps: rescan held the UI %d ms", (int)((now_us() - rt) / 1000));
     s_selected = sel;
     s_item = it < s_list_n[sel] ? it : 0;
     anim_snap(&s_item_anim, (float)s_item);
@@ -3116,7 +3177,8 @@ static void select_pick_open(void) {
 static void emu_pick_open(int c) {
     if (!s_emu_opts) s_emu_opts = (char (*)[16])sce_paf_malloc(16 * EMU_MAX);
     if (!s_emu_opts) return;
-    s_emu_n = emu_options(c, s_emu_opts, EMU_MAX);
+    s_emu_n = emu_options(c, s_emu_opts, EMU_MAX - 1);
+    sceClibStrncpy(s_emu_opts[s_emu_n++], "-", 16); /* Off: this console's ROMs aren't listed */
     if (!s_emu_n) {
         sce_paf_free(s_emu_opts), s_emu_opts = NULL;
         xs_log("settings: %s: no emulator installed", k_cores[c].name);
@@ -3629,8 +3691,10 @@ static void opt_apply(void) {
     }
     case OPT_EMU:
         if (s_emu_opts && r < s_emu_n) {
+            int was_off = s_emu[s_emu_console][0] == '-';
             sceClibStrncpy(s_emu[s_emu_console], s_emu_opts[r], 16);
             save_settings();
+            if (was_off != (s_emu[s_emu_console][0] == '-')) s_roms_rescan = 1; /* its ROMs come / go */
             xs_log("settings: %s emulator %s (picked from the list)", k_cores[s_emu_console].name, s_emu[s_emu_console]);
             s_cfg_dirty = 1; /* the row shows it */
         }
