@@ -1195,6 +1195,84 @@ static uint64_t s_icon_hold_until; /* no icon loads before this (just back home)
 static graph::SurfacePool *surface_pool(void);
 #define ICON_BYTES (16 * 1024) /* one 64x64 RGBA icon in the pool */
 
+/* Icon prefetch (user: scroll stutter; p27 log: a frame with an icon load
+ * took 15-28 ms, the rest ~0.1 ms). A small thread reads the cached icon
+ * file into the paf heap; the main thread then decodes it from memory
+ * (paf MemFile), so the card read is never on the UI thread. 4 slots,
+ * made on first use (paf heap, ~1 KB + the files while in flight). */
+static int s_theme_loaded; /* theme icons done: threads may start (rule 6) */
+enum { PF_FREE, PF_WANT, PF_READY, PF_FAIL };
+struct IconPf { volatile int state; int app; uint64_t t; uint8_t *buf; int size; char path[96]; };
+#define ICON_PF 4
+static IconPf *s_pf;
+static volatile int s_pf_thread; /* 0 none, 1 running */
+static unsigned s_pf_hits, s_pf_direct;
+static int pf_thread(SceSize, void *) {
+    for (;;) {
+        int busy = 0;
+        for (int i = 0; i < ICON_PF; i++) {
+            IconPf *p = &s_pf[i];
+            if (p->state != PF_WANT) continue;
+            busy = 1;
+            SceUID fd = sceIoOpen(p->path, SCE_O_RDONLY, 0);
+            int size = fd >= 0 ? (int)sceIoLseek(fd, 0, SCE_SEEK_END) : -1;
+            uint8_t *b = size > 0 && size < 256 * 1024 ? (uint8_t *)sce_paf_malloc(size) : NULL;
+            if (b) {
+                sceIoLseek(fd, 0, SCE_SEEK_SET);
+                if (sceIoRead(fd, b, size) != size) sce_paf_free(b), b = NULL;
+            }
+            if (fd >= 0) sceIoClose(fd);
+            p->buf = b, p->size = size;
+            p->state = b ? PF_READY : PF_FAIL;
+        }
+        sceKernelDelayThread(busy ? 1000 : 8000);
+    }
+    return 0;
+}
+/* 1: the file is in memory (buf/size handed over), 0: wait, -1: load it directly */
+static int pf_take(int app, const char *cache, uint8_t **buf, int *size) {
+    if (!s_theme_loaded) return -1; /* rule 6: no thread before the theme */
+    if (!s_pf) {
+        s_pf = (IconPf *)sce_paf_malloc(sizeof(IconPf) * ICON_PF);
+        if (!s_pf) return -1;
+        sce_paf_memset(s_pf, 0, sizeof(IconPf) * ICON_PF);
+    }
+    if (!s_pf_thread) {
+        SceUID t = sceKernelCreateThread("xmbshell_iconpf", pf_thread, 0xA0, 0x2000, 0, 0, NULL);
+        s_pf_thread = t >= 0 && sceKernelStartThread(t, 0, NULL) >= 0 ? 1 : -1;
+        xs_log("icons: prefetch thread %s (0x%08X), icon files read off the UI thread", s_pf_thread > 0 ? "started" : "failed", t);
+    }
+    if (s_pf_thread < 0) return -1;
+    int fr = -1;
+    for (int i = 0; i < ICON_PF; i++) {
+        IconPf *p = &s_pf[i];
+        if (p->state != PF_FREE && p->app == app) {
+            if (p->state == PF_READY) {
+                *buf = p->buf, *size = p->size, p->buf = NULL, p->state = PF_FREE;
+                s_pf_hits++;
+                return 1;
+            }
+            if (p->state == PF_FAIL) return p->state = PF_FREE, -1;
+            return now_us() - p->t > 400000 ? -1 : 0; /* stuck: read it here */
+        }
+        if (p->state == PF_FREE && fr < 0) fr = i;
+    }
+    if (fr < 0) { /* all busy: drop a finished one nobody took */
+        for (int i = 0; i < ICON_PF && fr < 0; i++)
+            if (s_pf[i].state == PF_READY || s_pf[i].state == PF_FAIL) {
+                if (s_pf[i].buf) sce_paf_free(s_pf[i].buf), s_pf[i].buf = NULL;
+                s_pf[i].state = PF_FREE, fr = i;
+            }
+        if (fr < 0) return 0;
+    }
+    IconPf *p = &s_pf[fr];
+    sceClibSnprintf(p->path, sizeof p->path, CACHE_DIR "%s", cache);
+    p->app = app, p->t = now_us(), p->buf = NULL;
+    p->state = PF_WANT;
+    return 0;
+}
+static intrusive_ptr<graph::Surface> load_png_mem(uint8_t *buf, int size);
+
 static int s_icon_fresh; /* app_icon read this icon from the card just now */
 static unsigned s_icon_loads; /* icons decoded on this thread, ever */
 static graph::Surface *app_icon(int app) {
@@ -1225,6 +1303,9 @@ static graph::Surface *app_icon(int app) {
     if (s_apps[app].icon_failed) s_icon_surf[victim] = intrusive_ptr<graph::Surface>();
     else {
         if (s_icon_budget <= 0) return NULL; /* next frame: the row stays pending */
+        uint8_t *pbuf = NULL;
+        int psize = 0, pf = pf_take(app, cache, &pbuf, &psize);
+        if (pf == 0) return NULL; /* being read off the UI thread: next frame */
         s_icon_budget--;
         s_icon_surf[victim] = intrusive_ptr<graph::Surface>(); /* free the slot's old icon first */
         /* pool full (it holds about 13 icons after the theme): free the
@@ -1240,7 +1321,8 @@ static graph::Surface *app_icon(int app) {
             if (ev >= 0) s_icon_surf[ev] = intrusive_ptr<graph::Surface>(), s_icon_app[ev] = -1;
         }
         uint64_t lt = now_us();
-        s_icon_surf[victim] = load_cached(cache);
+        if (pf == 1) s_icon_surf[victim] = load_png_mem(pbuf, psize), sce_paf_free(pbuf);
+        else s_icon_surf[victim] = load_cached(cache), s_pf_direct++;
         lt = now_us() - lt;
         static int slow;
         if (lt > 25000 && slow++ < 10) xs_log("icon %s: %u ms to load", cache, (unsigned)(lt / 1000));
@@ -4256,7 +4338,7 @@ static void watch_tick(int vis, int on_la) {
  * crashed when apps closed. It keeps a small fixed texture pool instead. */
 static int s_last_vis = -1;
 static int s_show_next; /* >0: show the page after a frame of layout */
-static int s_theme_loaded;
+/* s_theme_loaded: defined with the icon prefetch */
 volatile int s_xmb_front; /* the XMB is on screen: background work may run */
 /* PS3 Auto: the sky follows date and hour. The clock calls this each minute;
  * applied on the first call (boot) and every 10 minutes after (3 s blend). */
@@ -4512,6 +4594,7 @@ static void frame(void *arg) {
         if (s_lt_count) {
             /* Step 0: cost of layout_bar() + layout_items() while the XMB was up */
             uint64_t el = now_us() - s_lt_t0;
+            xs_log("layout: icons %u prefetched, %u read on the UI thread", s_pf_hits, s_pf_direct);
             xs_log("layout: %u frames, avg %u us, worst %u us (%u icon loads in it), %u over 8 ms; %u.%u fps, wave %s", s_lt_count,
                    (unsigned)(s_lt_sum / s_lt_count), s_lt_worst, s_lt_worst_icons, s_lt_over8,
                    el ? (unsigned)(s_lt_count * 1000000ull / el) : 0, el ? (unsigned)(s_lt_count * 10000000ull / el % 10) : 0,
@@ -4687,6 +4770,20 @@ static int find_theme_file(const char *name, char *path, int size) {
     return 0;
 }
 
+/* the prefetched bytes through a paf MemFile (a File, as LocalFile: the
+ * same Surface::Load path; never the (buf, size, option) overload) */
+static intrusive_ptr<graph::Surface> load_png_mem(uint8_t *buf, int size) {
+    intrusive_ptr<graph::Surface> surf;
+    graph::SurfacePool *pools[2] = {surface_pool(), Framework::Instance() ? Framework::Instance()->surface_pool : NULL};
+    for (int i = 0; i < 2 && !surf.get(); i++) {
+        if (!pools[i] || (i == 1 && pools[1] == pools[0])) continue;
+        int32_t err = 0;
+        common::SharedPtr<MemFile> file = MemFile::Open(buf, size, &err);
+        if (err < 0 || !file.get()) return surf;
+        surf = graph::Surface::Load(pools[i], *reinterpret_cast<common::SharedPtr<File> *>(&file));
+    }
+    return surf;
+}
 static intrusive_ptr<graph::Surface> load_png_file(const char *path) {
     intrusive_ptr<graph::Surface> surf;
     graph::SurfacePool *pools[2] = {surface_pool(), Framework::Instance() ? Framework::Instance()->surface_pool : NULL};
