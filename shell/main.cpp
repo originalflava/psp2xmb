@@ -241,7 +241,7 @@ static const char *cat_name(int c) { return c >= 0 && c < NCAT_FIXED ? k_cat_nam
 /* label ~15 px under the active icon's edge: the PS3's icon art has more
  * padding than ours, so its 342 sat on top of our icon */
 #define CAT_LABEL_Y (BAR_Y_ACTIVE - 48.0f - 12.0f) /* between the category icon and the selected item's icon */
-#define CAT_ICON_PX 96.0f              /* our category plane; the built-in PS3 icons are 96 px: 1:1 when selected */
+#define CAT_ICON_PX 96.0f              /* our category plane; the selected one gets the 96 px PS3 icon (cat_hd_update) */
 #define CAT_SCALE_ACTIVE (96.0f / CAT_ICON_PX)   /* p31 user: 76 too small, "see less on the screen" */
 #define CAT_SCALE_INACTIVE (66.0f / CAT_ICON_PX) /* was 53 */
 #define CAT_ANIM_MS 250
@@ -416,6 +416,7 @@ static int cfg_group_rows(int g, short *out);
 static int s_icon_restart; /* back to PS3 from the theme folder: shown after a restart */
 static int s_icon_set; /* XMB Settings > Theme > Icons: 0 the built-in PS3 icons (rco), 1 the theme folder's files */
 static void load_theme_icons(void);
+static void cat_hd_update(void);
 static int s_sub_off; /* user: no "Last played / Version" line under the selected item */
 #define CFG_ROWS 21 /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
 #define ROM_CONSOLES 30 /* k_cores; new consoles only ever go at the end (settings save "emu <index>") */
@@ -1197,16 +1198,16 @@ static void scan_roms(void) {
         SceIoDirent f;
         while (sceIoDread(d2, &f) > 0)
             if (f.d_name[0] != '.' && !SCE_S_ISDIR(f.d_stat.st_mode)) {
-                if (s_rom_n >= cap) {
+                if (s_rom_n >= cap) { /* p32: counting the rest took the scan to 11 s */
                     capped++;
-                    continue;
+                    break;
                 }
                 add_rom(sub, e.d_name, f.d_name);
             }
         sceIoDclose(d2);
     }
     sceIoDclose(d);
-    if (capped) xs_log("roms: %d not listed (each console folder gets a fair share of %d)", capped, MAX_ROMS);
+    if (capped) xs_log("roms: %d console folders cut at their fair share of %d", capped, MAX_ROMS);
     xs_log("roms: %d listed%s, %d skipped (console Off)", s_rom_n, s_rom_n >= MAX_ROMS ? " (limit)" : "", s_rom_off_skipped);
     { /* per console, so a missing one shows */
         char b[400];
@@ -4561,7 +4562,9 @@ static void livearea_probe(void) {
 static void la_find_button(ui::Widget *w, int depth, ui::Widget **best, float *best_area) {
     if (!w || !w->IsVisible() || depth > 10) return;
     const char *ty = w->GetTypeName();
-    if (ty && sceClibStrstr(ty, "button")) {
+    /* p32: the biggest "button" was a 840x150 button_base - the LiveArea's
+     * link frame (it opened the browser). The Start gate is a plane_button */
+    if (ty && !sceClibStrncmp(ty, "plane_button", 13)) {
         const float *sz = (const float *)w->GetSize(0);
         float a = sz ? sz[0] * sz[1] : 0.0f;
         xs_log("livearea: button %08X %s size %dx%d", (unsigned)w->GetName().GetIDHash(), ty, sz ? (int)sz[0] : -1, sz ? (int)sz[1] : -1);
@@ -5089,6 +5092,7 @@ static void frame(void *arg) {
     update_dim();
     update_clock();
     opt_glow_pulse();
+    cat_hd_update();
     uint64_t lt0 = now_us();
     unsigned il0 = s_icon_loads;
     layout_bar();
@@ -5318,6 +5322,49 @@ static void start_cache_thread(void) {
 /* Decoding from a paf file, as QuickMenuReborn loads its textures (decoding
  * from a memory buffer crashed). Runs on paf's main thread once the home
  * screen is up, not during plugin start. */
+/* PS3 icons: the rco holds them at 64 px (16 KB each, all 8 resident);
+ * the SELECTED category alone gets its 96 px copy from
+ * ur0:data/xmbshell/icons/ (+36 KB, our own pool only), swapped in once the
+ * bar has rested on it for 10 frames, the 64 px one put back on the old */
+static const char *const k_cat_hd[NCAT_FIXED] = {"cat_settings", "cat_photo", "cat_music", "cat_video",
+                                                 "cat_game", "cat_network", "cat_utilities", "cat_emulators"};
+static intrusive_ptr<graph::Surface> *s_cat_lo; /* the rco's 64 px textures, NCAT_FIXED of them */
+static void cat_hd_update(void) {
+    static int hd = -1, want = -1, rest, failed;
+    if (s_icon_set || !s_theme_loaded || failed > 3) return;
+    if (!s_cat_lo) {
+        s_cat_lo = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof *s_cat_lo * NCAT_FIXED);
+        if (!s_cat_lo) {
+            failed = 99;
+            return;
+        }
+        sce_paf_memset(s_cat_lo, 0, sizeof *s_cat_lo * NCAT_FIXED);
+        for (int i = 0; i < NCAT_FIXED; i++)
+            if (s_cat[i]) s_cat[i]->GetTexture(s_cat_lo[i]);
+    }
+    int c = s_selected < NCAT_FIXED ? s_selected : -1;
+    if (c != want) want = c, rest = 0;
+    if (want == hd || ++rest < 10) return;
+    if (hd >= 0 && s_cat[hd] && s_cat_lo[hd].get()) s_cat[hd]->SetTexture(s_cat_lo[hd]); /* the 96 px one is freed */
+    hd = want;
+    if (hd < 0 || !s_cat[hd]) return;
+    char path[80];
+    sceClibSnprintf(path, sizeof path, "ur0:data/xmbshell/icons/%s.png", k_cat_hd[hd]);
+    intrusive_ptr<graph::Surface> surf;
+    graph::SurfacePool *pool = s_plugin ? s_plugin->surface_pool : NULL; /* never SceShell's shared pool */
+    int32_t err = 0;
+    common::SharedPtr<LocalFile> file = LocalFile::Open(path, SCE_O_RDONLY, 0, &err);
+    if (pool && err >= 0 && file.get()) surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file));
+    if (!surf.get()) {
+        failed++;
+        xs_log("icons: %s not loaded (0x%08X) - the 64 px one stays", path, (unsigned)err);
+        return;
+    }
+    s_cat[hd]->SetTexture(surf);
+    static int logged;
+    if (!logged++) xs_log("icons: selected category at 96 px (%s)", path);
+}
+
 static void load_theme_icons(void) {
     int loaded = 0;
     char st[96], path[96];
@@ -5486,7 +5533,7 @@ static void plugin_start_cb(Plugin *plugin) {
 /* 3 MB froze SceShell (no room next to its own graphics); 1 MB with
  * small images: theme ~100 KB, 64x64 icons 16 KB each, 240x136 background
  * 130 KB. */
-#define XS_SURFACE_POOL (512 * 1024) /* user: stay at 512 - the 96 px category icons are grey + alpha PNGs */ /* 1.5 MB left Adrenaline too little to start */
+#define XS_SURFACE_POOL (512 * 1024) /* p32: 8 x 96 px icons left 115 KB free at boot (paf decodes grey PNGs to RGBA) and spilled into SceShell's pool: 64 px in the rco, 96 px only for the selected one */ /* 1.5 MB left Adrenaline too little to start */
 
 /* Plugin::InitParam2's members are private in the headers; same layout */
 struct InitParam2Raw {

@@ -46,3 +46,5 @@ add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/xmbshell.rco
   DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/rco/xmbshell.xml ${RCO_TEXTURES}
   WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 add_custom_target(xmbshell_rco ALL DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/xmbshell.rco)
+# the selected category's 96 px PS3 icon (main.cpp cat_hd_update): copy build/shell/icons to ur0:data/xmbshell/icons
+file(COPY ${CMAKE_CURRENT_SOURCE_DIR}/icons DESTINATION ${CMAKE_CURRENT_BINARY_DIR})
