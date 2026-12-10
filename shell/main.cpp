@@ -887,7 +887,9 @@ static void add_rom(const char *dir, const char *folder, const char *file) {
     int i = s_app_count++;
     App *a = &s_apps[i];
     sce_paf_memset(a, 0, sizeof *a);
-    sceClibSnprintf(a->id, sizeof a->id, "ROM%05d", k);
+    unsigned h = 2166136261u; /* FNV-1a of the path: the same ID every scan, so folders/moves stick */
+    for (const char *p = s_rom_path[k]; *p; p++) h = (h ^ (unsigned char)*p) * 16777619u;
+    sceClibSnprintf(a->id, sizeof a->id, "R%08X", h);
     int t = 0;
     for (; file[t] && t < 63; t++) a->title[t] = (unsigned char)file[t];
     while (t > 0 && a->title[t] != '.') t--; /* no extension */
@@ -1517,6 +1519,34 @@ static int parse_int(const char **p) {
     return v;
 }
 
+/* ROMs in no folder go to their console's folder in Emulators, made when
+ * missing ("NES", "SNES"...). Folders the user makes, renames or moves ROMs
+ * into are kept: only unfiled ROMs are placed. */
+static int folder_create(int cat, const char *name);
+static void folders_changed(void);
+static void rom_folders(void) {
+    int made = 0;
+    for (int i = 0; i < s_app_count; i++) {
+        if (s_apps[i].system != 3 || s_folder_id[i]) continue;
+        const char *name = k_cores[s_rom_core[s_rom_of[i]]].name;
+        int id = 0;
+        for (int k = 0; k < MAX_FOLDERS && !id; k++)
+            if (s_folder_cat[k] == 7 && !sceClibStrncmp(s_folder_name[k], name, FOLDER_NAME)) id = k + 1;
+        if (!id) id = folder_create(7, name), made += id != 0;
+        if (id) s_folder_id[i] = (uint8_t)id;
+    }
+    if (made) xs_log("roms: %d console folders made", made);
+    if (s_roms_on) return;
+    /* ROMs off: their console folders go when empty */
+    for (int k = 0; k < MAX_FOLDERS; k++) {
+        if (!s_folder_name[k][0] || s_folder_cat[k] != 7) continue;
+        int console = 0, used = 0;
+        for (int c = 0; c < ROM_CONSOLES; c++) console |= !sceClibStrncmp(s_folder_name[k], k_cores[c].name, FOLDER_NAME);
+        for (int i = 0; i < s_app_count && !used; i++) used = s_folder_id[i] == k + 1;
+        if (console && !used) s_folder_name[k][0] = 0, made = 1;
+    }
+    if (made) folders_changed();
+}
 static void load_state(void) {
     Scratch s(8192);
     if (read_file(STATE_PATH, s) <= 0) return;
@@ -1556,6 +1586,7 @@ static void load_state(void) {
     /* assignments to folders that don't exist are dropped */
     for (int i = 0; i < s_app_count; i++)
         if (s_folder_id[i] && !folder_exists(s_folder_id[i])) s_folder_id[i] = 0;
+    rom_folders();
     build_lists(); /* folders on top, their apps out of the category lists */
     /* the cursor (first line), as before */
     if (c < 0 || c >= NCAT) return;
@@ -1626,7 +1657,7 @@ static int folder_items(int id) {
 
 /* the app goes to the top of its list, cursor with it */
 static void mark_played(int app) {
-    if (app < 0 || s_apps[app].system >= 2) return; /* not XMB Settings or ROMs (ids change per scan) */
+    if (app < 0 || s_apps[app].system == 2) return;
     s_apps[app].played = ++s_played_max;
     {
         alignas(8) char raw[64]; /* as update_clock: plain integers, no destructor */
@@ -1930,7 +1961,6 @@ static int menu_actions(int *a) {
     if (s_opt_folder) a[n++] = A_OPEN, a[n++] = A_RENAME, a[n++] = A_NEW_FOLDER, a[n++] = A_DEL_FOLDER;
     else if (s_open_folder) a[n++] = A_START, a[n++] = A_INFO, a[n++] = A_OUT_FOLDER, a[n++] = A_HIDE;
     else a[n++] = A_START, a[n++] = A_INFO, a[n++] = A_MOVE, a[n++] = A_TO_FOLDER, a[n++] = A_HIDE;
-    if (!s_opt_folder && s_opt_app >= 0 && s_apps[s_opt_app].system == 3) n = 2; /* ROMs: Start, Information (ids change per scan) */
     /* ux0:app games and homebrew only, never Sony's apps or the suspended one */
     if (!s_opt_folder && s_opt_app >= 0 && s_apps[s_opt_app].system == 0 && s_opt_app != s_running_app) a[n++] = A_DELETE;
     return n;
