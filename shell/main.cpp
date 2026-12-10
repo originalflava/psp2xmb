@@ -173,6 +173,9 @@ static int cat_exists(int c) {
     return c >= 0 && c < NCAT && (c < NCAT_FIXED || (s_ucat_name && s_ucat_name[c - NCAT_FIXED][0]));
 }
 static int cat_off(int c) { return s_cat_hidden[c] || !cat_exists(c); } /* not on the bar */
+/* XMB Settings > Select button: NULL = Arrange categories (as before), "-" =
+ * off, else the title ID it starts. Paf heap, allocated when first set */
+static char *s_select_act;
 static int ucat_alloc(void) {
     if (!s_ucat_name && (s_ucat_name = (char (*)[UCAT_NAME])sce_paf_malloc(UCATS * UCAT_NAME)) != NULL)
         sce_paf_memset(s_ucat_name, 0, UCATS * UCAT_NAME);
@@ -406,7 +409,7 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 #define ENTRY_FOLDER(id) (MAX_APPS + (id))
 /* Step 7: XMB Settings opens in place like a folder; its rows are entries */
 #define ENTRY_CFG(r) (MAX_APPS + 64 + (r))
-#define CFG_ROWS 17 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories */
+#define CFG_ROWS 18 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button */
 #define ROM_CONSOLES 12 /* k_cores */
 /* with ROMs shown, one "<console> emulator" row per console follows */
 static int cfg_rows(void);
@@ -916,6 +919,16 @@ static void save_settings(void);
 #define EMU_MAX 8
 static char (*s_emu_opts)[16];
 static int s_emu_n, s_emu_console;
+static short *s_sel_opts; /* the Select button list while it is open (paf heap) */
+static int s_sel_n;
+/* the app Select starts, or -1 (Arrange / Off / not installed) */
+static int select_app(void) {
+    if (!s_select_act || s_select_act[0] == '-') return -1;
+    for (int i = 0; i < s_app_count; i++)
+        if (!sceClibStrncmp(s_apps[i].id, s_select_act, 9)) return i;
+    return -1;
+}
+static void select_pick_open(void);
 static char s_core_file[ROM_CONSOLES][40]; /* found core; "" = not looked yet, "-" = none */
 static const char *rom_core_file(int c) {
     if (s_core_file[c][0] == 0) {
@@ -2153,7 +2166,7 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
 /* ---------- the side panel: Options (Triangle) and XMB Settings ----------
  * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
-enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM };
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT };
 /* OPT_MENU rows depend on what Triangle was pressed on */
 enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
@@ -2238,6 +2251,7 @@ static void save_settings_now(void) {
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\nidle %d\n", s_sort_az, s_vol_level, s_bat_on, s_idle_opt);
     n += sceClibSnprintf(b + n, sizeof b - n, "roms %d\n", s_roms_on);
+    if (s_select_act) n += sceClibSnprintf(b + n, sizeof b - n, "select %s\n", s_select_act);
     for (int c = 0; c < ROM_CONSOLES; c++)
         if (s_emu[c][0]) n += sceClibSnprintf(b + n, sizeof b - n, "emu %d %s\n", c, s_emu[c]);
     n += sceClibSnprintf(b + n, sizeof b - n, "order ");
@@ -2267,6 +2281,12 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "battery ", 8) == 0) s_bat_on = l[8] != '0';
         if (sceClibStrncmp(l, "idle ", 5) == 0 && l[5] >= '0' && l[5] <= '4') s_idle_opt = l[5] - '0';
         if (sceClibStrncmp(l, "roms ", 5) == 0) s_roms_on = l[5] == '1';
+        if (sceClibStrncmp(l, "select ", 7) == 0 && (s_select_act || (s_select_act = (char *)sce_paf_malloc(12)) != NULL)) {
+            int k = 0;
+            for (; l[7 + k] > ' ' && k < 11; k++) s_select_act[k] = l[7 + k];
+            s_select_act[k] = 0;
+            if (!k) sce_paf_free(s_select_act), s_select_act = NULL;
+        }
         if (sceClibStrncmp(l, "emu ", 4) == 0) {
             const char *q = l + 4;
             int c = 0;
@@ -2368,6 +2388,7 @@ static int opt_count(void) {
     case OPT_MOVE: return move_count();
     case OPT_UCAT: return ucat_count() + (ucat_count() < UCATS);
     case OPT_UCAT_ITEM: return 3;
+    case OPT_SELECT: return s_sel_opts ? s_sel_n + 2 : 0;
     case OPT_CFG: return cfg_rows();
     case OPT_HIDDEN: return hidden_count();
     case OPT_WAVE: return wave_preset_count();
@@ -2470,6 +2491,15 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 15) {
         w_copy(line, 64, L"ROMs (ux0:roms):  ");
         w_cat_ascii(line, 64, s_roms_on ? "Shown" : "Hidden");
+    } else if (r == 17) {
+        w_copy(line, 64, L"Select button:  ");
+        int app = select_app();
+        if (app >= 0) {
+            int k = 0;
+            while (line[k]) k++;
+            for (int q = 0; s_apps[app].title[q] && k < 63; q++) line[k++] = s_apps[app].title[q];
+            line[k] = 0;
+        } else w_cat_ascii(line, 64, s_select_act && s_select_act[0] == '-' ? "Off" : s_select_act ? s_select_act : "Arrange categories");
     } else if (r == 16) {
         int n = 0;
         for (int c = NCAT_FIXED; c < NCAT; c++) n += cat_exists(c);
@@ -2571,6 +2601,11 @@ static void opt_line(int r, wchar_t *line) {
         w_cat_ascii(line, 64, c >= 0 ? cat_name(c) : "Create Category");
         break;
     }
+    case OPT_SELECT:
+        if (r == 0) w_copy(line, 64, L"Arrange categories");
+        else if (r == 1) w_copy(line, 64, L"Off");
+        else if (s_sel_opts && r - 2 < s_sel_n) w_copy(line, 64, s_apps[s_sel_opts[r - 2]].title);
+        break;
     case OPT_UCAT_ITEM:
         w_copy(line, 64, L"");
         if (r == 0) w_cat_ascii(line, 64, "Rename");
@@ -2640,6 +2675,8 @@ static void opt_draw(void) {
             w_cat_ascii(t, 48, s_osk_buf);
             w_cat_ascii(t, 48, "_");
             s_opt_title->SetString(paf::wstring(t));
+        } else if (s_opt_mode == OPT_SELECT) {
+            s_opt_title->SetString(paf::wstring(L"Select button"));
         } else if (s_opt_mode == OPT_UCAT || s_opt_mode == OPT_UCAT_ITEM) {
             wchar_t t[48];
             w_copy(t, 48, L"");
@@ -2735,6 +2772,29 @@ static void opt_close(void) {
     s_name_folder = 0;
     opt_draw();
     if (s_emu_opts) sce_paf_free(s_emu_opts), s_emu_opts = NULL, s_emu_n = 0;
+    if (s_sel_opts) sce_paf_free(s_sel_opts), s_sel_opts = NULL, s_sel_n = 0;
+}
+
+/* X on "Select button": Arrange, Off, then every game and app by title */
+static void select_pick_open(void) {
+    if (s_sel_opts) sce_paf_free(s_sel_opts);
+    s_sel_opts = (short *)sce_paf_malloc(sizeof(short) * (s_app_count + 1));
+    if (!s_sel_opts) return;
+    s_sel_n = 0;
+    for (int i = 0; i < s_app_count; i++) {
+        if (s_apps[i].system == 2 || s_apps[i].system == 3) continue; /* XMB Settings, ROMs */
+        int j = s_sel_n++;
+        while (j > 0 && wless(s_apps[i].title, s_apps[s_sel_opts[j - 1]].title)) s_sel_opts[j] = s_sel_opts[j - 1], j--;
+        s_sel_opts[j] = (short)i;
+    }
+    s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
+    opt_set_mode(OPT_SELECT);
+    int app = select_app();
+    if (s_select_act && s_select_act[0] == '-') s_opt_sel = 1;
+    for (int k = 0; k < s_sel_n && app >= 0; k++)
+        if (s_sel_opts[k] == app) s_opt_sel = k + 2;
+    opt_draw();
+    xs_log("settings: select button list (%d apps)", s_sel_n);
 }
 
 /* X on a "<console>: <emulator>" row: the installed choices in the side panel */
@@ -2816,6 +2876,8 @@ static void cfg_activate(int r) {
         s_roms_rescan = 1; /* after the panel: the lists change under it */
     } else if (r == 16) {
         ucat_panel_open(0);
+    } else if (r == 17) {
+        select_pick_open();
     } else {
         s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
         opt_set_mode(OPT_HIDDEN);
@@ -3118,6 +3180,18 @@ static void opt_apply(void) {
         } else {
             opt_set_mode(OPT_HIDDEN);
         }
+        return;
+    case OPT_SELECT:
+        if (r == 0) {
+            if (s_select_act) sce_paf_free(s_select_act), s_select_act = NULL;
+        } else if (s_select_act || (s_select_act = (char *)sce_paf_malloc(12)) != NULL) {
+            if (r == 1) sceClibStrncpy(s_select_act, "-", 12);
+            else if (s_sel_opts && r - 2 < s_sel_n) sceClibSnprintf(s_select_act, 12, "%.9s", s_apps[s_sel_opts[r - 2]].id);
+        }
+        save_settings();
+        xs_log("settings: select button %s", s_select_act ? s_select_act : "arrange");
+        s_cfg_dirty = 1;
+        opt_close();
         return;
     case OPT_UCAT: {
         int c = ucat_at(r);
@@ -3467,9 +3541,20 @@ static void handle_input(void) {
         arrange_input(pressed | panel_repeat(pad.buttons, pressed));
         return;
     }
-    if ((pressed & SCE_CTRL_SELECT) && !s_open_folder) { /* shortcut: Select on the bar */
-        arrange_begin();
-        return;
+    if (pressed & SCE_CTRL_SELECT) { /* XMB Settings > Select button */
+        int app = select_app();
+        if (app >= 0) {
+            xs_log("select: starting %s", s_apps[app].id);
+            sfx_play(SFX_DECIDE);
+            mark_played(app);
+            save_state();
+            launch_app(app, 1);
+            return;
+        }
+        if (!s_select_act && !s_open_folder) { /* default: Arrange */
+            arrange_begin();
+            return;
+        }
     }
     if (pressed & SCE_CTRL_TRIANGLE) {
         sfx_play(SFX_OPTION);
