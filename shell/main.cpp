@@ -415,7 +415,8 @@ static int cfg_top_rows(short *out);
 static int cfg_group_rows(int g, short *out);
 static int s_sub_off; /* user: no "Last played / Version" line under the selected item */
 #define CFG_ROWS 20 /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
-#define ROM_CONSOLES 12 /* k_cores */
+#define ROM_CONSOLES 30 /* k_cores; new consoles only ever go at the end (settings save "emu <index>") */
+#define EMU_LEN 24 /* "@mednafen_pce_fast" (Emu4Vita++ core) + NUL */
 /* with ROMs shown, one "<console> emulator" row per console follows */
 static int cfg_rows(void);
 static void emu_line(int c, wchar_t *line);
@@ -843,30 +844,61 @@ static void build_lists(void) {
 }
 
 /* RetroArch Vita cores, by folder name or file extension */
-/* cores: candidates in order, the first one in ux0:app/RETROVITA is used */
-struct RomCore { const char *name; const char *cores; const char *words; const char *apps; /* standalone emulators: title words */ };
+/* cores: candidates in order, the first one in ux0:app/RETROVITA is used.
+ * ids: standalone emulators' title IDs and how they take a ROM, from
+ * RetroFlow's launchers (psgm:play?titleid=<id>&param=<rom>). Folder names
+ * are RetroArch / No-Intro / RetroFlow ones ("Sega - Dreamcast"); the
+ * longest keyword in the folder name wins. */
+struct RomCore { const char *name; const char *cores; const char *words; const char *apps; /* standalone emulators: title words */ const char *ids; };
 static const RomCore k_cores[] = {
-    {"NES", "fceumm nestopia quicknes", "nes fc famicom nintendonintendoentertainment .nes .fds .unf", "nes"},
-    {"SNES", "snes9x2005 snes9x2010 snes9x2002 snes9x", "snes sfc superfamicom supernintendo .smc .sfc .swc .fig", "snes9x snes"},
-    {"Game Boy", "gambatte mgba", "gb gbc gameboy gameboycolor .gb .gbc .dmg", "gambatte"},
-    {"Game Boy Advance", "mgba gpsp vba_next", "gba advance gameboyadvance .gba", "mgba gpsp"},
-    {"Mega Drive", "genesis_plus_gx picodrive", "genesis megadrive md mastersystem sms gamegear gg segacd sega .md .gen .smd .sms .gg .sg", "picodrive genesis"},
-    {"PlayStation", "pcsx_rearmed", "psx ps1 playstation .cue .pbp .chd .m3u", "pcsx"},
-    {"PC Engine", "mednafen_pce_fast", "pce pcengine turbografx tg16 .pce", "pce"},
-    {"Neo Geo Pocket", "mednafen_ngp", "ngp ngpc neogeopocket .ngp .ngc", "ngp"},
-    {"WonderSwan", "mednafen_wswan", "wonderswan ws wsc .ws .wsc", "wonderswan"},
-    {"Atari 2600", "stella2014 stella", "atari2600 a2600 2600 .a26", "stella"},
-    {"Arcade", "fbalpha2012 fbneo mame2003_plus mame2003 fbalpha", "arcade fba fbneo mame neogeo cps1 cps2 .zip", "mame fba fbneo"},
-    {"Nintendo 64", "parallel_n64 mupen64plus_next mupen64plus", "n64 nintendo64 .n64 .z64 .v64", "daedalus mupen"},
+    {"NES", "fceumm nestopia quicknes", "nes fc famicom nintendonintendoentertainment nintendoentertainmentsystem .nes .fds .unf", "nes", ""},
+    {"SNES", "snes9x2005 snes9x2010 snes9x2002 snes9x", "snes sfc superfamicom supernintendo .smc .sfc .swc .fig", "snes9x snes", ""},
+    {"Game Boy", "gambatte mgba tgbdual", "gb gbc gameboy gameboycolor .gb .gbc .dmg", "gambatte", ""},
+    {"Game Boy Advance", "mgba gpsp vba_next", "gba advance gameboyadvance .gba", "mgba gpsp", ""},
+    {"Mega Drive", "genesis_plus_gx picodrive", "genesis megadrive md sega .md .gen .smd", "picodrive genesis", ""},
+    {"PlayStation", "pcsx_rearmed", "psx ps1 playstation .cue .pbp .chd .m3u", "pcsx", ""},
+    {"PC Engine", "mednafen_pce_fast mednafen_supergrafx", "pce pcengine turbografx tg16 supergrafx .pce .sgx", "pce", ""},
+    {"Neo Geo Pocket", "mednafen_ngp", "ngp ngpc neogeopocket .ngp .ngc", "ngp", ""},
+    {"WonderSwan", "mednafen_wswan", "wonderswan ws wsc .ws .wsc", "wonderswan", ""},
+    {"Atari 2600", "stella2014 stella", "atari2600 a2600 2600 .a26", "stella", ""},
+    {"Arcade", "fbalpha2012 fbneo mame2003_plus mame2003 mame2000 fbalpha", "arcade fba fbneo mame cps1 cps2 cps3 .zip", "mame fba fbneo", ""},
+    {"Nintendo 64", "parallel_n64 mupen64plus_next mupen64plus", "n64 nintendo64 .n64 .z64 .v64", "daedalus mupen", "DEDALOX64"},
+    /* added from p28: one row each in ROMs & Emulators once their folder has ROMs */
+    {"Dreamcast", "", "dreamcast dc .cdi .gdi", "flycast reicast", "FLYCASTDC"},
+    {"Nintendo DS", "", "nds nintendods .nds", "dsvita drastic", "DSVITA000"},
+    {"Master System", "smsplus genesis_plus_gx picodrive", "mastersystem sms markiii .sms", "", ""},
+    {"Game Gear", "smsplus genesis_plus_gx", "gamegear gg .gg", "", ""},
+    {"Sega CD", "genesis_plus_gx picodrive", "segacd megacd", "", ""},
+    {"32X", "picodrive", "32x sega32x .32x", "", ""},
+    {"Atari Lynx", "handy mednafen_lynx", "lynx atarilynx .lnx", "", ""},
+    {"Atari 7800", "prosystem", "atari7800 7800 .a78", "", ""},
+    {"Atari 5200", "atari800", "atari5200 5200 .a52", "", ""},
+    {"MSX", "fmsx bluemsx", "msx msx2 .mx1 .mx2", "", ""},
+    {"ColecoVision", "bluemsx", "colecovision coleco .col", "", ""},
+    {"Commodore 64", "vice_x64 vice", "commodore64 c64 .d64 .t64 .prg", "", ""},
+    {"Amiga", "puae uae4arm", "amiga commodoreamiga .adf", "", ""},
+    {"ZX Spectrum", "fuse", "zxspectrum spectrum .tzx", "", ""},
+    {"DOS", "dosbox_pure", "dos msdos dosbox", "", ""},
+    {"Vectrex", "vecx", "vectrex .vec", "", ""},
+    {"Neo Geo", "fbalpha2012_neogeo fbneo", "neogeo", "", ""},
+    {"Nintendo 3DS", "", "3ds nintendo3ds .3ds .cci", "azahar citra", "AZAHARPSV"},
 };
+/* Emu4Vita++ (EMU4VPLUS) cores, as RetroFlow names them without "eboot_" */
+static const char k_emu4_cores[] = " atari800 bluemsx chimerasnes dosbox_pure fba_lite fbalpha2012 fbneo fceumm fmsx fuse gambatte genesis_plus_gx gpsp handy mame2000 mame2003 mame2003_plus mednafen_lynx mednafen_ngp mednafen_pce_fast mednafen_supafaust mednafen_supergrafx mednafen_wswan mgba nestopia pcsx_rearmed picodrive prosystem snes9x snes9x2005_plus stella2014 tgbdual uae4arm vba_next vecx vice ";
+static int s_rom_seen[ROM_CONSOLES]; /* ROMs found per console this scan (Off ones too): which rows Settings shows */
 /* the user's emulator per console (XMB Settings): "" = the first RetroArch
  * core found, "core" = that RetroArch core, "#TITLEID" = a standalone app
  * (started with psgm:play?titleid=<id>&param=<rom>). Saved as "emu <c> <x>" */
-static char s_emu[ROM_CONSOLES][16];
+static char s_emu[ROM_CONSOLES][EMU_LEN];
 static void lower_copy_w(char *d, int n, const wchar_t *s);
 /* the choices for console c: installed cores, then installed apps whose
  * title has one of the console's words (mGBA, DaedalusX64...) */
-static int emu_options(int c, char out[][16], int max) {
+static int app_installed(const char *id) {
+    for (int i = 0; i < s_app_count; i++)
+        if (!s_apps[i].system && !sceClibStrncmp(s_apps[i].id, id, 9)) return i;
+    return -1;
+}
+static int emu_options(int c, char out[][EMU_LEN], int max) {
     int n = 0;
     for (const char *p = k_cores[c].cores; *p && n < max;) {
         const char *e = p;
@@ -874,7 +906,16 @@ static int emu_options(int c, char out[][16], int max) {
         char path[80];
         sceClibSnprintf(path, sizeof path, "ux0:app/RETROVITA/%.*s_libretro.self", (int)(e - p), p);
         SceIoStat st;
-        if (sceIoGetstat(path, &st) >= 0) sceClibSnprintf(out[n++], 16, "%.*s", (int)(e - p), p);
+        if (sceIoGetstat(path, &st) >= 0) sceClibSnprintf(out[n++], EMU_LEN, "%.*s", (int)(e - p), p);
+        p = *e ? e + 1 : e;
+    }
+    /* known standalone emulators by title ID (RetroFlow's list) */
+    for (const char *p = k_cores[c].ids; *p && n < max;) {
+        const char *e = p;
+        while (*e && *e != ' ') e++;
+        char id[10];
+        sceClibSnprintf(id, sizeof id, "%.*s", (int)(e - p), p);
+        if (app_installed(id) >= 0) sceClibSnprintf(out[n++], EMU_LEN, "#%s", id);
         p = *e ? e + 1 : e;
     }
     for (int i = 0; i < s_app_count && n < max; i++) {
@@ -887,12 +928,25 @@ static int emu_options(int c, char out[][16], int max) {
             char w[16];
             sceClibSnprintf(w, sizeof w, "%.*s", (int)(e - p), p);
             if (sceClibStrstr(t, w)) {
-                sceClibSnprintf(out[n++], 16, "#%s", s_apps[i].id);
+                int dup = 0;
+                for (int q = 0; q < n; q++) dup |= out[q][0] == '#' && !sceClibStrncmp(out[q] + 1, s_apps[i].id, 9);
+                if (!dup) sceClibSnprintf(out[n++], EMU_LEN, "#%s", s_apps[i].id);
                 break;
             }
             p = *e ? e + 1 : e;
         }
     }
+    /* Emu4Vita++: the console's cores it has (RetroFlow's &core=&rom= launch) */
+    if (app_installed("EMU4VPLUS") >= 0)
+        for (const char *p = k_cores[c].cores; *p && n < max;) {
+            const char *e = p;
+            while (*e && *e != ' ') e++;
+            char k[EMU_LEN + 2];
+            sceClibSnprintf(k, sizeof k, " %.*s ", (int)(e - p), p);
+            if ((int)(e - p) < EMU_LEN - 1 && sceClibStrstr(k_emu4_cores, k))
+                sceClibSnprintf(out[n++], EMU_LEN, "@%.*s", (int)(e - p), p);
+            p = *e ? e + 1 : e;
+        }
     return n;
 }
 /* Show / Hide Categories: every category but Settings and Game (always on the bar) */
@@ -924,8 +978,12 @@ static int cfg_group_rows(int g, short *out) {
         {15, -1}};            /* ROMs, then one emulator row per console */
     int n = 0;
     for (int i = 0; i < 5 && rows[g][i] >= 0; i++) out[n++] = (short)rows[g][i];
-    if (g == G_ROMS && s_roms_on)
-        for (int c = 0; c < ROM_CONSOLES; c++) out[n++] = (short)(CFG_ROWS + c);
+    if (g == G_ROMS && s_roms_on) {
+        int any = 0;
+        for (int c = 0; c < ROM_CONSOLES; c++) any |= s_rom_seen[c] > 0;
+        for (int c = 0; c < ROM_CONSOLES; c++)
+            if (any ? s_rom_seen[c] > 0 || s_emu[c][0] == '-' : c < 12) out[n++] = (short)(CFG_ROWS + c);
+    }
     return n;
 }
 static int cfg_top_rows(short *out) {
@@ -940,6 +998,10 @@ static int cfg_top_rows(short *out) {
 static void emu_name(const char *x, char *b, int n) {
     if (x[0] == '-') {
         sceClibSnprintf(b, n, "Off");
+        return;
+    }
+    if (x[0] == '@') {
+        sceClibSnprintf(b, n, "Emu4Vita++ %s", x + 1);
         return;
     }
     if (x[0] != '#') {
@@ -958,7 +1020,7 @@ static void emu_name(const char *x, char *b, int n) {
 static void emu_line(int c, wchar_t *line) {
     char b[64], name[40];
     const char *x = s_emu[c];
-    char opt[1][16];
+    char opt[1][EMU_LEN];
     if (!x[0]) x = emu_options(c, opt, 1) ? opt[0] : "";
     if (!x[0]) sceClibSnprintf(b, sizeof b, "%s:  none installed", k_cores[c].name);
     else emu_name(x, name, sizeof name), sceClibSnprintf(b, sizeof b, "%s:  %s", k_cores[c].name, name);
@@ -967,8 +1029,8 @@ static void emu_line(int c, wchar_t *line) {
 static void save_settings(void);
 /* the side panel's emulator list: looked up once when it opens (paf heap,
  * freed on close), never per draw */
-#define EMU_MAX 8
-static char (*s_emu_opts)[16];
+#define EMU_MAX 12
+static char (*s_emu_opts)[EMU_LEN];
 static int s_emu_n, s_emu_console;
 static short *s_sel_opts; /* the Select button list while it is open (paf heap) */
 static int s_sel_n;
@@ -1002,6 +1064,7 @@ static const char *rom_core_file(int c) {
     return s_core_file[c][0] == '-' ? NULL : s_core_file[c];
 }
 #define NCORES ((int)(sizeof k_cores / sizeof k_cores[0]))
+static_assert(sizeof k_cores / sizeof k_cores[0] == ROM_CONSOLES, "k_cores and ROM_CONSOLES differ");
 static void lower_copy_w(char *d, int n, const wchar_t *s) {
     int i = 0;
     for (; s[i] && i < n - 1; i++) d[i] = s[i] >= 'A' && s[i] <= 'Z' ? (char)(s[i] + 32) : s[i] < 128 ? (char)s[i] : '?';
@@ -1072,6 +1135,7 @@ static void add_rom(const char *dir, const char *folder, const char *file) {
     if (s_rom_n >= MAX_ROMS || s_app_count >= MAX_APPS - 1) return;
     int core = rom_core(folder, file);
     if (core < 0) return;
+    s_rom_seen[core]++;
     if (s_emu[core][0] == '-') { /* this console is Off (XMB Settings > ROMs & Emulators) */
         s_rom_off_skipped++;
         return;
@@ -1129,9 +1193,9 @@ static void scan_roms(void) {
     sceIoDclose(d);
     xs_log("roms: %d listed%s, %d skipped (console Off)", s_rom_n, s_rom_n >= MAX_ROMS ? " (limit)" : "", s_rom_off_skipped);
     { /* per console, so a missing one shows */
-        char b[200];
+        char b[400];
         int n = 0;
-        for (int c = 0; c < NCORES; c++) {
+        for (int c = 0; c < NCORES && n < (int)sizeof b - 40; c++) {
             int k = 0;
             for (int r = 0; r < s_rom_n; r++) k += s_rom_core[r] == c;
             if (k) n += sceClibSnprintf(b + n, sizeof b - n, "%s %d, ", k_cores[c].name, k);
@@ -1139,6 +1203,7 @@ static void scan_roms(void) {
         if (n) b[n - 2] = 0, xs_log("roms: %s", b);
     }
     s_rom_off_skipped = 0;
+    sce_paf_memset(s_rom_seen, 0, sizeof s_rom_seen);
 }
 static void scan_apps(void) {
     if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
@@ -1225,8 +1290,11 @@ static const char *system_uri(const wchar_t *t) {
 #define ITEM_TEXT_X (SEL_X + 82.0f) /* item names: fixed X just right of the 97 px focus box */
 #define ITEM_W 600.0f
 #define ITEM_SEL_Y PS3_Y(560.0f)        /* focus row: clear of the category label */
-#define ITEM_BELOW1_Y PS3_Y(560.0f + 87.0f + 80.0f) /* + ITEM_ACTIVE_PAD + ITEM_SPACING */
-#define ITEM_STEP (80.0f * 544.0f / 1080.0f) /* ITEM_SPACING */
+/* row pitch at 1080p: the PS3 table's 80 left the 41 px boxes touching on
+ * the Vita (user: "bubbles too close together") - 100 gives a ~9 px gap */
+#define ITEM_SPACING 100.0f
+#define ITEM_BELOW1_Y PS3_Y(560.0f + 87.0f + ITEM_SPACING) /* + ITEM_ACTIVE_PAD + ITEM_SPACING */
+#define ITEM_STEP (ITEM_SPACING * 544.0f / 1080.0f)
 #define ITEM_ABOVE_Y PS3_Y(120.0f)      /* item-above-1, above the bar */
 #define ITEM_ICON_PX 80.0f
 /* PS3 layout_grid_table: a square box, 194/81 px at 1080p -> 97/41 at 544p.
@@ -1795,6 +1863,19 @@ static int try_uri(const char *uri) {
 /* direct: start the app. Otherwise open its LiveArea, as tapping a bubble
  * does (picture, Start, trophies, update), and the app starts from there. */
 static void cfg_inplace_open(void);
+/* Emu4Vita++'s encoding (RetroFlow emu4_uri_encode): all but A-Z a-z 0-9 - _ . ~ : / as %XX */
+static int uri_encode(char *d, int n, const char *s) {
+    int k = 0;
+    for (; *s && k < n - 4; s++) {
+        unsigned char c = (unsigned char)*s;
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~' || c == ':' || c == '/')
+            d[k++] = (char)c;
+        else
+            k += sceClibSnprintf(d + k, n - k, "%%%02X", c);
+    }
+    d[k] = 0;
+    return k;
+}
 static void launch_app(int app, int direct) {
     if (app < 0) return;
     if (s_apps[app].system == 2) {
@@ -1804,15 +1885,31 @@ static void launch_app(int app, int direct) {
     if (s_apps[app].system == 3) { /* a ROM: RetroArch with core + content */
         int k = s_rom_of[app];
         const char *pick = s_emu[s_rom_core[k]];
-        if (pick[0] == '#') { /* a standalone emulator: the ROM as its parameter */
-            char u[256];
-            sceClibSnprintf(u, sizeof u, "psgm:play?titleid=%.9s&param=%s", pick + 1, s_rom_path[k]);
+        char first[1][EMU_LEN];
+        if (!pick[0] && !rom_core_file(s_rom_core[k]) && emu_options(s_rom_core[k], first, 1))
+            pick = first[0]; /* no RetroArch core (Dreamcast, DS...): the first emulator installed */
+        if (pick[0] == '#' || pick[0] == '@') { /* a standalone emulator: the ROM as its parameter */
+            char u[384];
+            const char *tid = pick[0] == '@' ? "EMU4VPLUS" : pick + 1;
+            if (pick[0] == '@') { /* RetroFlow: core and rom percent-encoded */
+                int n = sceClibSnprintf(u, sizeof u, "psgm:play?titleid=EMU4VPLUS&core=");
+                n += uri_encode(u + n, sizeof u - n, pick + 1);
+                n += sceClibSnprintf(u + n, sizeof u - n, "&rom=");
+                uri_encode(u + n, sizeof u - n, s_rom_path[k]);
+            } else
+                sceClibSnprintf(u, sizeof u, "psgm:play?titleid=%.9s&param=%s", tid, s_rom_path[k]);
+            /* suspended, it would only resume and drop the game: closed first */
+            if (s_running_app >= 0 && !sceClibStrncmp(s_apps[s_running_app].id, tid, 9)) {
+                int d = sceAppMgrDestroyOtherApp();
+                xs_log("rom: %s was suspended, closed 0x%08X", tid, d);
+                sceKernelDelayThread(300 * 1000);
+            }
             launch_fade_out();
             s_launch_frames = 1;
             int r = sceAppMgrLaunchAppByUri(0xFFFFF, u);
             xs_log("rom %s: 0x%08X", u, r);
             if (r < 0) launch_failed();
-            if (r >= 0) watch_arm(pick + 1);
+            if (r >= 0) watch_arm(tid);
             return;
         }
         char cf[40];
@@ -2132,6 +2229,7 @@ static void folder_close(void) {
         for (int i = 0; i < s_flist_n; i++)
             if (s_flist[i] == ENTRY_CFG(CFG_GROUP0 + g)) s_item = i;
         anim_snap(&s_item_anim, (float)s_item);
+        s_layout_gen++; /* p27: same row index, new contents - rebind every row */
         if (s_crumb) s_crumb->SetString(paf::wstring(L"XMB Settings"));
         xs_log("xmb settings: back to the groups");
         return;
@@ -2561,7 +2659,7 @@ static void load_settings(void) {
             while (*q >= '0' && *q <= '9') c = c * 10 + (*q++ - '0');
             if (*q == ' ' && c < ROM_CONSOLES) {
                 int k = 0;
-                for (q++; q[k] && q[k] != '\n' && q[k] != '\r' && k < 15; k++) s_emu[c][k] = q[k];
+                for (q++; q[k] && q[k] != '\n' && q[k] != '\r' && k < EMU_LEN - 1; k++) s_emu[c][k] = q[k];
                 s_emu[c][k] = 0;
             }
         }
@@ -3185,10 +3283,10 @@ static void select_pick_open(void) {
 
 /* X on a "<console>: <emulator>" row: the installed choices in the side panel */
 static void emu_pick_open(int c) {
-    if (!s_emu_opts) s_emu_opts = (char (*)[16])sce_paf_malloc(16 * EMU_MAX);
+    if (!s_emu_opts) s_emu_opts = (char (*)[EMU_LEN])sce_paf_malloc(EMU_LEN * EMU_MAX);
     if (!s_emu_opts) return;
     s_emu_n = emu_options(c, s_emu_opts, EMU_MAX - 1);
-    sceClibStrncpy(s_emu_opts[s_emu_n++], "-", 16); /* Off: this console's ROMs aren't listed */
+    sceClibStrncpy(s_emu_opts[s_emu_n++], "-", EMU_LEN); /* Off: this console's ROMs aren't listed */
     if (!s_emu_n) {
         sce_paf_free(s_emu_opts), s_emu_opts = NULL;
         xs_log("settings: %s: no emulator installed", k_cores[c].name);
@@ -3198,7 +3296,7 @@ static void emu_pick_open(int c) {
     s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
     opt_set_mode(OPT_EMU);
     for (int k = 0; k < s_emu_n; k++)
-        if (s_emu[c][0] && !sceClibStrncmp(s_emu_opts[k], s_emu[c], 16)) s_opt_sel = k;
+        if (s_emu[c][0] && !sceClibStrncmp(s_emu_opts[k], s_emu[c], EMU_LEN)) s_opt_sel = k;
     opt_draw();
     xs_log("settings: %s emulator list (%d choices, opens on %d)", k_cores[c].name, s_emu_n, s_opt_sel + 1);
 }
@@ -3252,6 +3350,7 @@ static void cfg_activate(int r) {
         rebuild_flist();
         s_item = 0;
         anim_snap(&s_item_anim, 0.0f);
+        s_layout_gen++; /* p27: rows kept the top level until Down was pressed */
         if (s_crumb) s_crumb->SetString(paf::wstring(k_grp_name[s_cfg_group]));
         xs_log("xmb settings: group %d open (%d rows)", s_cfg_group, s_flist_n);
         return;
@@ -3702,7 +3801,7 @@ static void opt_apply(void) {
     case OPT_EMU:
         if (s_emu_opts && r < s_emu_n) {
             int was_off = s_emu[s_emu_console][0] == '-';
-            sceClibStrncpy(s_emu[s_emu_console], s_emu_opts[r], 16);
+            sceClibStrncpy(s_emu[s_emu_console], s_emu_opts[r], EMU_LEN);
             save_settings();
             if (was_off != (s_emu[s_emu_console][0] == '-')) s_roms_rescan = 1; /* its ROMs come / go */
             xs_log("settings: %s emulator %s (picked from the list)", k_cores[s_emu_console].name, s_emu[s_emu_console]);
