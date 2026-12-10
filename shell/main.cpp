@@ -920,24 +920,8 @@ static int emu_options(int c, char out[][EMU_LEN], int max) {
         if (app_installed(id) >= 0) sceClibSnprintf(out[n++], EMU_LEN, "#%s", id);
         p = *e ? e + 1 : e;
     }
-    for (int i = 0; i < s_app_count && n < max; i++) {
-        if (s_apps[i].system || !sceClibStrncmp(s_apps[i].id, "RETROVITA", 9)) continue;
-        char t[64];
-        lower_copy_w(t, sizeof t, s_apps[i].title);
-        for (const char *p = k_cores[c].apps; *p;) {
-            const char *e = p;
-            while (*e && *e != ' ') e++;
-            char w[16];
-            sceClibSnprintf(w, sizeof w, "%.*s", (int)(e - p), p);
-            if (sceClibStrstr(t, w)) {
-                int dup = 0;
-                for (int q = 0; q < n; q++) dup |= out[q][0] == '#' && !sceClibStrncmp(out[q] + 1, s_apps[i].id, 9);
-                if (!dup) sceClibSnprintf(out[n++], EMU_LEN, "#%s", s_apps[i].id);
-                break;
-            }
-            p = *e ? e + 1 : e;
-        }
-    }
+    /* p30: apps matched by their title (mGBA MGBA00001, MGBAVitaEX) opened
+     * without the game - only title IDs known to take &param= are offered */
     /* Emu4Vita++: the console's cores it has (RetroFlow's &core=&rom= launch) */
     if (app_installed("EMU4VPLUS") >= 0)
         for (const char *p = k_cores[c].cores; *p && n < max;) {
@@ -1176,23 +1160,52 @@ static void scan_roms(void) {
         xs_log("roms: no ux0:roms (0x%08X)", d);
         return;
     }
+    s_rom_off_skipped = 0;
+    sce_paf_memset(s_rom_seen, 0, sizeof s_rom_seen);
+    /* p30: 322 SNES ROMs, read first, left GBA 38 of the 360. Each console
+     * folder now gets a fair share of what is left (left / folders to go);
+     * a folder whose console is Off isn't read at all (faster scan). */
     SceIoDirent e;
+    int folders = 0;
+    while (sceIoDread(d, &e) > 0)
+        if (e.d_name[0] != '.' && SCE_S_ISDIR(e.d_stat.st_mode)) {
+            int c = rom_core_folder(e.d_name);
+            folders += !(c >= 0 && s_emu[c][0] == '-');
+        }
+    sceIoDclose(d);
+    d = sceIoDopen("ux0:roms");
+    if (d < 0) return;
     char sub[96];
+    int capped = 0;
     while (sceIoDread(d, &e) > 0 && s_rom_n < MAX_ROMS) {
         if (e.d_name[0] == '.') continue;
         if (!SCE_S_ISDIR(e.d_stat.st_mode)) {
             add_rom("ux0:roms", NULL, e.d_name);
             continue;
         }
+        int c = rom_core_folder(e.d_name);
+        if (c >= 0 && s_emu[c][0] == '-') { /* Off: its row stays in Settings */
+            s_rom_seen[c]++;
+            continue;
+        }
+        int cap = s_rom_n + (MAX_ROMS - s_rom_n) / (folders > 0 ? folders : 1);
+        folders--;
         sceClibSnprintf(sub, sizeof sub, "ux0:roms/%s", e.d_name);
         SceUID d2 = sceIoDopen(sub);
         if (d2 < 0) continue;
         SceIoDirent f;
-        while (sceIoDread(d2, &f) > 0 && s_rom_n < MAX_ROMS)
-            if (f.d_name[0] != '.' && !SCE_S_ISDIR(f.d_stat.st_mode)) add_rom(sub, e.d_name, f.d_name);
+        while (sceIoDread(d2, &f) > 0)
+            if (f.d_name[0] != '.' && !SCE_S_ISDIR(f.d_stat.st_mode)) {
+                if (s_rom_n >= cap) {
+                    capped++;
+                    continue;
+                }
+                add_rom(sub, e.d_name, f.d_name);
+            }
         sceIoDclose(d2);
     }
     sceIoDclose(d);
+    if (capped) xs_log("roms: %d not listed (each console folder gets a fair share of %d)", capped, MAX_ROMS);
     xs_log("roms: %d listed%s, %d skipped (console Off)", s_rom_n, s_rom_n >= MAX_ROMS ? " (limit)" : "", s_rom_off_skipped);
     { /* per console, so a missing one shows */
         char b[400];
@@ -1204,8 +1217,6 @@ static void scan_roms(void) {
         }
         if (n) b[n - 2] = 0, xs_log("roms: %s", b);
     }
-    s_rom_off_skipped = 0;
-    sce_paf_memset(s_rom_seen, 0, sizeof s_rom_seen);
 }
 static void scan_apps(void) {
     if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
@@ -1887,6 +1898,8 @@ static void launch_app(int app, int direct) {
     if (s_apps[app].system == 3) { /* a ROM: RetroArch with core + content */
         int k = s_rom_of[app];
         const char *pick = s_emu[s_rom_core[k]];
+        if (pick[0] == '#' && !sceClibStrstr(k_cores[s_rom_core[k]].ids, pick + 1))
+            pick = ""; /* an app saved before p31 that doesn't take a game: the default instead */
         char first[1][EMU_LEN];
         if (!pick[0] && !rom_core_file(s_rom_core[k]) && emu_options(s_rom_core[k], first, 1))
             pick = first[0]; /* no RetroArch core (Dreamcast, DS...): the first emulator installed */
