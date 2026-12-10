@@ -2,6 +2,10 @@
 
 Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 ## 2026-12-09 late (untested on hw)
+- p24 (untested on hw): user wants what the PS3 does for every review item. Pushed: emulator pick list
+  (9b39a37, no * marks 92a1ff5), boot flash b8515d8, #11 category fade/slide 590e0b0, #19 launch fade b039dd5,
+  #20 return fade 478a594, #10 bar fades out in folders f7b782b, #8 no icon stand-in/fade 4424563,
+  #18 intro waits for the wave. Boot log: our boot work 0.75 s (roms 695 ms), not the 47 s spinner.
 - p23 (d2574f7, 78a336c, untested on hw): PS3 Black blue = boot apply ran at current wave 32,
   SceShell's stock wave loaded over it; now re-shown once current wave < 32 (log `wave: SceShell's wave N is up`).
   Boot timing line `boot: settings/app+rom scan/state ms`: video boot sat 47 s on Sony's spinner (ROMs on, 160);
