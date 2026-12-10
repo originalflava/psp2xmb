@@ -1,4 +1,11 @@
-PS3 XMB icons, rendered from the PS3's own icon textures (icontex: normal map + glow per icon, lit with its `diff` texture), 128x128.
-The 8 category icons are i4 Settings, i6 Photo, i8 Music, i10 Video, i12 Game, i14 Network, i58 Utilities (external drive), i56 Emulators: 64 px in `shell/rco/texture/cat_*.png` (all resident), 96 px in `shell/icons/` (only the selected category, loaded from ur0:data/xmbshell/icons/).
-The renders are upright: the extracted normal maps are stored rotated 180 degrees, so they are rotated (normals too) before lighting.
-i8 (Music) is mirrored left-right (user).
+PS3 XMB icons, built by `python tools/ps3_icons.py` from the user's extracted set
+(`C:/Users/Zeko/Documents/Vita/system plugin/ps3 correct icons`, not in git).
+
+The source holds pairs: `nN.png` (N even) is the icon (white, shape in alpha, 127 = empty) and `nN-1.png` its glow.
+Each `nN.png` here is the pair composited: glow at 35% white behind, icon on top, 128 px.
+
+Categories (64 px in `shell/rco/texture/cat_*.png`, 96 px for the selected one in `shell/icons/`):
+XMB Settings n48, Photo n6, Music n8, Video n10, Game n12, Network n14, Utilities n42, Emulators n56.
+
+System apps (`shell/icons/sys_*.png`, 128 px, deployed to `ur0:data/xmbshell/icons/`):
+Settings n46, Friends n16, Remote Play n70, Store n2, Messages n68.
