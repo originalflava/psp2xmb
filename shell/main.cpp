@@ -4858,7 +4858,7 @@ static void open_page(void) {
         s_bg->SetPos(0.0f, 0.0f, 0.0f);
     }
     for (int k = 0; k < ITEM_SLOTS; k++) {
-        char id[16];
+        char id[24]; /* "xmb_item_frame_N" is 16 + NUL: [16] cut it, no frame found (p26: 0/9, the planes sat mid-screen) */
         sceClibSnprintf(id, sizeof id, "xmb_item_%d", k);
         s_items[k] = (ui::Text *)s_page->FindChild(id);
         sceClibSnprintf(id, sizeof id, "xmb_item_icon_%d", k);
