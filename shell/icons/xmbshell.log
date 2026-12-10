@@ -1,0 +1,173 @@
+######## xmbshell 0.3 start ########
+hook sceAVConfigRegisterCallback 0x400100ED
+hook PageOpen 0x4001078F
+hook PageClose 0x400107A9
+plugin defaults: surface pool 0, draw priority 150; using 512 KB
+plugin started: own surface pool 0x81b54940
+settings: sort recent, volume 2, battery 1, 0 custom categories
+wave: SceShell colour table found (nid 5549BF1F)
+wave: custom1 on 32/32 slots (0 failed), current wave 0, 0 ms, reflection off
+xmb_page: see-through until the intro (no boot flash)
+sub line found, empty text found
+wave editor: 10 slider bars (saturation) found
+row glow found
+text shadow: PS3 25% grey (rco)
+icon cache: 8 slots
+colour swatches found
+focus glow found
+xmb_page open: cats 0x81b5c900..0x81b7d550 label 0x81b8a1f0
+boot notice hidden (0 ms after the first frame)
+home visible 0 (no home page)
+mem no home: paf heap 3415 | pool own 275 shared 47 KB
+page open  FFD7E3F0
+page open  5E9535B3
+page open  9F7C030D
+impose page 0: 5FC861D1 visible 1
+impose page 1: F61972E0 visible 1
+impose page 2: 8DF78D6E visible 1
+quick menu closed (3 pages)
+check: home ok, strip ok, overlays 0
+strip: x 30, gap 438, 5 pages, home 0, xmb 0
+status bar faded (meta alpha 100%)
+clock: battery 46%
+empty list message shown
+icons: no stand-in, no fade-in, selected row read first, no frames
+home visible 1
+notice probe: coldboot_plugin 0x81a6a3c0, 1 pages
+  page 9910C239 visible 1 kids 5
+notice     493F5E3A "WARNING:|BEFORE USING, READ PRODUCT DOCUMENTATION FOR IMPORTANT INFORM"
+notice probe: shell plugin 0x81bcd4d0, 2 pages
+shell page 5E9535B3 visible 1 kids 3
+shell page 9F7C030D visible 1 kids 2
+mem home: paf heap 3087 | pool own 275 shared 47 KB
+status bar input off
+strip touch off (strip had 0xC0, home 0xC0)
+sb FFD7E3F0 kids 2
+sb   00000000 kids 0
+sb   3A375CEF kids 6
+sb     6B85F455 kids 3
+sb       75180C2C kids 0
+sb       78317AF1 kids 0
+sb       814605C6 kids 0
+sb     C8761902 kids 1
+sb       C6F5E77C kids 0
+sb     8542FFED kids 1
+sb       FC7100D8 kids 0
+sb     89588FB3 kids 0
+sb     D62FC4E9 kids 4
+sb       91728B71 kids 2
+sb         FF5AB9B2 kids 0
+sb         FDDE1A6F kids 0
+sb       89FFAD08 kids 0
+sb       7E23DC95 kids 0
+sb       1556A45E kids 1
+sb         A1BD1275 kids 1
+sb           1EF7CBE5 kids 0
+sb     5BA2D706 kids 1
+sb       718CB7FF kids 3
+sb         6AE5A623 kids 0
+sb         6E6CC672 kids 0
+sb         2D08677D kids 0
+home veil off after 1677 ms (bubbles not found)
+input armed after 7 frames
+mem home +2s: paf heap 3060 | pool own 275 shared 47 KB
+page close 9910C239
+  (owner 0x81a6a3c0, coldboot_plugin 0x0)
+bubbles hidden in frame (dots 0x81c2b110)
+bub CBD8EDA5 kids 1 widgets 7
+bub   0E61B084 kids 3 widgets 6
+bub     00000000 kids 0 widgets 1
+bub     DA39A3EE kids 1 widgets 2
+bub       00000000 kids 0 widgets 1
+bub     DA39A3EE kids 1 widgets 2
+bub       00000000 kids 0 widgets 1
+strip: x 7, gap -457, 3 pages, home 1, xmb 1
+settings: sort recent, volume 2, battery 1, 0 custom categories
+apps: 31 in ux0:app
+apps: 15 in vs0:app
+categories.txt: 5 apps placed
+icons: 14 of 14 PS3 icon files missing in ur0:data/xmbshell/icons/, using built-in: cat_xmbsettings sys_settings sys_friends sys_remoteplay sys_store sys_messages cat_settings cat_photo cat_music cat_video cat_game cat_network cat_utilities cat_emulators
+lists: settings 3 photo 1 music 1 video 2 game 15 network 10 utilities 8 emulators 6
+boot: settings 35 ms, app+rom scan 633 ms, state 3 ms (0 roms)
+theme icons: PS3 (built in), 0/8 from the theme folder
+wave: custom1 on 32/32 slots (0 failed), current wave 32, 0 ms, reflection off
+mem boot: paf heap 2358 | pool own 275 shared 47 KB
+wave: custom1 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+folder crumb: 88 px at x -322, no chevron
+wave: custom1 on 32/32 slots (0 failed), current wave 29, 400 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 400 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 400 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 400 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 400 ms, reflection off
+wave: custom2 on 32/32 slots (0 failed), current wave 29, 400 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 400 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 0 ms, reflection off
+wave: custom3 on 32/32 slots (0 failed), current wave 29, 400 ms, reflection off
+switcher: store row 7D744DC2 hidden
+switcher: store row 7D744DC2 hidden

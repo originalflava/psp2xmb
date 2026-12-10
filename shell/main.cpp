@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", " 0x8", "dropped", "custom category", "store row", "folder crumb"};
+                                    "X gate", "####", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -4547,6 +4547,9 @@ static int quick_menu_open(void) {
     return open;
 }
 
+struct HandlerMask : ui::Handler {
+    static uint32_t &bits(ui::Handler *h) { return static_cast<HandlerMask *>(h)->m_event_enable; }
+};
 static ui::Widget *s_strip; /* found again whenever SceShell opens a new home page */
 /* PS on home opens SceShell's app switcher. From that press the XMB is
  * hidden and takes no input or touch (no snapping either), until PS again,
@@ -4612,13 +4615,26 @@ static void ps_switch_poll(float x0) {
  * plane_buttons, a direct child of the home strip 9CC405A3. Hidden whenever
  * SceShell shows it (looked up each time, never held). */
 #define HASH_STORE_ROW 0x7D744DC2u
+/* The row is also the switcher signal: SceShell shows it each time the
+ * switcher opens (p41: our Hide() was undone on every open). So it is made
+ * see-through (meta alpha, rule 4) and untouchable instead of hidden, and
+ * while it is visible the XMB stays off, whatever the PS-press count says
+ * (user: PS on the switcher sometimes left the XMB drawn over the cards).
+ * If it is still visible 1 s after the switcher closed, SceShell doesn't
+ * hide it on close: stop trusting it. */
+static int s_row_vis, s_row_bad;
 static void hide_store_row(ui::Widget *strip) {
+    s_row_vis = 0;
     for (int i = 0; i < strip->GetChildrenNum(); i++) {
         ui::Widget *w = strip->GetChild(i);
         if (!w || w->GetName().GetIDHash() != HASH_STORE_ROW || !w->IsVisible()) continue;
-        w->Hide();
+        s_row_vis = 1;
+        w->SetMetaAlpha(0.0f);
+        HandlerMask::bits(w) &= ~(uint32_t)(ui::EV_TOUCH | ui::EV_POINT);
+        for (int k = 0; k < w->GetChildrenNum(); k++)
+            if (ui::Widget *c = w->GetChild(k)) HandlerMask::bits(c) &= ~(uint32_t)(ui::EV_TOUCH | ui::EV_POINT);
         static int logged;
-        if (logged++ < 2) xs_log("switcher: store row %08X hidden", HASH_STORE_ROW);
+        if (logged++ < 2) xs_log("switcher: store row %08X see-through", HASH_STORE_ROW);
     }
 }
 static int on_home_page(void) {
@@ -4629,6 +4645,35 @@ static int on_home_page(void) {
     if (!strip || strip->GetChildrenNum() < 1) return 1;
     float x0 = pos_x(strip->GetChild(0));
     ps_switch_poll(x0);
+    {
+        static int was_vis;
+        static uint64_t off_t;
+        uint64_t t = now_us();
+        if (!s_row_bad) {
+            if (s_row_vis && !s_ps_switch && !off_t && !was_vis) {
+                s_ps_switch = 1;
+                xs_log("ps: switcher on (store row shown)");
+            }
+            static int trusted; /* seen SceShell hide it on close: visible = switcher, always */
+            if (trusted && s_row_vis && !s_ps_switch) {
+                s_ps_switch = 1;
+                xs_log("ps: switcher on (store row still up)");
+            }
+            if (!s_row_vis && was_vis) {
+                s_ps_switch = 0, off_t = 0;
+                if (!trusted++) xs_log("ps: switcher off (store row gone), row trusted");
+            }
+            /* not trusted yet: switcher closed by PS / a card while the row stays up */
+            if (!trusted && s_row_vis && !s_ps_switch) {
+                if (!off_t) off_t = t;
+                else if (t - off_t > 1000000) {
+                    s_row_bad = 1;
+                    xs_log("ps: store row stays after the switcher, not used");
+                }
+            } else off_t = 0;
+        }
+        was_vis = s_row_vis;
+    }
     if (s_ps_switch) return 0;
     if (x0 <= -480.0f) return 0; /* scrolled to a LiveArea */
     /* SceShell's app switcher (PS on home: glowing Home + fanned cards)
@@ -4650,9 +4695,6 @@ static int on_home_page(void) {
  * (user, locked.md). Only the strip's and home page's touch bit is masked
  * while the XMB owns input: no SetActivate (rule 11), no DisableEvent (its
  * inline code also turns focus off). Our touch reads the panel directly. */
-struct HandlerMask : ui::Handler {
-    static uint32_t &bits(ui::Handler *h) { return static_cast<HandlerMask *>(h)->m_event_enable; }
-};
 static void strip_touch(int owned) {
     static ui::Widget *w[2];
     static uint32_t saved[2];
