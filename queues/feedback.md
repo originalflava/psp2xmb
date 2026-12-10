@@ -1,1 +1,5 @@
 # Feedback inbox (append only during builds; drain at session end)
+
+## 2026-12-10: next test builds (user asked to queue these)
+- **Icons: Gate image option.** New XMB Settings choice, Icons: Round / Gate image (round stays default). Use each app's LiveArea Start image (startup.png, 280x158) as a rectangular row icon. Source: ur0:appmeta/<id>/livearea/contents/startup.png, fallback ux0:app/<id>/sce_sys/livearea/contents/startup.png (check both exist on hw, incl. Adrenaline bubbles). Convert once on the cache thread like icon0, no round mask, 96x54 (~20 KB each, 12 slots ~245 KB of the 512 KB pool). Layout: wider icon box, title shifted right. System apps keep their PS3 icons. Log one line proving the path. Measure pool after.
+- **X on a suspended app's LiveArea.** X does nothing there; a tap on Continue works. livearea_input calls launch_app for non-NPXS ids, which doesn't resume a suspended app. Fix: when s_la_app == s_running_app, press the gate as a finger (livearea_press, same guarded path as NPXS) instead of launch_app. Log "livearea: X resumes <id> via Continue tap".
