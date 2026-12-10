@@ -2417,8 +2417,7 @@ static void opt_line(int r, wchar_t *line) {
         if (r == 3) w_copy(line, 64, L"Location  "), w_cat_ascii(line, 64, a->system ? "vs0:app" : "ux0:app");
         break;
     case OPT_MOVE:
-        w_copy(line, 64, k_cat_names[r]);
-        if (a && a->cat == r) w_cat_ascii(line, 64, "  *");
+        w_copy(line, 64, k_cat_names[r]); /* PS3: no mark, opens on the current category */
         break;
     case OPT_CFG: cfg_line(r, line); break;
     case OPT_WAVE: w_copy(line, 64, L""), w_cat_ascii(line, 64, wave_preset_name(r)); break;
@@ -2426,9 +2425,7 @@ static void opt_line(int r, wchar_t *line) {
         if (!s_emu_opts || r >= s_emu_n) break;
         char b[40];
         emu_name(s_emu_opts[r], b, sizeof b);
-        w_copy(line, 64, L""), w_cat_ascii(line, 64, b);
-        const char *cur = s_emu[s_emu_console];
-        if (cur[0] ? !sceClibStrncmp(cur, s_emu_opts[r], 16) : r == 0) w_cat_ascii(line, 64, "  *"); /* in use */
+        w_copy(line, 64, L""), w_cat_ascii(line, 64, b); /* PS3: no mark, the list opens on the one in use */
         break;
     }
     case OPT_HIDDEN: {
@@ -2592,7 +2589,7 @@ static void emu_pick_open(int c) {
     for (int k = 0; k < s_emu_n; k++)
         if (s_emu[c][0] && !sceClibStrncmp(s_emu_opts[k], s_emu[c], 16)) s_opt_sel = k;
     opt_draw();
-    xs_log("settings: %s emulator list (%d choices)", k_cores[c].name, s_emu_n);
+    xs_log("settings: %s emulator list (%d choices, opens on %d)", k_cores[c].name, s_emu_n, s_opt_sel + 1);
 }
 
 /* moving in the Colour panel previews the colorway (not Original: Sony's
