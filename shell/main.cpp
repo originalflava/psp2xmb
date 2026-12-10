@@ -3927,6 +3927,7 @@ static void handle_input(void) {
 }
 
 static int s_overlays; /* pages open over the home screen */
+static void crash_checks(int home_shown, int qm);
 static void notice_probe(ui::Widget *home);
 static void load_theme_icons(void);
 static void start_cache_thread(void);
@@ -4548,6 +4549,7 @@ static void frame(void *arg) {
     static int vis_frames, armed;
     int qm = quick_menu_open();
     int vis = home_shown && !s_overlays && !qm;
+    crash_checks(home_shown, qm);
     { /* Step 8 (try): PS3-style coldboot - the XMB fades in over the wave the
        * first time it shows after boot (eased, 1.4 s) */
         static uint64_t intro_t, first_vis;
@@ -5267,6 +5269,45 @@ static void notice_probe(ui::Widget *home) {
 static int is_base_page(uint32_t h) {
     return h == 0xFFD7E3F0u /* status bar */ || h == HASH_HOME_PAGE || h == 0x9F7C030Du /* background */ ||
            h == 0x9910C239u;
+}
+
+/* Crash-risk checks (bugs P0-1, P0-6; user asked for them in the log). Every
+ * 5 s, read-only:
+ *  - P0-1 stale pointers: our s_home must be the home page SceShell's plugin
+ *    draws right now, and s_strip must still be found inside it;
+ *  - P0-6 stuck overlay: an overlay counted open for 30 s while the home
+ *    page is on top and no Quick Menu (the XMB would stay hidden). It is
+ *    cleared then, and named. */
+static void crash_checks(int home_shown, int qm) {
+    static uint64_t next, stuck_since;
+    static int oks;
+    uint64_t n = now_us();
+    if (n < next) return;
+    next = n + 5000000;
+    int home_ok = -1, strip_ok = -1; /* -1: can't tell */
+    if (s_shell_plugin && s_home) {
+        home_ok = 0;
+        int pn = (int)s_shell_plugin->draw_order.size();
+        for (int i = 0; i < pn && i < 32; i++)
+            if ((void *)s_shell_plugin->draw_order[i].page == (void *)s_home) home_ok = 1;
+        if (home_ok && s_strip) strip_ok = find_hash(s_home, HASH_HOME_SCROLL, 0) == s_strip;
+    }
+    if (home_ok == 0 || strip_ok == 0) {
+        static int warned;
+        if (warned++ < 5) /* the home pointer is only reported (nothing would set it again); the strip is found again */
+            xs_log("check P0-1: STALE %s%s (home %p strip %p)", home_ok == 0 ? "home " : "", strip_ok == 0 ? "strip: found again" : "",
+                   (void *)s_home, (void *)s_strip);
+        if (strip_ok == 0) s_strip = NULL;
+    }
+    if (s_overlays && home_shown && !qm) {
+        if (!stuck_since) stuck_since = n;
+        else if (n - stuck_since > 30000000) {
+            xs_log("check P0-6: %d overlay(s) stuck 30 s over the home page, first %08X: cleared", s_overlays, (unsigned)s_overlay[0]);
+            s_overlays = 0, stuck_since = 0;
+        }
+    } else stuck_since = 0;
+    if (oks < 3 && home_ok != 0 && strip_ok != 0)
+        oks++, xs_log("check: home %s, strip %s, overlays %d", home_ok > 0 ? "ok" : "?", strip_ok > 0 ? "ok" : "?", s_overlays);
 }
 
 static void *s_close_plugin; /* the plugin of the page being closed (PageClose hook) */
