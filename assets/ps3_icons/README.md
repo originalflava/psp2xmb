@@ -5,7 +5,8 @@ The source holds pairs: `nN.png` (N even) is the icon (white, shape in alpha, 12
 Each `nN.png` here is the pair composited: glow at 35% white behind, icon on top, 128 px.
 
 Categories (64 px in `shell/rco/texture/cat_*.png`, 96 px for the selected one in `shell/icons/`):
-XMB Settings n48, Photo n6, Music n8, Video n10, Game n12, Network n14, Utilities n42, Emulators n56.
+Settings n46 (wrench), Photo n6, Music n8, Video n10, Game n12, Network n14, Utilities n58, Emulators n56.
+The XMB Settings row itself: n48 (`shell/icons/cat_xmbsettings.png`).
 
 System apps (`shell/icons/sys_*.png`, 128 px, deployed to `ur0:data/xmbshell/icons/`):
 Settings n46, Friends n16, Remote Play n70, Store n2, Messages n68.

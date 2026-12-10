@@ -19,10 +19,11 @@ from PIL import Image
 SRC = sys.argv[1] if len(sys.argv) > 1 else r"C:/Users/Zeko/Documents/Vita/system plugin/ps3 correct icons"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-CATS = {  # user's mapping (XMB Settings: n48 + glow n47, user)
-    "settings": 48, "photo": 6, "music": 8, "video": 10, "game": 12,
-    "network": 14, "utilities": 42, "emulators": 56,
+CATS = {  # user's mapping: the Settings category is the wrench, Utilities the card (n58)
+    "settings": 46, "photo": 6, "music": 8, "video": 10, "game": 12,
+    "network": 14, "utilities": 58, "emulators": 56,
 }
+XMBSET = 48  # the XMB Settings row itself (shell/icons/cat_xmbsettings.png, 128 px)
 SYS = {  # system apps (shell/main.cpp k_sys_ps3)
     "settings": 46, "friends": 16, "remoteplay": 70, "store": 2, "messages": 68,
 }
@@ -63,6 +64,7 @@ def main():
         im = icon(n)
         scaled(im, 64).save(os.path.join(tex, "cat_%s.png" % name))
         scaled(im, 96).save(os.path.join(hd, "cat_%s.png" % name))
+    icon(XMBSET).save(os.path.join(hd, "cat_xmbsettings.png"))
     for name, n in SYS.items():
         icon(n).save(os.path.join(hd, "sys_%s.png" % name))
     print("ok:", SRC)

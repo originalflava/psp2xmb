@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", " 0x8", "dropped", "status line:", "probe:", "custom category"};
+                                    "X gate", "####", " 0x8", "dropped", "probe:", "custom category"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -1234,6 +1234,7 @@ static void scan_roms(void) {
         if (n) b[n - 2] = 0, xs_log("roms: %s", b);
     }
 }
+static void icons_boot_check(void);
 static void scan_apps(void) {
     if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
     if (!s_apps) return;
@@ -1260,6 +1261,7 @@ static void scan_apps(void) {
     load_user_cats();
     load_played();
     build_lists();
+    icons_boot_check();
     for (int i = 0; i < s_app_count; i++)
         if (s_apps[i].system == 1 && wcontains(s_apps[i].title, "troph")) xs_log("trophies: %s in category %d", s_apps[i].id, s_apps[i].cat);
     dump_apps();
@@ -1296,7 +1298,15 @@ static void cfg_line(int r, wchar_t *line);
  * once per app; a missing file is logged once. */
 static const char *const k_sys_ps3[][2] = {{"settings", "settings"}, {"friends", "friends"}, {"remote play", "remoteplay"},
                                             {"ps4 link", "remoteplay"}, {"store", "store"}, {"message", "messages"}};
+static int s_xmbset_icon = -1; /* cat_xmbsettings.png on the card (checked once) */
 static const char *sys_ps3_name(int app) {
+    if (s_apps[app].system == 2) {
+        if (s_xmbset_icon < 0) {
+            SceIoStat st;
+            s_xmbset_icon = sceIoGetstat("ur0:data/xmbshell/icons/cat_xmbsettings.png", &st) >= 0;
+        }
+        return s_xmbset_icon ? "xmbsettings" : NULL;
+    }
     if (!s_apps[app].system || s_apps[app].system >= 2) return NULL;
     for (unsigned i = 0; i < sizeof k_sys_ps3 / sizeof k_sys_ps3[0]; i++)
         if (wcontains(s_apps[app].title, k_sys_ps3[i][0])) {
@@ -1308,21 +1318,37 @@ static const char *sys_ps3_name(int app) {
                 SceIoStat st;
                 known |= b;
                 if (sceIoGetstat(p, &st) >= 0) have |= b;
-                else {
-                    /* once per file (p37: remoteplay twice - two titles share it) */
-                    int dup = 0;
-                    for (unsigned j = 0; j < i; j++) dup |= (known >> j & 1) && !sceClibStrcmp(k_sys_ps3[j][1], k_sys_ps3[i][1]);
-                    if (!dup) xs_log("icons: sys_%s.png missing, using built-in", k_sys_ps3[i][1]);
-                }
+                /* missing: the built-in icon; reported once in icons_boot_check() */
             }
             return have & b ? k_sys_ps3[i][1] : NULL;
         }
     return NULL;
 }
+/* user: missing PS3 icon files reported exactly once, at boot, in one line */
+static void icons_boot_check(void) {
+    static int done;
+    if (done++) return;
+    static const char *const f[] = {"cat_xmbsettings", "sys_settings", "sys_friends", "sys_remoteplay", "sys_store", "sys_messages",
+                                    "cat_settings", "cat_photo", "cat_music", "cat_video", "cat_game", "cat_network", "cat_utilities", "cat_emulators"};
+    char miss[200], p[64];
+    int n = 0, k = 0;
+    miss[0] = 0;
+    for (unsigned i = 0; i < sizeof f / sizeof f[0]; i++) {
+        sceClibSnprintf(p, sizeof p, "ur0:data/xmbshell/icons/%s.png", f[i]);
+        SceIoStat st;
+        if (sceIoGetstat(p, &st) >= 0) continue;
+        k++;
+        if (n < (int)sizeof miss - 20) n += sceClibSnprintf(miss + n, sizeof miss - n, "%s%s", n ? " " : "", f[i]);
+    }
+    if (k) xs_log("icons: %d of %d PS3 icon files missing in ur0:data/xmbshell/icons/, using built-in: %s", k, (int)(sizeof f / sizeof f[0]), miss);
+    else xs_log("icons: all %d PS3 icon files found", (int)(sizeof f / sizeof f[0]));
+}
 static void icon_src_path(int app, char *out, int size) {
     const char *ps3 = sys_ps3_name(app);
     if (ps3) {
-        sceClibSnprintf(out, size, "ur0:data/xmbshell/icons/sys_%s.png", ps3);
+        /* user: the XMB Settings row has its own icon (n48), the category the wrench */
+        if (s_apps[app].system == 2) sceClibSnprintf(out, size, "ur0:data/xmbshell/icons/cat_xmbsettings.png");
+        else sceClibSnprintf(out, size, "ur0:data/xmbshell/icons/sys_%s.png", ps3);
         return;
     }
     sceClibSnprintf(out, size, "ur0:appmeta/%s/icon0.png", s_apps[app].id);
@@ -2436,33 +2462,6 @@ static int s_sfx_on = 1;
 static ui::Text *s_clock;
 static void wave_clock_tick(int month, int day, int hour, int minute);
 static ui::Widget *s_clock_line;
-static ui::Widget *s_wifi[4], *s_bt;
-extern "C" int xs_wifi_percent(void);
-/* top left, the clock's twin (user): Wi-Fi bars when connected (lit by
- * signal), the Bluetooth rune when Bluetooth is on; polled with the clock */
-static void update_netbar(void) {
-    static int last = -99;
-    int w = xs_wifi_percent();
-    int bars = w < 0 ? -1 : w > 75 ? 4 : w > 50 ? 3 : w > 25 ? 2 : 1;
-    int bt = 0;
-    if (sceRegMgrGetKeyInt("/CONFIG/BT", "bt_enable", &bt) < 0) bt = 0;
-    int key = (bars + 1) * 2 + (bt ? 1 : 0);
-    if (key == last) return;
-    if (last == -99) xs_log("status line: wifi %d%% (%d bars), bluetooth %s", w, bars, bt ? "on" : "off");
-    last = key;
-    for (int i = 0; i < 4; i++)
-        if (s_wifi[i]) {
-            if (bars < 0) s_wifi[i]->Hide();
-            else s_wifi[i]->Show(), s_wifi[i]->SetColor(1.0f, 1.0f, 1.0f, i < bars ? 0.9f : 0.25f);
-        }
-    if (s_bt) {
-        if (bt) s_bt->Show();
-        else s_bt->Hide();
-        /* next to the bars, or in their place without Wi-Fi */
-        /* user: the very top-left corner, 25% smaller (12x18) */
-        s_bt->SetPos((bars < 0 ? 4.0f + 6.0f : 4.0f + 19.0f + 5.0f + 6.0f) - 480.0f, 272.0f - 4.0f - 9.0f, 0.0f);
-    }
-}
 static void update_clock(void) {
     static uint64_t next;
     static int shown = -1;
@@ -2485,7 +2484,6 @@ static void update_clock(void) {
     if (shown == -1) xs_log("clock: battery %d%%", bat);
     shown = key;
     wave_clock_tick(dt.month, dt.day, dt.hour, dt.minute);
-    update_netbar();
     int h = dt.hour % 12;
     char b[32];
     int n = sceClibSnprintf(b, sizeof b, "%d/%d  %d:%02d %s", dt.month, dt.day, h ? h : 12, dt.minute, dt.hour < 12 ? "AM" : "PM");
@@ -5640,8 +5638,8 @@ static void cat_hd_update(void) {
     if (pool && err >= 0 && file.get()) surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file));
     if (!surf.get()) {
         failed++;
-        if (err < 0) failed = 99; /* not on the card: no retries, one line (user: the log was spammed) */
-        xs_log("icons: %s.png missing (0x%08X), using built-in", k_cat_hd[hd], (unsigned)err);
+        if (err < 0) failed = 99; /* not on the card: no retries (reported once at boot by icons_boot_check) */
+        else xs_log("icons: %s.png not loaded (0x%08X), using built-in", k_cat_hd[hd], (unsigned)err);
         return;
     }
     s_cat[hd]->SetTexture(surf);
@@ -5772,18 +5770,6 @@ static void open_page(void) {
     if (s_clock) s_clock->SetPos(944.0f - 140.0f - 480.0f, 272.0f - 52.0f, 0.0f);
     s_clock_line = s_page->FindChild("xmb_clock_line");
     if (s_clock_line) s_clock_line->SetPos(944.0f - 110.0f - 480.0f, 272.0f - 66.0f, 0.0f), s_clock_line->SetColor(1.0f, 1.0f, 1.0f, 0.25f);
-    { /* the clock's twin, top left: same height, same 220 px line */
-        static const char *const wn[4] = {"xmb_wifi_0", "xmb_wifi_1", "xmb_wifi_2", "xmb_wifi_3"};
-        static const float wh[4] = {5.0f, 9.0f, 13.0f, 17.0f};
-        for (int i = 0; i < 4; i++) {
-            s_wifi[i] = s_page->FindChild(wn[i]);
-            /* user: very top left, 25% smaller - 3 px bars 2 px apart, bottoms 21 px from the top */
-            if (s_wifi[i]) s_wifi[i]->SetPos(4.0f + 1.5f + i * 5.0f - 480.0f, 272.0f - 21.0f + wh[i] * 0.5f, 0.0f), s_wifi[i]->Hide();
-        }
-        s_bt = s_page->FindChild("xmb_bt");
-        if (s_bt) s_bt->Hide();
-        xs_log("status line: top-left corner, 75%% size, no line");
-    }
     if (s_dim_plane) s_dim_plane->SetColor(0.0f, 0.0f, 0.0f, 0.0f), s_dim_plane->SetPos(0.0f, 0.0f, 0.0f);
     if (s_bg) {
         s_bg->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
