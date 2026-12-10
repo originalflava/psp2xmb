@@ -80,6 +80,10 @@ static void log_write(const char *buf, int n) {
     }
 }
 
+extern "C" void xs_touch_tap(int x, int y);
+extern "C" int xs_touch_calls(void);
+extern "C" int xs_touch_tap_seen(void);
+extern "C" void xs_touch_tap_reset(void);
 extern "C" void xs_log(const char *fmt, ...) {
     char line[256];
     va_list ap;
@@ -4392,6 +4396,7 @@ static void set_focus_tree(ui::Widget *w, bool on, int depth) {
 #define HASH_HOME_SCROLL 0x9CC405A3u
 /* Widget::m_pos is at 0x28 (x first) */
 static float pos_x(ui::Widget *w) { return *(const float *)((const char *)w + 0x28); }
+static float pos_y(ui::Widget *w) { return *(const float *)((const char *)w + 0x2C); } /* paf: up is + */
 
 
 /* Quick Menu (SceShell's impose_plugin) on screen? It opens no page through
@@ -4622,9 +4627,11 @@ static void livearea_probe(void) {
  * The gate: a widget of gate size (250-340 x 120-180) whose type has
  * "button", searched under hidden parents too (the gate's child isn't
  * reported visible). */
-static void la_find_button(ui::Widget *w, int depth, ui::Widget **best, float *best_area, float x) {
+static float s_gate_x, s_gate_y;
+static void la_find_button(ui::Widget *w, int depth, ui::Widget **best, float *best_area, float x, float y) {
     if (!w || depth > 12) return;
     x += pos_x(w); /* screen x of this widget (paf: 0 = the screen centre) */
+    y += pos_y(w);
     const char *ty = w->GetTypeName();
     const float *sz = (const float *)w->GetSize(0);
     if (ty && sz && sceClibStrstr(ty, "button")) {
@@ -4632,15 +4639,15 @@ static void la_find_button(ui::Widget *w, int depth, ui::Widget **best, float *b
         int on_screen = x > -480.0f && x < 480.0f; /* the card in view, not a neighbour's */
         xs_log("livearea: button %08X %s size %dx%d at x %d%s%s", (unsigned)w->GetName().GetIDHash(), ty, (int)sz[0], (int)sz[1], (int)x,
                on_screen ? "" : " (other card)", gate ? " (gate size)" : "");
-        if (gate && on_screen && sz[0] * sz[1] > *best_area) *best = w, *best_area = sz[0] * sz[1];
+        if (gate && on_screen && sz[0] * sz[1] > *best_area) *best = w, *best_area = sz[0] * sz[1], s_gate_x = x, s_gate_y = y;
     }
-    for (int i = 0; i < w->GetChildrenNum(); i++) la_find_button(w->GetChild(i), depth + 1, best, best_area, x);
+    for (int i = 0; i < w->GetChildrenNum(); i++) la_find_button(w->GetChild(i), depth + 1, best, best_area, x, y);
 }
 static int livearea_press(void) {
     if (!s_strip || s_strip->GetChildrenNum() < 1) return 0;
     ui::Widget *best = NULL;
     float area = 0.0f;
-    la_find_button(s_strip->GetChild(0), 0, &best, &area, 0.0f); /* as the card formula: the content x is the scroll */
+    la_find_button(s_strip->GetChild(0), 0, &best, &area, 0.0f, 0.0f); /* as the card formula: the content x is the scroll */
     if (!best) {
         static int dumped;
         xs_log("livearea: no Start gate found (gate-size button on the card in view)");
@@ -4650,12 +4657,28 @@ static int livearea_press(void) {
         }
         return 0;
     }
-    xs_log("livearea: pressing %08X", (unsigned)best->GetName().GetIDHash());
-    int r = ((ui::ButtonBase *)best)->DoButtonEvent(ui::ButtonBase::CB_BTN_DECIDE);
-    xs_log("livearea: pressed 0x%08X", r);
+    /* user p35: DoButtonEvent on the gate crashed Settings and Friends
+     * (C2-12828-1); a finger on it works. A tap on its centre instead, seen
+     * by SceShell's own touch reads. paf y is up from the centre; a centre
+     * off the gate's usual band (y 0 +-150) is taken as the screen middle */
+    int tx = 480 + (int)s_gate_x, ty = 272 - (int)s_gate_y;
+    if (tx < 0 || tx > 959) tx = 480;
+    if (ty < 122 || ty > 422) ty = 272;
+    if (xs_touch_calls() == 0) {
+        xs_log("livearea: SceShell's touch reads aren't hooked (0 calls) - not pressed, tap Start");
+        return 0;
+    }
+    xs_log("livearea: tapping %08X at %d,%d (paf %d,%d)", (unsigned)best->GetName().GetIDHash(), tx, ty, (int)s_gate_x, (int)s_gate_y);
+    xs_touch_tap(tx, ty);
     return 1;
 }
 static void livearea_input(int on_la) {
+    { /* how many frames of the tap SceShell saw (once per tap) */
+        static int last;
+        int seen = xs_touch_tap_seen();
+        if (seen && seen == last) xs_log("livearea: the tap was seen in %d touch reads", seen), xs_touch_tap_reset();
+        last = seen;
+    }
     static int frames;
     static unsigned old;
     if (!on_la || s_la_app < 0) {
