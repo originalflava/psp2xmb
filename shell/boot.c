@@ -32,6 +32,29 @@ void xs_set_close_plugin(void *plugin);
 static tai_hook_ref_t s_av_ref, s_open_ref, s_close_ref;
 static SceUID s_av_hook = -1, s_open_hook = -1, s_close_hook = -1;
 
+/* Wi-Fi for the top-left status line: SceShell's own SceNetCtl (looked up,
+ * not linked). -2 not available, -1 not connected, else the signal 0-100 */
+int xs_wifi_percent(void) {
+    static int (*state_fn)(int *), (*info_fn)(int, void *);
+    static int looked;
+    if (!looked) {
+        looked = 1;
+        taiGetModuleExportFunc("SceLibNetCtl", 0xC6083AE1, 0x6D26AC68, (uintptr_t *)&state_fn); /* sceNetCtlInetGetState */
+        taiGetModuleExportFunc("SceLibNetCtl", 0xC6083AE1, 0xB26D07F3, (uintptr_t *)&info_fn);  /* sceNetCtlInetGetInfo */
+        xs_log("wifi: netctl state %s, info %s", state_fn ? "found" : "missing", info_fn ? "found" : "missing");
+    }
+    if (!state_fn) return -2;
+    int st = 0;
+    if (state_fn(&st) < 0 || st != 3 /* SCE_NETCTL_STATE_CONNECTED */) return -1;
+    union {
+        unsigned pct;
+        char raw[256]; /* SceNetCtlInfo is 0x100 bytes */
+    } u;
+    u.pct = 50;
+    if (!info_fn || info_fn(10 /* SCE_NETCTL_INFO_GET_RSSI_PERCENTAGE */, &u) < 0) return 50;
+    return u.pct > 100 ? 100 : (int)u.pct;
+}
+
 /* IDParam: paf::string (12 bytes) then the id hash */
 static uint32_t id_hash(const void *id) { return *(const uint32_t *)((const char *)id + 12); }
 

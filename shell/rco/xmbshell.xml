@@ -140,6 +140,25 @@
         <plane style="xmb_style_icon" id="xmb_clock_line">
           <layout_hint size="220, 1" />
         </plane>
+        <!-- top left, mirroring the clock (user): Wi-Fi bars, Bluetooth, the same line -->
+        <plane style="xmb_style_icon" id="xmb_wifi_0">
+          <layout_hint size="4, 7" />
+        </plane>
+        <plane style="xmb_style_icon" id="xmb_wifi_1">
+          <layout_hint size="4, 12" />
+        </plane>
+        <plane style="xmb_style_icon" id="xmb_wifi_2">
+          <layout_hint size="4, 17" />
+        </plane>
+        <plane style="xmb_style_icon" id="xmb_wifi_3">
+          <layout_hint size="4, 22" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_bt" id="xmb_bt">
+          <layout_hint size="16, 24" />
+        </plane>
+        <plane style="xmb_style_icon" id="xmb_info_line">
+          <layout_hint size="220, 1" />
+        </plane>
         <!-- Options panel (Triangle) -->
         <!-- PS3 side panel: gradient, slit, cast + inner shadow baked by tools/make_panel.py
              (380 px panel + 40 px of shadow on its left) -->
@@ -336,6 +355,7 @@
   <stringtable />
   <texturetable>
     <texture src="texture/cat_settings.png" type="texture/png" id="tex_cat_settings" />
+    <texture src="texture/bt.png" type="texture/png" id="tex_bt" />
     <texture src="texture/cat_photo.png" type="texture/png" id="tex_cat_photo" />
     <texture src="texture/cat_music.png" type="texture/png" id="tex_cat_music" />
     <texture src="texture/cat_video.png" type="texture/png" id="tex_cat_video" />

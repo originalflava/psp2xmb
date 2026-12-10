@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", " 0x8", "dropped"};
+                                    "X gate", "####", " 0x8", "dropped", "status line:"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -2431,6 +2431,32 @@ static int s_sfx_on = 1;
 static ui::Text *s_clock;
 static void wave_clock_tick(int month, int day, int hour, int minute);
 static ui::Widget *s_clock_line;
+static ui::Widget *s_wifi[4], *s_bt, *s_info_line;
+extern "C" int xs_wifi_percent(void);
+/* top left, the clock's twin (user): Wi-Fi bars when connected (lit by
+ * signal), the Bluetooth rune when Bluetooth is on; polled with the clock */
+static void update_netbar(void) {
+    static int last = -99;
+    int w = xs_wifi_percent();
+    int bars = w < 0 ? -1 : w > 75 ? 4 : w > 50 ? 3 : w > 25 ? 2 : 1;
+    int bt = 0;
+    if (sceRegMgrGetKeyInt("/CONFIG/BT", "bt_enable", &bt) < 0) bt = 0;
+    int key = (bars + 1) * 2 + (bt ? 1 : 0);
+    if (key == last) return;
+    if (last == -99) xs_log("status line: wifi %d%% (%d bars), bluetooth %s", w, bars, bt ? "on" : "off");
+    last = key;
+    for (int i = 0; i < 4; i++)
+        if (s_wifi[i]) {
+            if (bars < 0) s_wifi[i]->Hide();
+            else s_wifi[i]->Show(), s_wifi[i]->SetColor(1.0f, 1.0f, 1.0f, i < bars ? 0.9f : 0.25f);
+        }
+    if (s_bt) {
+        if (bt) s_bt->Show();
+        else s_bt->Hide();
+        /* next to the bars, or in their place without Wi-Fi */
+        s_bt->SetPos((bars < 0 ? 16.0f + 8.0f : 16.0f + 25.0f + 10.0f + 8.0f) - 480.0f, 272.0f - 48.0f, 0.0f);
+    }
+}
 static void update_clock(void) {
     static uint64_t next;
     static int shown = -1;
@@ -2453,6 +2479,7 @@ static void update_clock(void) {
     if (shown == -1) xs_log("clock: battery %d%%", bat);
     shown = key;
     wave_clock_tick(dt.month, dt.day, dt.hour, dt.minute);
+    update_netbar();
     int h = dt.hour % 12;
     char b[32];
     int n = sceClibSnprintf(b, sizeof b, "%d/%d  %d:%02d %s", dt.month, dt.day, h ? h : 12, dt.minute, dt.hour < 12 ? "AM" : "PM");
@@ -5685,6 +5712,19 @@ static void open_page(void) {
     if (s_clock) s_clock->SetPos(944.0f - 140.0f - 480.0f, 272.0f - 52.0f, 0.0f);
     s_clock_line = s_page->FindChild("xmb_clock_line");
     if (s_clock_line) s_clock_line->SetPos(944.0f - 110.0f - 480.0f, 272.0f - 66.0f, 0.0f), s_clock_line->SetColor(1.0f, 1.0f, 1.0f, 0.25f);
+    { /* the clock's twin, top left: same height, same 220 px line */
+        static const char *const wn[4] = {"xmb_wifi_0", "xmb_wifi_1", "xmb_wifi_2", "xmb_wifi_3"};
+        static const float wh[4] = {7.0f, 12.0f, 17.0f, 22.0f};
+        for (int i = 0; i < 4; i++) {
+            s_wifi[i] = s_page->FindChild(wn[i]);
+            /* 4 px bars 3 px apart, bottoms on the clock text's baseline (screen y 60) */
+            if (s_wifi[i]) s_wifi[i]->SetPos(16.0f + 2.0f + i * 7.0f - 480.0f, 272.0f - 60.0f + wh[i] * 0.5f, 0.0f), s_wifi[i]->Hide();
+        }
+        s_bt = s_page->FindChild("xmb_bt");
+        if (s_bt) s_bt->Hide();
+        s_info_line = s_page->FindChild("xmb_info_line");
+        if (s_info_line) s_info_line->SetPos(16.0f + 110.0f - 480.0f, 272.0f - 66.0f, 0.0f), s_info_line->SetColor(1.0f, 1.0f, 1.0f, 0.25f);
+    }
     if (s_dim_plane) s_dim_plane->SetColor(0.0f, 0.0f, 0.0f, 0.0f), s_dim_plane->SetPos(0.0f, 0.0f, 0.0f);
     if (s_bg) {
         s_bg->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
