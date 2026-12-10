@@ -41,13 +41,18 @@ jobs:
           cmake -S probe -B build/probe && cmake --build build/probe
           cmake -S shell -B build/shell && cmake --build build/shell
 
+      - name: Release layout (copy ur0/ to the Vita's ur0:)
+        run: |
+          mkdir -p release/ur0/tai release/ur0/data/psp2xmb
+          cp build/shell/psp2xmb.suprx release/ur0/tai/
+          cp build/shell/psp2xmb.rco release/ur0/data/psp2xmb/
+          cp -r build/shell/icons release/ur0/data/psp2xmb/
+          cp README.md release/
+
       - uses: actions/upload-artifact@v4
         with:
-          name: xmbshell
-          path: |
-            build/shell/xmbshell.suprx
-            build/shell/xmbshell.rco
-            build/shell/xmbshell
+          name: psp2xmb
+          path: release/
 
       - uses: actions/upload-artifact@v4
         with:

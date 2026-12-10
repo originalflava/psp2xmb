@@ -1,6 +1,8 @@
 """PS3 XMB icons from the user's extracted set (user: "100% correct" source).
 
-    python tools/ps3_icons.py ["C:/Users/Zeko/Documents/Vita/system plugin/ps3 correct icons"]
+    python tools/ps3_icons.py [source folder, default assets/ps3_icons/src]
+
+Only needed to regenerate the icons: the build uses the PNGs already in git.
 
 The folder holds pairs: nN.png (N even) is the icon - white, shape in alpha,
 alpha 127 = empty, 255 = full - and nN-1.png (odd, greyscale) is its blurred
@@ -16,8 +18,8 @@ import sys
 
 from PIL import Image
 
-SRC = sys.argv[1] if len(sys.argv) > 1 else r"C:/Users/Zeko/Documents/Vita/system plugin/ps3 correct icons"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "assets", "ps3_icons", "src")
 
 CATS = {  # user's mapping: the Settings category is the wrench, Utilities the card (n58)
     "settings": 46, "photo": 6, "music": 8, "video": 10, "game": 12,

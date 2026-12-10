@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Draws xmbshell's own category icons (simple white glyphs, transparent).
+"""Draws psp2xmb's own category icons (simple white glyphs, transparent).
 
-Original artwork made for xmbshell; not Sony's XMB icons."""
+Original artwork made for psp2xmb; not Sony's XMB icons."""
 import math, os, sys
 from PIL import Image, ImageDraw
 

@@ -1,2 +1,4 @@
 build/
 .toolchain/
+*.log
+assets/ps3_icons/src/
