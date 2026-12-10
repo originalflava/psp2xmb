@@ -10,6 +10,8 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
 </p>
 
 > Tested on **PS Vita 2000 (Slim), firmware 3.65 with Enso**.
+>
+> On my Vita (46 apps), the XMB is ready about 1.7 s after the home screen appears at boot, and reading the apps takes about 0.6 s. After that it's always there behind the PS button. These are my readings; yours will vary with how many apps you have.
 
 ---
 
