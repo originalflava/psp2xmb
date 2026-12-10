@@ -4714,11 +4714,11 @@ static void livearea_input(int on_la) {
     } else if (pressed & s_btn_ok) {
         xs_log("livearea: start %s (card %d)", s_apps[s_la_app].id, card);
         if (!sceClibStrncmp(s_apps[s_la_app].id, "NPXS", 4)) {
-            livearea_probe();
-            /* Sony's apps: psgm:play is refused (C2-12570-5) and ForShell only
-             * re-opens the LiveArea (p17). Its page in the strip is one
-             * plane_button (p177 probe): press it, as a tap does */
-            if (livearea_press()) {
+            /* user: Settings crashed on a pressed gate (p35, DoButtonEvent)
+             * and on a posted touch (6798a91). X does nothing on a Sony
+             * app's LiveArea now: Start is tapped by hand */
+            xs_log("livearea: %s is a Sony app - X off here, tap Start", s_apps[s_la_app].id);
+            if (0 && livearea_press()) {
                 mark_played(s_la_app);
                 save_state();
                 s_launch_frames = 1;
