@@ -130,9 +130,6 @@
         <text style="xmb_style_label" id="xmb_crumb">
           <layout_hint size="200, 32" />
         </text>
-        <text style="xmb_style_label" id="xmb_chevron">
-          <layout_hint size="40, 40" />
-        </text>
         <!-- C1: date and time, top right -->
         <text style="xmb_style_clock" id="xmb_clock">
           <layout_hint size="280, 28" />

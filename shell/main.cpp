@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", " 0x8", "dropped", "custom category", "store row"};
+                                    "X gate", "####", " 0x8", "dropped", "custom category", "store row", "folder crumb"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -1625,7 +1625,7 @@ static void sub_line(int e, wchar_t *w) {
 
 static int s_layout_gen; /* bumped when the page is opened again: redraw everything */
 static intrusive_ptr<graph::Surface> *s_folder_tex; /* the RCO folder texture, shared by every folder row */
-static ui::Text *s_crumb, *s_chevron; /* open folder's name, and "<" */
+static ui::Text *s_crumb; /* open folder's name */
 static ui::Widget *s_crumb_icon;
 static void set_label(void);
 /* the list's widgets see-through by m (meta alpha: their own colours stay) */
@@ -2415,11 +2415,16 @@ static void layout_bar(void) {
         s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, alpha);
     }
     if (s_label) s_label->SetPos(snapf(SEL_X), snapf(CAT_LABEL_Y), 0.0f), s_label->SetColor(1.0f, 1.0f, 1.0f, 1.0f - fa);
-    /* breadcrumb: the open folder at screen x 158, "<" at x 215, both on the
-     * selected row of the list (PS3: parent, arrow and focused child on one line) */
-    if (s_crumb_icon) s_crumb_icon->SetPos(158.0f - 480.0f, ITEM_SEL_Y, 0.0f), s_crumb_icon->SetColor(1.0f, 1.0f, 1.0f, fa);
-    if (s_crumb) s_crumb->SetPos(158.0f - 480.0f, ITEM_SEL_Y - 44.0f, 0.0f), s_crumb->SetColor(1.0f, 1.0f, 1.0f, fa);
-    if (s_chevron) s_chevron->SetPos(215.0f - 480.0f, ITEM_SEL_Y, 0.0f), s_chevron->SetColor(1.0f, 1.0f, 1.0f, 0.8f * fa);
+    /* breadcrumb (user): the folder icon keeps the focused row's size and
+     * slides from its row (SEL_X) to screen x 158, on the opened list's
+     * focus line, so it lines up with the first item; no "<" */
+    {
+        float cx = SEL_X + (158.0f - 480.0f - SEL_X) * fa, cs = ITEM_BOX_FOCUS / 64.0f;
+        static int logged;
+        if (fa >= 1.0f && !logged++) xs_log("folder crumb: %d px at x %d, no chevron", (int)ITEM_BOX_FOCUS, (int)cx);
+        if (s_crumb_icon) s_crumb_icon->SetPos(cx, ITEM_SEL_Y, 0.0f), s_crumb_icon->SetScale(cs, cs, 1.0f), s_crumb_icon->SetColor(1.0f, 1.0f, 1.0f, 0.92f * fa);
+        if (s_crumb) s_crumb->SetPos(cx, ITEM_SEL_Y - ITEM_BOX_FOCUS / 2 - 12.0f, 0.0f), s_crumb->SetColor(1.0f, 1.0f, 1.0f, fa);
+    }
 }
 
 /* ---------- PS3-style background: the selected game's pic0 ---------- */
@@ -5735,9 +5740,7 @@ static void open_page(void) {
     xs_log("focus glow %s", s_glow ? "found" : "missing (old rco?)");
     s_dim_plane = s_page->FindChild("xmb_dim");
     s_crumb = (ui::Text *)s_page->FindChild("xmb_crumb");
-    s_chevron = (ui::Text *)s_page->FindChild("xmb_chevron");
     s_crumb_icon = s_page->FindChild("xmb_crumb_icon");
-    if (s_chevron) s_chevron->SetString(paf::wstring(L"<"));
     /* the folder rows share the crumb plane's RCO texture: no pool bytes */
     if (s_crumb_icon && !s_folder_tex) {
         s_folder_tex = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof *s_folder_tex);
@@ -5745,7 +5748,6 @@ static void open_page(void) {
     }
     if (s_crumb_icon) s_crumb_icon->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     if (s_crumb) s_crumb->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
-    if (s_chevron) s_chevron->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     /* paf: origin at the screen centre, y up. Text right-aligned, ending at
      * screen x 944; the band spans screen y 38..66 */
     s_clock = (ui::Text *)s_page->FindChild("xmb_clock");
