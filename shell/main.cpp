@@ -1547,6 +1547,7 @@ static uint64_t s_launch_fade_t;
 #define RETURN_FADE_US 200000
 static uint64_t s_return_fade_t; /* #20: the fade-in back home */
 static int s_intro_done; /* the coldboot intro has run: later shows fade in */
+static int s_intro_fading; /* the intro has begun: before it the XMB is invisible, so no input */
 static void launch_fade_out(void) {
     if (s_page) s_launch_fade_t = now_us();
 }
@@ -4179,9 +4180,10 @@ static void frame(void *arg) {
             if (!first_vis) first_vis = n;
             /* #18, PS3: the wave first, then the XMB fades in over it. The
              * fade ran out before SceShell's wave was up (video 1:29-1:34);
-             * it waits for the wave now (at most 5 s) */
-            if (!intro_t && (scePafGraphicsCurrentWave < 0x20 || n - first_vis >= 5000000)) {
-                intro_t = n;
+             * it waits for the wave now (at most 10 s: 5 ran out ~1 s before
+             * the wave on the p25 log) */
+            if (!intro_t && (scePafGraphicsCurrentWave < 0x20 || n - first_vis >= 10000000)) {
+                intro_t = n, s_intro_fading = 1;
                 xs_log("coldboot intro: wave %u up after %d ms, fading in", scePafGraphicsCurrentWave, (int)((n - first_vis) / 1000));
             }
             if (intro_t) {
@@ -4264,7 +4266,7 @@ static void frame(void *arg) {
                                      SCE_CTRL_CIRCLE | SCE_CTRL_CROSS | SCE_CTRL_SQUARE));
             if (armed) xs_log("input armed after %d frames", vis_frames);
         }
-        if (armed) handle_input();
+        if (armed && s_intro_fading) handle_input(); /* nothing pressed on an XMB not yet seen */
     }
     idle_tick(vis && armed && !s_launch_frames);
     /* While the XMB has the buttons, SceShell's status bar is off for
