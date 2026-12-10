@@ -1,4 +1,6 @@
-# psp2xmb
+<h1 align="center">
+  <img src="docs/logo.png" width="80%" alt="psp2xmb">
+</h1>
 
 **The PS3 XrossMediaBar, living inside your PS Vita's home screen.**
 
