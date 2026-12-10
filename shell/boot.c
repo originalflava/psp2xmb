@@ -40,7 +40,37 @@ static tai_hook_ref_t s_pv_ref[PV_N];
 static SceUID s_pv_hook[PV_N] = {-1, -1, -1, -1, -1, -1, -1};
 static int s_pv_logged;
 #define PV_LOG(...) do { if (s_pv_logged < 40) s_pv_logged++, xs_log(__VA_ARGS__); } while (0)
+/* ScePvfFontStyleInfo (psp2/pvf.h, 0xD8 bytes), local: no new include */
+typedef struct {
+    float weight;
+    uint16_t familyCode, style, subStyle, languageCode, regionCode, countryCode;
+    char fontName[64], styleName[64], fileName[64];
+    uint32_t extraAttributes, expireDate;
+} PvfStyle;
+/* step 2: SceShell's Latin system font (scePvfOpen by index, language 2)
+ * opens the PS3's SCE-PS3-RD-R-LATIN.TTF from the memory card instead, when
+ * the user put it there; any failure opens Sony's own as before */
+#define PS3_LATIN_FONT "ur0:data/xmbshell/font/SCE-PS3-RD-R-LATIN.TTF"
 static int pv_open(int lib, int index, unsigned mode, int *err) {
+    static int (*info_fn)(int, PvfStyle *, int);
+    static int (*file_fn)(int, const char *, unsigned, int *);
+    if (!info_fn) taiGetModuleExportFunc("SceLibPvf", PVF_LIB, 0xF3E1E8BD, (uintptr_t *)&info_fn);
+    if (!file_fn) taiGetModuleExportFunc("SceLibPvf", PVF_LIB, 0xD535520F, (uintptr_t *)&file_fn);
+    PvfStyle st = {0};
+    int ir = info_fn ? info_fn(lib, &st, index) : -1;
+    st.fontName[63] = st.fileName[63] = 0;
+    PV_LOG("font: index %d is \"%s\" file \"%s\" language %u (info %08X)", index, st.fontName, st.fileName, st.languageCode, ir);
+    SceUID fd = ir >= 0 && st.languageCode == 2 && file_fn ? sceIoOpen(PS3_LATIN_FONT, SCE_O_RDONLY, 0) : -1;
+    if (fd >= 0) {
+        sceIoClose(fd);
+        int e = 0;
+        int f = file_fn(lib, PS3_LATIN_FONT, 0 /* file-based stream: read as needed */, &e);
+        PV_LOG("font: index %d (Latin) -> PS3 Latin font %08X err %08X%s", index, f, e, f && !e ? "" : ", Sony's kept");
+        if (f && !e) {
+            if (err) *err = 0;
+            return f;
+        }
+    }
     int r = TAI_CONTINUE(int, s_pv_ref[PV_OPEN], lib, index, mode, err);
     PV_LOG("font: scePvfOpen lib %08X index %d mode %u -> %08X err %08X", lib, index, mode, r, err ? *err : 0);
     return r;

@@ -2,11 +2,11 @@
 
 Use: find the symbol here, then read ~40 lines around file:line. Never read whole .cpp files.
 
-## shell/boot.c (174 lines)
-- **functions**: pv_open:43, pv_file:48, pv_file_sub:53, pv_mem:58, pv_mem_sub:63, pv_def_ltn:68, pv_def_jpn:73, font_probe_hooks:78, id_hash:87, page_close_patched:91, page_open_patched:102, av_register_patched:117, module_start:132, module_stop:165
+## shell/boot.c (204 lines)
+- **functions**: pv_open:54, pv_file:78, pv_file_sub:83, pv_mem:88, pv_mem_sub:93, pv_def_ltn:98, pv_def_jpn:103, font_probe_hooks:108, id_hash:117, page_close_patched:121, page_open_patched:132, av_register_patched:147, module_start:162, module_stop:195
 - **globals**: s_av_hook:32, s_pv_ref:39, s_pv_hook:40, s_pv_logged:41
-- **defines**: RCO_PATH "ur0:data/xmbshell/xmbshell.rc:15, GUARD_PATH "ux0:data/xmbshell.boot":16, CRASH_PATH "ux0:data/xmbshell.crash.txt":17, HASH_HOME_PAGE 0x5E9535B3u:18, HASH_STATUS_BAR 0xFFD7E3F0u:19, PVF_LIB 0x68D59260:37, PV_LOG (...) do { if (s_pv_logged < 4:42
-- **log tags**: font:82, hook:120, previous:142, RCO:147
+- **defines**: RCO_PATH "ur0:data/xmbshell/xmbshell.rc:15, GUARD_PATH "ux0:data/xmbshell.boot":16, CRASH_PATH "ux0:data/xmbshell.crash.txt":17, HASH_HOME_PAGE 0x5E9535B3u:18, HASH_STATUS_BAR 0xFFD7E3F0u:19, PVF_LIB 0x68D59260:37, PV_LOG (...) do { if (s_pv_logged < 4:42, PS3_LATIN_FONT "ur0:data/xmbshell/font/SCE-PS:53
+- **log tags**: font:112, hook:150, previous:172, RCO:177
 
 ## shell/libc_shim.c (12 lines)
 - **functions**: memcpy:6, memmove:7, memset:8, memcmp:9, strlen:10, strcmp:11, strncmp:12
@@ -74,7 +74,7 @@ Use: find the symbol here, then read ~40 lines around file:line. Never read whol
 - state/vita_verified_facts.md (42): Vita verified facts (3.65 Enso, SceShell `*main`)
 - bugs/INDEX.md (23): Bug index (status checked against code 2026-12-09; ids from xmbshell-review.md)
 - queues/feedback.md (1): Feedback inbox (append only during builds; drain at session end)
-- CAPSULE.md (123): CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
+- CAPSULE.md (126): CAPSULE (handoff for Claude; overwrite each session, <= 35 lines)
 - CLAUDE.md (51): xmbshell: PS3-style XMB inside SceShell (PS Vita 3.65 Enso, taiHEN `*main` plugin)
 - MAP.md (23): MAP: status at a glance (updated each session)
 - NOW.md (12): NOW (for you; overwritten each session)
