@@ -3789,11 +3789,18 @@ static void frame(void *arg) {
     static int frames, boot_done;
     if (s_bubbles_hidden && !boot_done && ++frames >= 8) { /* was 30 frames */
         boot_done = 1;
+        uint64_t t0 = now_us();
         load_settings();
         read_button_assign();
+        uint64_t t1 = now_us();
         scan_apps();
+        uint64_t t2 = now_us();
         load_state();
         start_cache_thread();
+        /* SceShell's own boot spinner ran 47 s on the video (roms on, 160 listed):
+         * how long our part on its main thread takes */
+        xs_log("boot: settings %d ms, app+rom scan %d ms, state %d ms (%d roms)", (int)((t1 - t0) / 1000),
+               (int)((t2 - t1) / 1000), (int)((now_us() - t2) / 1000), s_rom_n);
     }
     if (boot_done && s_page && !s_theme_loaded) {
         s_theme_loaded = 1;
