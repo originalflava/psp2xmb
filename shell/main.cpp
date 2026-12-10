@@ -240,10 +240,10 @@ static const char *cat_name(int c) { return c >= 0 && c < NCAT_FIXED ? k_cat_nam
 #define STEP_X (203.0f * 0.5f)         /* CAT_SPACING */
 /* label ~15 px under the active icon's edge: the PS3's icon art has more
  * padding than ours, so its 342 sat on top of our icon */
-#define CAT_LABEL_Y (BAR_Y_ACTIVE - 38.0f - 12.0f) /* between the category icon and the selected item's icon */
-#define CAT_ICON_PX 96.0f              /* our category plane */
-#define CAT_SCALE_ACTIVE (76.0f / CAT_ICON_PX)   /* user spec 72-80 px at 544p */
-#define CAT_SCALE_INACTIVE (53.0f / CAT_ICON_PX) /* user spec 50-56 px */
+#define CAT_LABEL_Y (BAR_Y_ACTIVE - 48.0f - 12.0f) /* between the category icon and the selected item's icon */
+#define CAT_ICON_PX 96.0f              /* our category plane; the built-in PS3 icons are 96 px: 1:1 when selected */
+#define CAT_SCALE_ACTIVE (96.0f / CAT_ICON_PX)   /* p31 user: 76 too small, "see less on the screen" */
+#define CAT_SCALE_INACTIVE (66.0f / CAT_ICON_PX) /* was 53 */
 #define CAT_ANIM_MS 250
 #define ITEM_ANIM_MS 200
 
@@ -413,7 +413,8 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 static int s_cfg_group = -1; /* XMB Settings group open in place, -1: the top level */
 static int cfg_top_rows(short *out);
 static int cfg_group_rows(int g, short *out);
-static int s_icon_set; /* XMB Settings > Theme > Icons: 0 theme/, 1 theme/ps3/ (the user's PS3 renders) */
+static int s_icon_restart; /* back to PS3 from the theme folder: shown after a restart */
+static int s_icon_set; /* XMB Settings > Theme > Icons: 0 the built-in PS3 icons (rco), 1 the theme folder's files */
 static void load_theme_icons(void);
 static int s_sub_off; /* user: no "Last played / Version" line under the selected item */
 #define CFG_ROWS 21 /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
@@ -2611,7 +2612,7 @@ static void save_settings_now(void) {
     }
     if (s_wave_off) n += sceClibSnprintf(b + n, sizeof b - n, "waveoff 1\n");
     if (s_sub_off) n += sceClibSnprintf(b + n, sizeof b - n, "subline 0\n");
-    if (s_icon_set) n += sceClibSnprintf(b + n, sizeof b - n, "icons ps3\n");
+    if (s_icon_set) n += sceClibSnprintf(b + n, sizeof b - n, "icons theme\n");
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\nidle %d\n", s_sort_az, s_vol_level, s_bat_on, s_idle_opt);
     n += sceClibSnprintf(b + n, sizeof b - n, "roms %d\n", s_roms_on);
@@ -2647,7 +2648,7 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "roms ", 5) == 0) s_roms_on = l[5] == '1';
         if (sceClibStrncmp(l, "waveoff 1", 9) == 0) s_wave_off = 1, wave_set_ribbon_off(1);
         if (sceClibStrncmp(l, "subline 0", 9) == 0) s_sub_off = 1;
-        if (sceClibStrncmp(l, "icons ps3", 9) == 0) s_icon_set = 1;
+        if (sceClibStrncmp(l, "icons theme", 11) == 0) s_icon_set = 1;
         if (sceClibStrncmp(l, "wavec ", 6) == 0 && l[6] >= '0' && l[6] <= '2' && l[7] == ' ' && wavec()) {
             uint8_t v[WC];
             int ok = 1, nv = 9;
@@ -2894,7 +2895,7 @@ static void cfg_line(int r, wchar_t *line) {
         w_cat_ascii(line, 64, s_roms_on ? "Shown" : "Hidden");
     } else if (r == 20) {
         w_copy(line, 64, L"Icons:  ");
-        w_cat_ascii(line, 64, s_icon_set ? "PS3" : "Theme folder");
+        w_cat_ascii(line, 64, s_icon_set ? "Theme folder" : s_icon_restart ? "PS3 (after a restart)" : "PS3");
     } else if (r == 19) {
         w_copy(line, 64, L"Game info line:  ");
         w_cat_ascii(line, 64, s_sub_off ? "Hidden" : "Shown");
@@ -3344,7 +3345,7 @@ static void reset_all_settings(void) {
     int roms = s_roms_on;
     s_start_cat = -1, s_sort_az = 0, s_vol_level = 2, s_bat_on = 1, s_idle_opt = 1, s_roms_on = 0, s_sfx_on = 1;
     s_sub_off = 0, s_wave_off = 0, s_wave_preset = 1;
-    if (s_icon_set) s_icon_set = 0, load_theme_icons();
+    if (s_icon_set) s_icon_set = 0, s_icon_restart = 1;
     wave_set_ribbon_off(0);
     if (s_wavec)
         for (int k = 0; k < 3; k++) {
@@ -3445,10 +3446,11 @@ static void cfg_activate(int r) {
         ucat_panel_open(0);
     } else if (r == 17) {
         select_pick_open();
-    } else if (r == 20) { /* the other icon set, at once (missing files keep the current icon) */
+    } else if (r == 20) { /* the theme folder at once; the rco's PS3 icons come back with a restart */
         s_icon_set = !s_icon_set;
         save_settings();
-        load_theme_icons();
+        if (s_icon_set) load_theme_icons(), s_icon_restart = 0;
+        else s_icon_restart = 1;
     } else if (r == 19) {
         s_sub_off = !s_sub_off;
         save_settings();
@@ -5133,10 +5135,10 @@ static graph::SurfacePool *surface_pool(void) {
 static int find_theme_file(const char *name, char *path, int size) {
     static const char *const dirs[2] = {THEME_DIR_UR0, THEME_DIR};
     static const char *const exts[2] = {".32bit.png", ".png"};
-    const char *set = s_icon_set ? "ps3/" : "";
+    if (!s_icon_set) return 0; /* PS3: the rco's own icons */
     for (int d = 0; d < 2; d++)
         for (int e = 0; e < 2; e++) {
-            sceClibSnprintf(path, size, "%s%s%s%s", dirs[d], set, name, exts[e]);
+            sceClibSnprintf(path, size, "%s%s%s", dirs[d], name, exts[e]);
             SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
             if (fd >= 0) {
                 sceIoClose(fd);
@@ -5359,7 +5361,7 @@ static void load_theme_icons(void) {
         loaded++;
         xs_log("theme %s: decoded, SetTexture %d", path, r);
     }
-    xs_log("theme icons loaded: %d/%d (%s)", loaded, NCAT_FIXED, s_icon_set ? "theme/ps3" : "theme");
+    xs_log("theme icons: %s, %d/%d from the theme folder", s_icon_set ? "theme folder" : "PS3 (built in)", loaded, NCAT_FIXED);
 }
 
 static void open_page(void) {
@@ -5484,7 +5486,7 @@ static void plugin_start_cb(Plugin *plugin) {
 /* 3 MB froze SceShell (no room next to its own graphics); 1 MB with
  * small images: theme ~100 KB, 64x64 icons 16 KB each, 240x136 background
  * 130 KB. */
-#define XS_SURFACE_POOL (512 * 1024) /* 1.5 MB left Adrenaline too little to start */
+#define XS_SURFACE_POOL (704 * 1024) /* p31: +192 KB for the 96 px PS3 category icons (8 x +20 KB) */ /* 1.5 MB left Adrenaline too little to start */
 
 /* Plugin::InitParam2's members are private in the headers; same layout */
 struct InitParam2Raw {
