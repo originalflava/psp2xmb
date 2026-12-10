@@ -11,6 +11,9 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 - Look: title glow REMOVED (user: bloom bar = ugly rectangle; shadow copy invisible).
   Don't retry a title glow without asking. Alphas: cats 50%/.92,
   rows 55% even then fade, icons x0.92. Needs new RCO.
+- p20: ROM ids R<FNV8> (stable); rom_folders() in load_state files unfiled ROMs into
+  console folders (cat 7), removes empty ones when off. Core = first existing .self of
+  candidates; URI flags 0xFFFFF, path ux0:/roms/..; suspended RETROVITA destroyed first.
 - p19: strip children = content (scroll_view_parent) + 2 arrow plane_buttons (x +-450);
   X now presses the biggest visible button in the content (untested). Delete: promoter
   load/init OK, DeletePkg 0x80103A07 -> state/result polled. ROMs toggle (row 15, `roms`),
