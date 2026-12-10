@@ -198,6 +198,7 @@ struct Tint {
     const char *key, *name;
     float zen[3], hor[3]; /* sky and fog */
     float body[3], edge[3], light[3]; /* ribbon */
+    float shine, glow, height, speed; /* Custom 1-3 only; others 1, 0, 1, 1 */
 };
 #define NMONTH 12
 static const float k_month[NMONTH][3] = { /* lines.qrc rgb-MM.dds, mid row */
@@ -243,7 +244,7 @@ static void black_tint(Tint *t) {
 extern "C" void wave_set_clock(int month, int day, int hour, int minute) { (void)month, (void)day, (void)hour, (void)minute; }
 /* a custom slot: the user's sky (zenith), horizon (fog) and ribbon */
 static void custom_tint(Tint *t, int slot) {
-    const uint8_t *v = s_custom ? s_custom + slot * 9 : k_custom_default[slot];
+    const uint8_t *v = s_custom ? s_custom + slot * 13 : k_custom_default[slot];
     for (int i = 0; i < 3; i++) {
         float sky = v[i] / 255.0f, hor = v[3 + i] / 255.0f, rib = v[6 + i] / 255.0f;
         t->zen[i] = sky;
@@ -252,8 +253,12 @@ static void custom_tint(Tint *t, int slot) {
         t->edge[i] = rib * 0.85f;
         t->light[i] = rib * 0.70f;
     }
+    if (s_custom) { /* bytes 9-12: shine, glow, height, speed; 128 = the PS3 Black shape */
+        t->shine = v[9] / 128.0f, t->glow = v[10] / 255.0f, t->height = v[11] / 128.0f, t->speed = v[12] / 128.0f;
+    }
 }
 static void preset_tint(int p, Tint *t) {
+    t->shine = 1.0f, t->glow = 0.0f, t->height = 1.0f, t->speed = 1.0f;
     if (p == P_BLACK) black_tint(t);
     else if (p >= P_CUSTOM0) custom_tint(t, p - P_CUSTOM0);
     else if (p >= P_MONTH0) month_tint(t, k_month[p - P_MONTH0], 0.0f);
@@ -282,6 +287,13 @@ static void fill_tint(WaveParam *w, const Tint *t, int p_black) {
      * field reaches. Off: the ribbon shows only our colours (user, test) */
     w->Material.refraction_amount = 0.0f;
     w->Material.second_reflection = 0.0f;
+    /* Custom 1-3 extras (user): shine = specular, glow = the sky's sun towards
+     * white, height = the ribbon's distortion, speed = the FFT time step */
+    w->Material.specular_coeff *= t->shine;
+    if (t->glow > 0.0f)
+        for (int i = 0; i < 3; i++) (&w->Sky.sun_color.r)[i] = t->zen[i] + (1.0f - t->zen[i]) * t->glow;
+    w->Inst.distortion_scale *= t->height;
+    w->FFT.time_step *= t->speed;
 }
 
 extern "C" int wave_preset_count(void) { return NPRESETS; }
@@ -292,7 +304,7 @@ extern "C" const char *wave_preset_key(int i) {
 }
 extern "C" const char *wave_preset_name(int i) {
     static const char *const n[P_MONTH0] = {"Original (after restart)", "PS3 Black"};
-    static const char *const nc[NCUSTOM] = {"Custom 1  (X: edit)", "Custom 2  (X: edit)", "Custom 3  (X: edit)"};
+    static const char *const nc[NCUSTOM] = {"Custom 1", "Custom 2", "Custom 3"};
     return i >= 0 && i < P_MONTH0 ? n[i] : i >= P_CUSTOM0 && i < NPRESETS ? nc[i - P_CUSTOM0] : i >= P_MONTH0 && i < P_CUSTOM0 ? k_month_name[i - P_MONTH0] : "";
 }
 extern "C" int wave_preset_stock(int i) { return i < 0 || i >= NPRESETS || i == P_STOCK; }

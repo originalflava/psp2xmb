@@ -409,7 +409,7 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 #define ENTRY_FOLDER(id) (MAX_APPS + (id))
 /* Step 7: XMB Settings opens in place like a folder; its rows are entries */
 #define ENTRY_CFG(r) (MAX_APPS + 64 + (r))
-#define CFG_ROWS 18 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button */
+#define CFG_ROWS 19 /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off */
 #define ROM_CONSOLES 12 /* k_cores */
 /* with ROMs shown, one "<console> emulator" row per console follows */
 static int cfg_rows(void);
@@ -2166,7 +2166,7 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
 /* ---------- the side panel: Options (Triangle) and XMB Settings ----------
  * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
-enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT };
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT, OPT_WAVE_RGB };
 /* OPT_MENU rows depend on what Triangle was pressed on */
 enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
@@ -2234,14 +2234,22 @@ extern "C" void wave_custom_set(const uint8_t *rgb27);
 extern "C" const uint8_t *wave_custom_default(int slot);
 extern "C" int wave_preset_custom(int i); /* its slot 0-2, or -1 */
 /* Custom 1-3 colours: 3 x (sky, horizon, ribbon) RGB, paf heap, made when
- * first edited or loaded; settings.txt "wavec <slot> <18 hex>" */
+ * first edited or loaded; settings.txt "wavec <slot> <26 hex>" (18: old,
+ * colours only). A slot: sky, horizon, ribbon RGB, then shine, glow,
+ * height, speed (128 = the PS3 Black shape; glow 0 = none) */
+#define WC 13
 static uint8_t *s_wavec;
+static int s_wpart; /* OPT_WAVE_RGB: 0 sky, 1 horizon, 2 ribbon */
+static int s_wave_off; /* user: the wave not drawn (XMB Settings > Wave) */
 static int s_wave_applied = -1; /* slots our preset is on, < 0: none */
 static int s_wedit = -1, s_wedit_dirty; /* slot in the editor; a value moved, not applied yet */
 static uint64_t s_wedit_t;
 static uint8_t *wavec(void) {
-    if (!s_wavec && (s_wavec = (uint8_t *)sce_paf_malloc(27)) != NULL) {
-        for (int k = 0; k < 3; k++) sceClibMemcpy(s_wavec + k * 9, wave_custom_default(k), 9);
+    if (!s_wavec && (s_wavec = (uint8_t *)sce_paf_malloc(3 * WC)) != NULL) {
+        for (int k = 0; k < 3; k++) {
+            sceClibMemcpy(s_wavec + k * WC, wave_custom_default(k), 9);
+            s_wavec[k * WC + 9] = 128, s_wavec[k * WC + 10] = 0, s_wavec[k * WC + 11] = 128, s_wavec[k * WC + 12] = 128;
+        }
         wave_custom_set(s_wavec);
     }
     return s_wavec;
@@ -2266,9 +2274,10 @@ static void save_settings_now(void) {
     n += sceClibSnprintf(b + n, sizeof b - n, "wave %s\n", wave_preset_key(s_wave_preset));
     for (int k = 0; k < 3 && s_wavec; k++) {
         n += sceClibSnprintf(b + n, sizeof b - n, "wavec %d ", k);
-        for (int j = 0; j < 9; j++) n += sceClibSnprintf(b + n, sizeof b - n, "%02x", s_wavec[k * 9 + j]);
+        for (int j = 0; j < WC; j++) n += sceClibSnprintf(b + n, sizeof b - n, "%02x", s_wavec[k * WC + j]);
         b[n++] = 10;
     }
+    if (s_wave_off) n += sceClibSnprintf(b + n, sizeof b - n, "waveoff 1\n");
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\nidle %d\n", s_sort_az, s_vol_level, s_bat_on, s_idle_opt);
     n += sceClibSnprintf(b + n, sizeof b - n, "roms %d\n", s_roms_on);
@@ -2302,10 +2311,11 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "battery ", 8) == 0) s_bat_on = l[8] != '0';
         if (sceClibStrncmp(l, "idle ", 5) == 0 && l[5] >= '0' && l[5] <= '4') s_idle_opt = l[5] - '0';
         if (sceClibStrncmp(l, "roms ", 5) == 0) s_roms_on = l[5] == '1';
+        if (sceClibStrncmp(l, "waveoff 1", 9) == 0) s_wave_off = 1;
         if (sceClibStrncmp(l, "wavec ", 6) == 0 && l[6] >= '0' && l[6] <= '2' && l[7] == ' ' && wavec()) {
-            uint8_t v[9];
-            int ok = 1;
-            for (int j = 0; j < 9 && ok; j++) {
+            uint8_t v[WC];
+            int ok = 1, nv = 9;
+            for (int j = 0; j < WC && ok; j++) {
                 int x = 0;
                 for (int h = 0; h < 2; h++) {
                     char c = l[8 + j * 2 + h];
@@ -2313,9 +2323,10 @@ static void load_settings(void) {
                     if (d < 0) ok = 0;
                     x = x * 16 + d;
                 }
-                v[j] = (uint8_t)x;
+                if (!ok && j == 9) ok = 1, j = WC; /* old line: colours only */
+                else v[j] = (uint8_t)x, nv = j + 1;
             }
-            if (ok) sceClibMemcpy(s_wavec + (l[6] - '0') * 9, v, 9);
+            if (ok) sceClibMemcpy(s_wavec + (l[6] - '0') * WC, v, nv);
         }
         if (sceClibStrncmp(l, "select ", 7) == 0 && (s_select_act || (s_select_act = (char *)sce_paf_malloc(12)) != NULL)) {
             int k = 0;
@@ -2425,7 +2436,8 @@ static int opt_count(void) {
     case OPT_UCAT: return ucat_count() + (ucat_count() < UCATS);
     case OPT_UCAT_ITEM: return 3;
     case OPT_SELECT: return s_sel_opts ? s_sel_n + 2 : 0;
-    case OPT_WAVE_EDIT: return 9;
+    case OPT_WAVE_EDIT: return 7;
+    case OPT_WAVE_RGB: return 3;
     case OPT_CFG: return cfg_rows();
     case OPT_HIDDEN: return hidden_count();
     case OPT_WAVE: return wave_preset_count();
@@ -2501,7 +2513,7 @@ static void cfg_line(int r, wchar_t *line) {
         if (s_start_cat < 0) w_cat_ascii(line, 64, "Last used");
         else w_cat_ascii(line, 64, cat_name(s_start_cat));
     } else if (r == 1) {
-        w_copy(line, 64, L"Wave:  ");
+        w_copy(line, 64, L"Wave colour:  ");
         w_cat_ascii(line, 64, wave_preset_name(s_wave_preset));
     } else if (r < 8) {
         int c = k_cfg_cats[r - 2];
@@ -2528,6 +2540,9 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 15) {
         w_copy(line, 64, L"ROMs (ux0:roms):  ");
         w_cat_ascii(line, 64, s_roms_on ? "Shown" : "Hidden");
+    } else if (r == 18) {
+        w_copy(line, 64, L"Wave:  ");
+        w_cat_ascii(line, 64, s_wave_off ? "Off" : "On");
     } else if (r == 17) {
         w_copy(line, 64, L"Select button:  ");
         int app = select_app();
@@ -2638,14 +2653,14 @@ static void opt_line(int r, wchar_t *line) {
         w_cat_ascii(line, 64, c >= 0 ? cat_name(c) : "Create Category");
         break;
     }
-    case OPT_WAVE_EDIT: { /* "Sky  red   [######------]  128" */
-        static const char *const part[3] = {"Sky", "Horizon", "Ribbon"}, *const ch[3] = {"red", "green", "blue"};
-        int v = s_wavec && s_wedit >= 0 ? s_wavec[s_wedit * 9 + r] : 0;
-        char b[64], bar[13];
-        for (int q = 0; q < 12; q++) bar[q] = q < (v * 12 + 127) / 255 ? '#' : '-';
-        bar[12] = 0;
-        sceClibSnprintf(b, sizeof b, "%s %s  [%s] %d", part[r / 3], ch[r % 3], bar, v);
-        w_copy(line, 64, L""), w_cat_ascii(line, 64, b);
+    case OPT_WAVE_EDIT: { /* PS3: plain names; a colour swatch or a slider bar beside them (slider_draw) */
+        static const wchar_t *const n[7] = {L"Sky", L"Horizon", L"Ribbon", L"Shine", L"Glow", L"Wave Height", L"Wave Speed"};
+        w_copy(line, 64, n[r < 7 ? r : 0]);
+        break;
+    }
+    case OPT_WAVE_RGB: {
+        static const wchar_t *const n[3] = {L"Red", L"Green", L"Blue"};
+        w_copy(line, 64, n[r < 3 ? r : 0]);
         break;
     }
     case OPT_SELECT:
@@ -2726,11 +2741,13 @@ static void opt_draw(void) {
             s_opt_title->SetString(paf::wstring(L"Select button"));
         } else if (s_opt_mode == OPT_WAVE_EDIT) {
             wchar_t t[48];
-            w_copy(t, 48, L"Custom ");
-            char d[16];
-            sceClibSnprintf(d, sizeof d, "%d   < > change", s_wedit + 1);
-            w_cat_ascii(t, 48, d);
+            char d[8];
+            sceClibSnprintf(d, sizeof d, "%d", s_wedit + 1);
+            w_copy(t, 48, L"Custom "), w_cat_ascii(t, 48, d);
             s_opt_title->SetString(paf::wstring(t));
+        } else if (s_opt_mode == OPT_WAVE_RGB) {
+            static const wchar_t *const n[3] = {L"Sky", L"Horizon", L"Ribbon"};
+            s_opt_title->SetString(paf::wstring(n[s_wpart]));
         } else if (s_opt_mode == OPT_UCAT || s_opt_mode == OPT_UCAT_ITEM) {
             wchar_t t[48];
             w_copy(t, 48, L"");
@@ -2763,7 +2780,7 @@ static void opt_draw(void) {
         if (s_opt_mode == OPT_HIDDEN && n == 0) w_copy(line, 64, L"(none)");
         t->SetString(paf::wstring(line));
         int sel = s_opt_mode != OPT_INFO && r == s_opt_sel;
-        float rx = 480.0f - 190.0f + (s_opt_mode == OPT_WAVE ? 44.0f : 0.0f), ry = 140.0f - k * 40.0f;
+        float rx = 480.0f - 190.0f + (s_opt_mode == OPT_WAVE || s_opt_mode == OPT_WAVE_EDIT ? 44.0f : 0.0f), ry = 140.0f - k * 40.0f;
         t->SetPos(rx, ry, 0.0f); /* fixed X: no shift on focus */
         t->SetColor(1.0f, 1.0f, 1.0f, s_opt_mode == OPT_INFO ? (r == 0 ? 1.0f : 0.8f) : sel ? 1.0f : 0.65f);
         if (sel) glow_y = ry, glow_x = rx;
@@ -2778,7 +2795,61 @@ static void opt_draw(void) {
 
 /* XMB Settings > Wave: PS3 'Colour' swatches, stacked by the rows */
 static ui::Widget *s_swatch[8], *s_swatch_sel;
+/* Custom wave editor: PS3 slider bars, one per slider row on screen */
+#define SLIDERS 4
+#define SL_L (480.0f - 180.0f) /* track's left end, 140 wide, right of the names */
+#define SL_W 140.0f
+static ui::Widget *s_sl_track[SLIDERS], *s_sl_fill[SLIDERS], *s_sl_knob[SLIDERS];
+static uint8_t *wedit_val(int r) { /* the value a row edits, or NULL (a colour row) */
+    if (!s_wavec || s_wedit < 0) return NULL;
+    if (s_opt_mode == OPT_WAVE_RGB && r >= 0 && r < 3) return &s_wavec[s_wedit * WC + s_wpart * 3 + r];
+    if (s_opt_mode == OPT_WAVE_EDIT && r >= 3 && r < 7) return &s_wavec[s_wedit * WC + 9 + (r - 3)];
+    return NULL;
+}
+static void slider_draw(void) {
+    int used = 0;
+    for (int k = 0; k < OPT_ROWS && used < SLIDERS && s_opt_open; k++) {
+        int r = s_opt_top + k;
+        uint8_t *v = r < opt_count() ? wedit_val(r) : NULL;
+        if (!v || !s_sl_track[used] || !s_sl_fill[used] || !s_sl_knob[used]) continue;
+        float f = *v / 255.0f, y = 140.0f - k * 40.0f, a = r == s_opt_sel ? 1.0f : 0.6f;
+        float c[3] = {1.0f, 1.0f, 1.0f};
+        if (s_opt_mode == OPT_WAVE_RGB) /* the channel's own colour, softened */
+            for (int i = 0; i < 3; i++) c[i] = i == r ? 1.0f : 0.35f;
+        s_sl_track[used]->SetPos(SL_L + SL_W * 0.5f, y, 0.0f);
+        s_sl_track[used]->SetColor(1.0f, 1.0f, 1.0f, 0.22f * a);
+        s_sl_fill[used]->SetScale(f > 0.004f ? f : 0.004f, 1.0f, 1.0f);
+        s_sl_fill[used]->SetPos(SL_L + SL_W * f * 0.5f, y, 0.0f);
+        s_sl_fill[used]->SetColor(c[0], c[1], c[2], 0.9f * a);
+        s_sl_knob[used]->SetPos(SL_L + SL_W * f, y, 0.0f);
+        s_sl_knob[used]->SetColor(1.0f, 1.0f, 1.0f, a);
+        used++;
+    }
+    for (; used < SLIDERS; used++) {
+        if (s_sl_track[used]) s_sl_track[used]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+        if (s_sl_fill[used]) s_sl_fill[used]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+        if (s_sl_knob[used]) s_sl_knob[used]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+    }
+}
 static void swatch_draw(void) {
+    slider_draw();
+    if (s_opt_open && s_opt_mode == OPT_WAVE_EDIT && s_wavec && s_wedit >= 0) { /* Sky, Horizon, Ribbon: their colours */
+        for (int k = 0; k < 8; k++) {
+            if (!s_swatch[k]) continue;
+            int r = s_opt_top + k;
+            if (r >= 3) {
+                s_swatch[k]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+                continue;
+            }
+            const uint8_t *v = &s_wavec[s_wedit * WC + r * 3];
+            float y = 140.0f - k * 40.0f;
+            s_swatch[k]->SetPos(480.0f - 345.0f, y, 0.0f);
+            s_swatch[k]->SetColor(v[0] / 255.0f, v[1] / 255.0f, v[2] / 255.0f, 1.0f);
+            if (s_swatch_sel && r == s_opt_sel) s_swatch_sel->SetPos(480.0f - 345.0f, y, 0.0f);
+        }
+        if (s_swatch_sel) s_swatch_sel->SetColor(1.0f, 1.0f, 1.0f, s_opt_sel < 3 ? 1.0f : 0.0f);
+        return;
+    }
     int on = s_opt_open && s_opt_mode == OPT_WAVE;
     for (int k = 0; k < 8; k++) {
         if (!s_swatch[k]) continue;
@@ -2872,6 +2943,22 @@ static void emu_pick_open(int c) {
 
 /* moving in the Colour panel previews the colorway (not Original: Sony's
  * values come back only with a restart) */
+/* XMB Settings > Wave: Off (user, fps test): SceShell's current wave is held
+ * at "none" (0x20, as a live refresh sets it for a moment), so paf draws no
+ * wave; On shows the one SceShell had (29 on 3.65) again */
+extern "C" int scePafGraphicsUpdateCurrentWave(unsigned index, float update_interval);
+static unsigned s_wave_idx = 29;
+static void wave_onoff(void) {
+    if (!s_wave_off && scePafGraphicsCurrentWave >= 0x20) scePafGraphicsUpdateCurrentWave(s_wave_idx, 0.4f);
+    xs_log("wave: %s (wave %u)", s_wave_off ? "off" : "on", s_wave_idx);
+}
+static void wave_onoff_frame(void) {
+    static int logged;
+    if (!s_wave_off || scePafGraphicsCurrentWave >= 0x20) return;
+    s_wave_idx = scePafGraphicsCurrentWave;
+    scePafGraphicsCurrentWave = 0x20;
+    if (!logged++) xs_log("wave: off, SceShell's wave %u held down", s_wave_idx);
+}
 static void wave_preview(void) {
     if (s_opt_mode == OPT_WAVE && !wave_preset_stock(s_opt_sel)) wave_apply(s_opt_sel, 0.4f);
 }
@@ -2932,6 +3019,10 @@ static void cfg_activate(int r) {
         ucat_panel_open(0);
     } else if (r == 17) {
         select_pick_open();
+    } else if (r == 18) {
+        s_wave_off = !s_wave_off;
+        save_settings();
+        wave_onoff();
     } else {
         s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
         opt_set_mode(OPT_HIDDEN);
@@ -3304,6 +3395,13 @@ static void opt_apply(void) {
         opt_close();
         return;
     case OPT_WAVE_EDIT:
+        if (r < 3) {
+            s_wpart = r;
+            opt_set_mode(OPT_WAVE_RGB);
+            xs_log("wave: custom %d %s colour (slider bars)", s_wedit + 1, r == 0 ? "sky" : r == 1 ? "horizon" : "ribbon");
+        }
+        return;
+    case OPT_WAVE_RGB:
         opt_back();
         return;
     case OPT_HIDDEN: {
@@ -3334,6 +3432,11 @@ static void opt_back(void) {
         opt_close();
     } else if (s_opt_mode == OPT_UCAT_ITEM) {
         ucat_panel_open(s_ucat_cur);
+    } else if (s_opt_mode == OPT_WAVE_RGB) { /* back to Custom N, on this colour */
+        int p = s_wpart;
+        opt_set_mode(OPT_WAVE_EDIT);
+        s_opt_sel = p;
+        opt_draw();
     } else if (s_opt_mode == OPT_WAVE_EDIT) { /* back to the colour list, on this custom swatch */
         if (s_wedit_dirty) s_wedit_dirty = 0, s_wave_applied = wave_apply(s_wave_preset, 0.0f);
         xs_log("wave: custom %d saved", s_wedit + 1);
@@ -3602,10 +3705,10 @@ static void handle_input(void) {
     if (s_opt_open) {
         if (pressed & s_btn_ok) sfx_play(s_opt_mode == OPT_WAVE ? SFX_OK : SFX_DECIDE), opt_apply();
         else if (pressed & s_btn_back) sfx_play(SFX_CANCEL), opt_back();
-        else if (pressed & SCE_CTRL_TRIANGLE) sfx_play(SFX_CANCEL), s_opt_mode == OPT_WAVE || s_opt_mode == OPT_WAVE_EDIT ? opt_back() : opt_close();
-        else if (s_opt_mode == OPT_WAVE_EDIT && s_wavec && (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER))) {
+        else if (pressed & SCE_CTRL_TRIANGLE) sfx_play(SFX_CANCEL), s_opt_mode == OPT_WAVE || s_opt_mode == OPT_WAVE_EDIT || s_opt_mode == OPT_WAVE_RGB ? opt_back() : opt_close();
+        else if (wedit_val(s_opt_sel) && (pressed & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_LTRIGGER | SCE_CTRL_RTRIGGER))) {
             int d = pressed & SCE_CTRL_LEFT ? -5 : pressed & SCE_CTRL_RIGHT ? 5 : pressed & SCE_CTRL_LTRIGGER ? -32 : 32;
-            uint8_t *v = &s_wavec[s_wedit * 9 + s_opt_sel];
+            uint8_t *v = wedit_val(s_opt_sel);
             int x = *v + d;
             *v = (uint8_t)(x < 0 ? 0 : x > 255 ? 255 : x);
             s_wedit_dirty = 1;
@@ -4172,7 +4275,7 @@ static void wave_boot_apply(float secs) {
 }
 /* Step 0 measurement: layout cost per frame while the XMB is up (no I/O per frame) */
 static unsigned s_lt_count, s_lt_worst, s_lt_over8, s_lt_worst_icons;
-static uint64_t s_lt_sum;
+static uint64_t s_lt_sum, s_lt_t0;
 
 /* Step 1 measurement (read only, allocates nothing): free memory at boot, on
  * every leave/return home (+2 s and +10 s later), and every 10 s on the XMB
@@ -4313,6 +4416,7 @@ static void frame(void *arg) {
             s_wave_applied = wave_apply(s_wave_preset, 0.0f);
         }
     }
+    wave_onoff_frame();
     if (!s_page) return; /* the XMB page failed to open */
     if (!s_home) {
         /* SceShell closed its home page (e.g. after Adrenaline exits) and
@@ -4348,7 +4452,7 @@ static void frame(void *arg) {
              * fade ran out before SceShell's wave was up (video 1:29-1:34);
              * it waits for the wave now (at most 10 s: 5 ran out ~1 s before
              * the wave on the p25 log) */
-            if (!intro_t && (scePafGraphicsCurrentWave < 0x20 || n - first_vis >= 10000000)) {
+            if (!intro_t && (scePafGraphicsCurrentWave < 0x20 || s_wave_off || n - first_vis >= 10000000)) {
                 intro_t = n, s_intro_fading = 1;
                 xs_log("coldboot intro: wave %u up after %d ms, fading in", scePafGraphicsCurrentWave, (int)((n - first_vis) / 1000));
             }
@@ -4392,8 +4496,11 @@ static void frame(void *arg) {
         s_mem_due[0] = now_us() + 2000000, s_mem_due[1] = now_us() + 10000000;
         if (s_lt_count) {
             /* Step 0: cost of layout_bar() + layout_items() while the XMB was up */
-            xs_log("layout: %u frames, avg %u us, worst %u us (%u icon loads in it), %u over 8 ms", s_lt_count,
-                   (unsigned)(s_lt_sum / s_lt_count), s_lt_worst, s_lt_worst_icons, s_lt_over8);
+            uint64_t el = now_us() - s_lt_t0;
+            xs_log("layout: %u frames, avg %u us, worst %u us (%u icon loads in it), %u over 8 ms; %u.%u fps, wave %s", s_lt_count,
+                   (unsigned)(s_lt_sum / s_lt_count), s_lt_worst, s_lt_worst_icons, s_lt_over8,
+                   el ? (unsigned)(s_lt_count * 1000000ull / el) : 0, el ? (unsigned)(s_lt_count * 10000000ull / el % 10) : 0,
+                   s_wave_off ? "off" : "on");
             s_lt_count = s_lt_worst = s_lt_over8 = s_lt_worst_icons = 0;
             s_lt_sum = 0;
         }
@@ -4513,6 +4620,7 @@ static void frame(void *arg) {
     layout_items();
     if (vis) {
         unsigned lt = (unsigned)(now_us() - lt0);
+        if (!s_lt_count) s_lt_t0 = now_us();
         s_lt_count++;
         s_lt_sum += lt;
         if (lt > s_lt_worst) s_lt_worst = lt, s_lt_worst_icons = s_icon_loads - il0;
@@ -4806,6 +4914,16 @@ static void open_page(void) {
         s_swatch[k] = s_page->FindChild(sid);
     }
     s_swatch_sel = s_page->FindChild("xmb_swatch_sel");
+    for (int k = 0; k < SLIDERS; k++) {
+        char sid[24];
+        sceClibSnprintf(sid, sizeof sid, "xmb_slider_track_%d", k);
+        s_sl_track[k] = s_page->FindChild(sid);
+        sceClibSnprintf(sid, sizeof sid, "xmb_slider_fill_%d", k);
+        s_sl_fill[k] = s_page->FindChild(sid);
+        sceClibSnprintf(sid, sizeof sid, "xmb_slider_knob_%d", k);
+        s_sl_knob[k] = s_page->FindChild(sid);
+    }
+    xs_log("wave editor: slider bars %s", s_sl_knob[SLIDERS - 1] ? "found" : "missing (old rco?)");
     s_opt_glow = s_page->FindChild("xmb_opt_glow");
     if (s_opt_glow) s_opt_glow->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     xs_log("row glow %s", s_opt_glow ? "found" : "missing (old rco?)");

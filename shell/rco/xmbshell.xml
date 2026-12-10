@@ -210,6 +210,43 @@
         <plane style="xmb_style_icon" texture="tex_swatch_sel" id="xmb_swatch_sel">
           <layout_hint size="42, 42" />
         </plane>
+        <!-- Custom wave editor: PS3 slider bars (track, fill, knob) -->
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_track_0">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_fill_0">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_0">
+          <layout_hint size="14, 14" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_track_1">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_fill_1">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_1">
+          <layout_hint size="14, 14" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_track_2">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_fill_2">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_2">
+          <layout_hint size="14, 14" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_track_3">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_slider" id="xmb_slider_fill_3">
+          <layout_hint size="140, 4" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_knob" id="xmb_slider_knob_3">
+          <layout_hint size="14, 14" />
+        </plane>
         <text_box style="xmb_style_item" id="xmb_name_box">
           <layout_hint size="400, 44" />
         </text_box>
@@ -256,6 +293,8 @@
     <texture src="texture/opt_panel.png" type="texture/png" id="tex_opt_panel" />
     <texture src="texture/swatch.png" type="texture/png" id="tex_swatch" />
     <texture src="texture/swatch_sel.png" type="texture/png" id="tex_swatch_sel" />
+    <texture src="texture/slider.png" type="texture/png" id="tex_slider" />
+    <texture src="texture/knob.png" type="texture/png" id="tex_knob" />
     <texture src="texture/row_glow.png" type="texture/png" id="tex_row_glow" />
     <texture src="texture/folder.png" type="texture/png" id="tex_folder" />
   </texturetable>
