@@ -359,7 +359,7 @@ static int s_opt_open; /* the Options / XMB Settings panel is up */
 
 /* ---------- Game: installed apps (ux0:app) ---------- */
 
-#define MAX_APPS 256
+#define MAX_APPS 448 /* p28: 160 ROMs filled the old 256 with ~46 apps; +~105 KB paf heap (App ~550 B) */
 #define ITEM_SLOTS 9 /* 1 above the bar, the selected one, 7 below */
 #define ITEMS_ABOVE 1 /* a 2nd one would sit under the Vita's status bar */
 struct App {
@@ -380,7 +380,7 @@ static int s_app_count;
 /* ROMs from ux0:roms (XMB Settings > ROMs, off by default): system 3 entries
  * in Emulators, started in RetroArch (RETROVITA) with the core picked by the
  * ROM's folder or extension. Paths kept apart: s_rom_path[s_rom_of[app]] */
-#define MAX_ROMS 160
+#define MAX_ROMS 360 /* p28: the user's 5 console folders ran past 160 (GBA, scanned last, got none) */
 static int s_roms_on;
 static int s_roms_rescan; /* ROMs toggled: lists again on leaving XMB Settings */
 #define ROM_PATH 160 /* "ux0:/roms/Nintendo - Game Boy Advance/<No-Intro name>.zip" */
@@ -1128,6 +1128,16 @@ static void scan_roms(void) {
     }
     sceIoDclose(d);
     xs_log("roms: %d listed%s, %d skipped (console Off)", s_rom_n, s_rom_n >= MAX_ROMS ? " (limit)" : "", s_rom_off_skipped);
+    { /* per console, so a missing one shows */
+        char b[200];
+        int n = 0;
+        for (int c = 0; c < NCORES; c++) {
+            int k = 0;
+            for (int r = 0; r < s_rom_n; r++) k += s_rom_core[r] == c;
+            if (k) n += sceClibSnprintf(b + n, sizeof b - n, "%s %d, ", k_cores[c].name, k);
+        }
+        if (n) b[n - 2] = 0, xs_log("roms: %s", b);
+    }
     s_rom_off_skipped = 0;
 }
 static void scan_apps(void) {
@@ -1890,7 +1900,7 @@ static uint64_t s_state_t; /* time of the last move */
  *   "A <TITLEID> <id>"             one per app in a folder */
 static void save_state(void) {
     s_state_dirty = 0;
-    Scratch s(8192);
+    Scratch s(16384); /* one "A <id> <folder>" line per filed app / ROM */
     if (!s.p) return;
     int n = sceClibSnprintf(s.p, s.n, "%d %d\n", s_selected, s_open_folder ? s_folder_ret : s_item);
     for (int k = 0; k < MAX_FOLDERS; k++)
@@ -1954,7 +1964,7 @@ static void rom_folders(void) {
     if (made) folders_changed();
 }
 static void load_state(void) {
-    Scratch s(8192);
+    Scratch s(16384); /* one "A <id> <folder>" line per filed app / ROM */
     if (read_file(STATE_PATH, s) <= 0) return;
     const char *b = s.p;
     int c = parse_int(&b);
