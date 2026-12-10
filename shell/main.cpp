@@ -4287,6 +4287,10 @@ static void open_page(void) {
         return;
     }
     s_page->Hide(); /* shown once laid out (no icons piled in the middle) */
+    /* and see-through until the coldboot intro fades it in over the home
+     * screen: it flashed over the black boot screen (video 0:40.2, user: bug) */
+    s_page->SetMetaAlpha(0.0f);
+    xs_log("xmb_page: see-through until the intro (no boot flash)");
     static const char *const ids[NCAT] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5", "xmb_cat_6", "xmb_cat_7"};
     for (int i = 0; i < NCAT; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
