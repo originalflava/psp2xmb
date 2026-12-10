@@ -208,8 +208,20 @@ static const char *const k_month_key[NMONTH] = {"jan", "feb", "mar", "apr", "may
 static const char *const k_month_name[NMONTH] = {"January (Silver)", "February (Gold)", "March (Lime)", "April (Pink)",
     "May (Green)", "June (Lavender)", "July (Turquoise)", "August (Blue)", "September (Purple)", "October (Amber)",
     "November (Brown)", "December (Red)"};
-enum { P_STOCK, P_BLACK, P_AUTO, P_MONTH0 };
-#define NPRESETS (P_MONTH0 + NMONTH)
+enum { P_STOCK, P_BLACK, P_MONTH0 }; /* PS3 Auto removed (user: muddy month blends) */
+#define NCUSTOM 3
+#define P_CUSTOM0 (P_MONTH0 + NMONTH)
+#define NPRESETS (P_CUSTOM0 + NCUSTOM)
+/* Custom 1-3 (XMB Settings > Colour > Custom N, X edits): per slot sky,
+ * horizon and ribbon as 0-255 RGB, 9 bytes. main.cpp owns the block (paf
+ * heap) and hands it over; NULL = the defaults below */
+static const uint8_t *s_custom;
+static const uint8_t k_custom_default[NCUSTOM][9] = {
+    {20, 24, 30, 110, 118, 128, 225, 228, 232}, /* graphite */
+    {6, 30, 34, 30, 120, 118, 200, 240, 236},   /* teal */
+    {34, 8, 14, 140, 40, 56, 245, 214, 220}};   /* wine */
+extern "C" void wave_custom_set(const uint8_t *rgb27) { s_custom = rgb27; }
+extern "C" const uint8_t *wave_custom_default(int slot) { return k_custom_default[slot]; }
 
 /* a month colour as a full tint; night 0..1 darkens the sky (deep colour, not black) */
 static void month_tint(Tint *t, const float *c, float night) {
@@ -227,32 +239,23 @@ static void black_tint(Tint *t) {
     for (int i = 0; i < 3; i++) t->zen[i] = 0.0f, t->hor[i] = 0.0f, t->body[i] = 0.085f, t->edge[i] = 0.22f, t->light[i] = 0.24f; /* user spec */
 }
 
-/* PS3 Auto: set by the clock (main.cpp update_clock) */
-static int s_month = 1, s_day = 1, s_hour = 12, s_minute = 0;
-extern "C" void wave_set_clock(int month, int day, int hour, int minute) {
-    s_month = month >= 1 && month <= 12 ? month : 1, s_day = day, s_hour = hour, s_minute = minute;
-}
-static void auto_tint(Tint *t) {
-    /* date: the month's colour, drifting halfway to the next one by month end
-     * and from halfway-from-the-last at its start, so there is no jump */
-    int m = s_month - 1, d = s_day;
-    const float *a, *b;
-    float k;
-    if (d >= 15) a = k_month[m], b = k_month[(m + 1) % NMONTH], k = (d - 15) / 32.0f;
-    else a = k_month[(m + NMONTH - 1) % NMONTH], b = k_month[m], k = 0.5f + (d - 1) / 28.0f;
-    float c[3];
-    for (int i = 0; i < 3; i++) c[i] = a[i] + (b[i] - a[i]) * k;
-    /* hour: night 21-05, ramps 05-07 and 18-21 */
-    float h = s_hour + s_minute / 60.0f, night;
-    if (h < 5.0f || h >= 21.0f) night = 1.0f;
-    else if (h < 7.0f) night = 1.0f - (h - 5.0f) / 2.0f;
-    else if (h < 18.0f) night = 0.0f;
-    else night = (h - 18.0f) / 3.0f;
-    month_tint(t, c, night);
+/* the clock no longer drives a colourway (PS3 Auto is gone); kept for main.cpp */
+extern "C" void wave_set_clock(int month, int day, int hour, int minute) { (void)month, (void)day, (void)hour, (void)minute; }
+/* a custom slot: the user's sky (zenith), horizon (fog) and ribbon */
+static void custom_tint(Tint *t, int slot) {
+    const uint8_t *v = s_custom ? s_custom + slot * 9 : k_custom_default[slot];
+    for (int i = 0; i < 3; i++) {
+        float sky = v[i] / 255.0f, hor = v[3 + i] / 255.0f, rib = v[6 + i] / 255.0f;
+        t->zen[i] = sky;
+        t->hor[i] = hor;
+        t->body[i] = rib * 0.45f; /* translucent body, the edge in the full colour (as the months) */
+        t->edge[i] = rib * 0.85f;
+        t->light[i] = rib * 0.70f;
+    }
 }
 static void preset_tint(int p, Tint *t) {
     if (p == P_BLACK) black_tint(t);
-    else if (p == P_AUTO) auto_tint(t);
+    else if (p >= P_CUSTOM0) custom_tint(t, p - P_CUSTOM0);
     else if (p >= P_MONTH0) month_tint(t, k_month[p - P_MONTH0], 0.0f);
 }
 
@@ -274,19 +277,27 @@ static void fill_tint(WaveParam *w, const Tint *t, int p_black) {
     w->Sky.wave_fog_alpha = 0.0f;
     w->Inst.center_color = T(t->body, 1.0f, 0.55f); /* translucent ribbon */
     w->Inst.edge_color = T(t->edge, 1.0f, 0.8f);
+    /* the blue that stayed in every colorway: the ribbon's refraction and
+     * second reflection sample Sony's own (blue) environment, which no colour
+     * field reaches. Off: the ribbon shows only our colours (user, test) */
+    w->Material.refraction_amount = 0.0f;
+    w->Material.second_reflection = 0.0f;
 }
 
 extern "C" int wave_preset_count(void) { return NPRESETS; }
 extern "C" const char *wave_preset_key(int i) {
-    static const char *const k[P_MONTH0] = {"stock", "ps3black", "ps3auto"};
-    return i >= 0 && i < P_MONTH0 ? k[i] : i < NPRESETS ? k_month_key[i - P_MONTH0] : "";
+    static const char *const k[P_MONTH0] = {"stock", "ps3black"};
+    static const char *const kc[NCUSTOM] = {"custom1", "custom2", "custom3"};
+    return i >= 0 && i < P_MONTH0 ? k[i] : i >= P_CUSTOM0 && i < NPRESETS ? kc[i - P_CUSTOM0] : i >= P_MONTH0 && i < P_CUSTOM0 ? k_month_key[i - P_MONTH0] : "";
 }
 extern "C" const char *wave_preset_name(int i) {
-    static const char *const n[P_MONTH0] = {"Original (after restart)", "PS3 Black", "PS3 Auto (date & time)"};
-    return i >= 0 && i < P_MONTH0 ? n[i] : i < NPRESETS ? k_month_name[i - P_MONTH0] : "";
+    static const char *const n[P_MONTH0] = {"Original (after restart)", "PS3 Black"};
+    static const char *const nc[NCUSTOM] = {"Custom 1  (X: edit)", "Custom 2  (X: edit)", "Custom 3  (X: edit)"};
+    return i >= 0 && i < P_MONTH0 ? n[i] : i >= P_CUSTOM0 && i < NPRESETS ? nc[i - P_CUSTOM0] : i >= P_MONTH0 && i < P_CUSTOM0 ? k_month_name[i - P_MONTH0] : "";
 }
 extern "C" int wave_preset_stock(int i) { return i < 0 || i >= NPRESETS || i == P_STOCK; }
-extern "C" int wave_preset_auto(int i) { return i == P_AUTO; }
+extern "C" int wave_preset_auto(int i) { (void)i; return 0; }
+extern "C" int wave_preset_custom(int i) { return i >= P_CUSTOM0 && i < NPRESETS ? i - P_CUSTOM0 : -1; }
 extern "C" void wave_preset_rgb(int i, float *rgb) { /* the swatch: the sky's colour */
     Tint tt;
     if (i == P_STOCK) {
@@ -394,6 +405,6 @@ extern "C" int wave_apply(int p, float secs) {
         scePafGraphicsCurrentWave = 0x20;
         scePafGraphicsUpdateCurrentWave(cur, secs);
     }
-    xs_log("wave: %s on %d/32 slots (%d failed), current wave %u, %d ms", wave_preset_key(p), ok, bad, cur, (int)(secs * 1000.0f));
+    xs_log("wave: %s on %d/32 slots (%d failed), current wave %u, %d ms, reflection off", wave_preset_key(p), ok, bad, cur, (int)(secs * 1000.0f));
     return ok ? ok : -6;
 }
