@@ -1405,7 +1405,7 @@ static volatile int s_cache_done; /* all apps processed */
  * keeps the ones around the selection. Zeroed memory is a valid empty
  * intrusive_ptr, so no constructors are needed. */
 #define CACHE_DIR "ux0:data/psp2xmb/cache/"
-#define ICON_CACHE 8 /* 64x64 icons, 16 KB each (user: 32 KB back); the farthest of the 9 rows waits */
+#define ICON_CACHE 12 /* 64x64 icons, 16 KB each: the 9 rows on screen + 3 ahead. p41: 275 KB of the 512 KB pool free at boot with 8, ~210 KB with 12 */
 static int s_icon_app[ICON_CACHE];
 static int s_icon_gen[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
@@ -5779,7 +5779,7 @@ static void open_page(void) {
     if (s_opt_glow) s_opt_glow->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     xs_log("row glow %s", s_opt_glow ? "found" : "missing (old rco?)");
     xs_log("text shadow: PS3 25%% grey (rco)");
-    xs_log("icon cache: %d slots", ICON_CACHE);
+    xs_log("icon cache: %d slots (%d KB)", ICON_CACHE, ICON_CACHE * 16);
     swatch_draw(); /* hidden now: found after opt_draw, they sat at the centre until the Colour panel */
     xs_log("colour swatches %s", s_swatch[0] && s_swatch_sel ? "found" : "missing (old rco?)");
     xs_log("focus glow %s", s_glow ? "found" : "missing (old rco?)");
