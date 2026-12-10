@@ -894,7 +894,7 @@ static void emu_next(int c) {
     if (!s_emu[c][0]) cur = 0;
     sceClibStrncpy(s_emu[c], opt[(cur + 1) % n], 16);
     save_settings();
-    xs_log("settings: %s emulator %s", k_cores[c].name, s_emu[c]);
+    xs_log("settings: %s emulator %s (%d/%d, row redrawn)", k_cores[c].name, s_emu[c], (cur + 1) % n + 1, n);
 }
 static char s_core_file[ROM_CONSOLES][40]; /* found core; "" = not looked yet, "-" = none */
 static const char *rom_core_file(int c) {
@@ -2572,6 +2572,7 @@ static void wave_preview(void) {
 static void cfg_activate(int r) {
     if (r >= CFG_ROWS) {
         emu_next(r - CFG_ROWS);
+        s_cfg_dirty = 1; /* the row shows the new emulator (it kept the old text: user) */
         return;
     }
     if (r == 0) {
