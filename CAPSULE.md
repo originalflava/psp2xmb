@@ -2,6 +2,11 @@
 
 Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 ## 2026-12-09 late (untested on hw)
+- p23 (d2574f7, 78a336c, untested on hw): PS3 Black blue = boot apply ran at current wave 32,
+  SceShell's stock wave loaded over it; now re-shown once current wave < 32 (log `wave: SceShell's wave N is up`).
+  Boot timing line `boot: settings/app+rom scan/state ms`: video boot sat 47 s on Sony's spinner (ROMs on, 160);
+  log of that boot also followed a failed promoter delete (OPBA00001, 0x80103A07): DB rebuild suspected.
+  User: blue cast (#16) unacceptable; Triangle wave dim stays (xmb_dim plane, no extra memory).
 - p22 (aa7822b, untested on hw): auto return to the XMB when a title it started closes
   (watch_arm in launch_app/livearea_press, watch_tick in frame). Log `watch: X started`,
   `running`, `closed, back to the XMB` / `input on the LiveArea` / `back after N ms (restart)`.
