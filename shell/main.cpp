@@ -1273,6 +1273,7 @@ static int pf_take(int app, const char *cache, uint8_t **buf, int *size) {
 }
 static intrusive_ptr<graph::Surface> load_png_mem(uint8_t *buf, int size);
 
+static unsigned s_rebinds; /* rows given a new entry (title + icon) */
 static int s_icon_fresh; /* app_icon read this icon from the card just now */
 static unsigned s_icon_loads; /* icons decoded on this thread, ever */
 static graph::Surface *app_icon(int app) {
@@ -1428,7 +1429,7 @@ static void layout_items(void) {
     if (now_us() < s_icon_hold_until) s_icon_budget = 0;
     last_scroll = s_item_scroll;
     for (int kk = 0; kk < ITEM_SLOTS && s_icon_budget > 0; kk++) {
-        int k = (ITEMS_ABOVE + kk) % ITEM_SLOTS; /* the selected row's icon first */
+        int k = ((s_item + kk) % ITEM_SLOTS + ITEM_SLOTS) % ITEM_SLOTS; /* the selected row's icon first (ring slots: its slot is s_item mod 9) */
         int a = bound[k];
         if (a < 0 || a >= MAX_APPS || icon_ok[k] || !s_item_icons[k]) continue;
         graph::Surface *surf = app_icon(a);
@@ -1510,7 +1511,11 @@ static void layout_items(void) {
     for (int k = 0; k < ITEM_SLOTS; k++) {
         ui::Text *t = s_items[k];
         ui::Widget *ic = s_item_icons[k];
-        int pos = s_item - ITEMS_ABOVE + k;
+        /* H9 ring slots (user): slot k always holds the entry at a position
+         * == k (mod 9), so a scroll step re-binds one row (title, icon),
+         * not all nine */
+        int base = s_item - ITEMS_ABOVE;
+        int pos = base + ((k - base) % ITEM_SLOTS + ITEM_SLOTS) % ITEM_SLOTS;
         int i = show ? cur_entry(pos) : -1;
         int valid = i >= 0;
         if (!valid) {
@@ -1522,6 +1527,7 @@ static void layout_items(void) {
             continue;
         }
         if (bound[k] != i) {
+            s_rebinds++;
             fade_t[k] = 0;
             if (i >= ENTRY_CFG(0)) { /* an XMB Settings row: its text, the category's icon */
                 s_row_ar[k] = 1.0f;
@@ -4610,7 +4616,8 @@ static void frame(void *arg) {
         if (s_lt_count) {
             /* Step 0: cost of layout_bar() + layout_items() while the XMB was up */
             uint64_t el = now_us() - s_lt_t0;
-            xs_log("layout: icons %u prefetched, %u read on the UI thread", s_pf_hits, s_pf_direct);
+            xs_log("layout: icons %u prefetched, %u read on the UI thread; %u rows re-bound (ring slots)", s_pf_hits, s_pf_direct, s_rebinds);
+            s_rebinds = 0;
             xs_log("layout: %u frames, avg %u us, worst %u us (%u icon loads in it), %u over 8 ms; %u.%u fps, wave %s", s_lt_count,
                    (unsigned)(s_lt_sum / s_lt_count), s_lt_worst, s_lt_worst_icons, s_lt_over8,
                    el ? (unsigned)(s_lt_count * 1000000ull / el) : 0, el ? (unsigned)(s_lt_count * 10000000ull / el % 10) : 0,
