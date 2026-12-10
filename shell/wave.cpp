@@ -268,6 +268,11 @@ static void custom_tint(Tint *t, int slot) {
         t->shine = v[9] / 128.0f, t->glow = v[10] / 255.0f, t->height = v[11] / 128.0f, t->speed = v[12] / 128.0f;
     }
 }
+/* XMB Settings > Wave: Off (user): the sky and fog stay, the ribbon is fully
+ * transparent (holding the current wave at "none" only swapped in Sony's
+ * wave, p27). */
+static int s_ribbon_off;
+extern "C" void wave_set_ribbon_off(int off) { s_ribbon_off = off; }
 static void preset_tint(int p, Tint *t) {
     t->shine = 1.0f, t->glow = 0.0f, t->height = 1.0f, t->speed = 1.0f;
     if (p == P_BLACK) black_tint(t);
@@ -305,6 +310,11 @@ static void fill_tint(WaveParam *w, const Tint *t, int p_black) {
         for (int i = 0; i < 3; i++) (&w->Sky.sun_color.r)[i] = t->zen[i] + (1.0f - t->zen[i]) * t->glow;
     w->Inst.distortion_scale *= t->height;
     w->FFT.time_step *= t->speed;
+    if (s_ribbon_off) {
+        w->Material.color.a = 0.0f;
+        w->Material.diffuse_coeff = 0.0f, w->Material.specular_coeff = 0.0f;
+        w->Inst.center_color.a = 0.0f, w->Inst.edge_color.a = 0.0f;
+    }
 }
 
 extern "C" int wave_preset_count(void) { return NPRESETS; }
@@ -428,6 +438,6 @@ extern "C" int wave_apply(int p, float secs) {
         scePafGraphicsCurrentWave = 0x20;
         scePafGraphicsUpdateCurrentWave(cur, secs);
     }
-    xs_log("wave: %s on %d/32 slots (%d failed), current wave %u, %d ms, reflection off", wave_preset_key(p), ok, bad, cur, (int)(secs * 1000.0f));
+    xs_log("wave: %s on %d/32 slots (%d failed), current wave %u, %d ms, reflection off%s", wave_preset_key(p), ok, bad, cur, (int)(secs * 1000.0f), s_ribbon_off ? ", ribbon hidden" : "");
     return ok ? ok : -6;
 }

@@ -2222,6 +2222,7 @@ static int s_opt_mode, s_opt_top; /* s_opt_top: first row shown (scrolling lists
 #define XS_SETTINGS_PATH "ux0:data/xmbshell/settings.txt"
 /* wave colorways (wave.cpp k_tints): 0 = Silver (default); XMB Settings > Wave */
 extern "C" int wave_apply(int preset, float secs);
+extern "C" void wave_set_ribbon_off(int off);
 extern "C" unsigned scePafGraphicsCurrentWave; /* paf_wave_stub.S: >= 0x20 = no wave up yet */
 extern "C" int wave_preset_count(void);
 extern "C" const char *wave_preset_key(int i);
@@ -2314,7 +2315,7 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "battery ", 8) == 0) s_bat_on = l[8] != '0';
         if (sceClibStrncmp(l, "idle ", 5) == 0 && l[5] >= '0' && l[5] <= '4') s_idle_opt = l[5] - '0';
         if (sceClibStrncmp(l, "roms ", 5) == 0) s_roms_on = l[5] == '1';
-        if (sceClibStrncmp(l, "waveoff 1", 9) == 0) s_wave_off = 1;
+        if (sceClibStrncmp(l, "waveoff 1", 9) == 0) s_wave_off = 1, wave_set_ribbon_off(1);
         if (sceClibStrncmp(l, "subline 0", 9) == 0) s_sub_off = 1;
         if (sceClibStrncmp(l, "wavec ", 6) == 0 && l[6] >= '0' && l[6] <= '2' && l[7] == ' ' && wavec()) {
             uint8_t v[WC];
@@ -2957,21 +2958,13 @@ static void emu_pick_open(int c) {
 
 /* moving in the Colour panel previews the colorway (not Original: Sony's
  * values come back only with a restart) */
-/* XMB Settings > Wave: Off (user, fps test): SceShell's current wave is held
- * at "none" (0x20, as a live refresh sets it for a moment), so paf draws no
- * wave; On shows the one SceShell had (29 on 3.65) again */
-extern "C" int scePafGraphicsUpdateCurrentWave(unsigned index, float update_interval);
-static unsigned s_wave_idx = 29;
+/* XMB Settings > Wave: On / Off (user): Off = the ribbon transparent in our
+ * colorways, the sky stays (p27: holding the current wave at "none" only put
+ * Sony's wave back). Not for Original, which we don't touch. */
 static void wave_onoff(void) {
-    if (!s_wave_off && scePafGraphicsCurrentWave >= 0x20) scePafGraphicsUpdateCurrentWave(s_wave_idx, 0.4f);
-    xs_log("wave: %s (wave %u)", s_wave_off ? "off" : "on", s_wave_idx);
-}
-static void wave_onoff_frame(void) {
-    static int logged;
-    if (!s_wave_off || scePafGraphicsCurrentWave >= 0x20) return;
-    s_wave_idx = scePafGraphicsCurrentWave;
-    scePafGraphicsCurrentWave = 0x20;
-    if (!logged++) xs_log("wave: off, SceShell's wave %u held down", s_wave_idx);
+    wave_set_ribbon_off(s_wave_off);
+    s_wave_applied = wave_apply(s_wave_preset, 0.4f);
+    xs_log("wave: ribbon %s (%d)", s_wave_off ? "hidden" : "shown", s_wave_applied);
 }
 static void wave_preview(void) {
     if (s_opt_mode == OPT_WAVE && !wave_preset_stock(s_opt_sel)) wave_apply(s_opt_sel, 0.4f);
@@ -4439,7 +4432,6 @@ static void frame(void *arg) {
             s_wave_applied = wave_apply(s_wave_preset, 0.0f);
         }
     }
-    wave_onoff_frame();
     if (!s_page) return; /* the XMB page failed to open */
     if (!s_home) {
         /* SceShell closed its home page (e.g. after Adrenaline exits) and
@@ -4475,7 +4467,7 @@ static void frame(void *arg) {
              * fade ran out before SceShell's wave was up (video 1:29-1:34);
              * it waits for the wave now (at most 10 s: 5 ran out ~1 s before
              * the wave on the p25 log) */
-            if (!intro_t && (scePafGraphicsCurrentWave < 0x20 || s_wave_off || n - first_vis >= 10000000)) {
+            if (!intro_t && (scePafGraphicsCurrentWave < 0x20 || n - first_vis >= 10000000)) {
                 intro_t = n, s_intro_fading = 1;
                 xs_log("coldboot intro: wave %u up after %d ms, fading in", scePafGraphicsCurrentWave, (int)((n - first_vis) / 1000));
             }
