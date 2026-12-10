@@ -34,6 +34,7 @@ Tag: [log] seen in device log, [code] in working code, [user] stated by user and
 - Data: `ux0:data/xmbshell/` holds apps.txt, state.txt, played.txt, categories.txt, settings.txt, theme/. [code]
 - "status bar faded (meta alpha N%)" prints Sony's saved alpha, not the fade value. [code main.cpp:2059]
 
+- Fonts (p26 log, 3.65): SceShell opens scePvfOpenDefaultJapanese/LatinFontOnSharedMemory, then scePvfOpen index 16 and 12 (mode 0), all after our module_start; SceLibPvf export hooks (lib 0x68D59260) attach. [verified]
 ---
 ## COLD
 - Widget layout offsets and ScePaf NIDs come from ScePaf-RE (see README).
