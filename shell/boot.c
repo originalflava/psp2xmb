@@ -122,6 +122,17 @@ static int pv_def_jpn(int lib, int *err) {
     return r;
 }
 static void font_probe_hooks(void) {
+    /* user: Settings / Friends crash (C2-12828-1) since the font hooks went in
+     * (2a0aaa6, 12-09 21:17). SceLibPvf is a shared module: an export hook
+     * there may be seen by other apps' font calls, which then jump into code
+     * that exists only in SceShell (as the old ScePaf hook did). No PS3 font
+     * file on the card: no hooks at all, Sony's fonts untouched. */
+    SceUID fd = sceIoOpen(PS3_LATIN_FONT, SCE_O_RDONLY, 0);
+    if (fd < 0) {
+        xs_log("font: no " PS3_LATIN_FONT " - SceLibPvf not hooked");
+        return;
+    }
+    sceIoClose(fd);
     static const uint32_t nid[PV_N] = {0xE35434BB, 0xD535520F, 0x10452B86, 0x9E65E4ED, 0xA81570EB, 0x9CBC1A46, 0xFEEE373A};
     static const void *const fn[PV_N] = {pv_open, pv_file, pv_file_sub, pv_mem, pv_mem_sub, pv_def_ltn, pv_def_jpn};
     for (int i = 0; i < PV_N; i++) s_pv_hook[i] = taiHookFunctionExport(&s_pv_ref[i], "SceLibPvf", PVF_LIB, nid[i], fn[i]);

@@ -2,11 +2,11 @@
 
 Use: find the symbol here, then read ~40 lines around file:line. Never read whole .cpp files.
 
-## shell/boot.c (220 lines)
-- **functions**: pv_open:54, pv_file:78, pv_file_sub:83, pv_mem:88, pv_mem_sub:93, pv_def_ltn:101, pv_def_jpn:119, font_probe_hooks:124, id_hash:133, page_close_patched:137, page_open_patched:148, av_register_patched:163, module_start:178, module_stop:211
+## shell/boot.c (231 lines)
+- **functions**: pv_open:54, pv_file:78, pv_file_sub:83, pv_mem:88, pv_mem_sub:93, pv_def_ltn:101, pv_def_jpn:119, font_probe_hooks:124, id_hash:144, page_close_patched:148, page_open_patched:159, av_register_patched:174, module_start:189, module_stop:222
 - **globals**: s_av_hook:32, s_pv_ref:39, s_pv_hook:40, s_pv_logged:41
 - **defines**: RCO_PATH "ur0:data/xmbshell/xmbshell.rc:15, GUARD_PATH "ux0:data/xmbshell.boot":16, CRASH_PATH "ux0:data/xmbshell.crash.txt":17, HASH_HOME_PAGE 0x5E9535B3u:18, HASH_STATUS_BAR 0xFFD7E3F0u:19, PVF_LIB 0x68D59260:37, PV_LOG (...) do { if (s_pv_logged < 4:42, PS3_LATIN_FONT "ur0:data/xmbshell/font/SCE-PS:53
-- **log tags**: font:109, hook:166, previous:188, RCO:193
+- **log tags**: font:109, hook:177, previous:199, RCO:204
 
 ## shell/libc_shim.c (12 lines)
 - **functions**: memcpy:6, memmove:7, memset:8, memcmp:9, strlen:10, strcmp:11, strncmp:12
