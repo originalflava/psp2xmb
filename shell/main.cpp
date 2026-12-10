@@ -150,17 +150,34 @@ extern "C" void xs_stage(const char *step) {
 
 static Plugin *s_plugin;
 static ui::Scene *s_page;
-#define NCAT 8 /* Settings Photo Music Video Game Network Utilities Emulators
-                (indices stay put: categories.txt stores them) */
+#define NCAT_FIXED 8 /* Settings Photo Music Video Game Network Utilities Emulators
+                      (indices stay put: categories.txt stores them) */
+#define NCAT 12 /* + 4 custom category slots (8..11), stored as '0' + index */
 static ui::Widget *s_cat[NCAT];
 static ui::Text *s_label;
 static ui::Widget *volatile s_home; /* SceShell's home scene */
 static int s_bubbles_hidden;
 static int s_selected = 4; /* Game */
 
-static const wchar_t *const k_cat_names[NCAT] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Network", L"Utilities", L"Emulators"};
+static const wchar_t *const k_cat_names[NCAT_FIXED] = {L"Settings", L"Photo", L"Music", L"Video", L"Game", L"Network", L"Utilities", L"Emulators"};
 /* categories the user hid (XMB Settings); Settings and Game always stay */
 static char s_cat_hidden[NCAT];
+/* custom categories (XMB Settings > Custom categories): slots 8..11, there
+ * while named. Names on the paf heap (allocated on first use); the icon is a
+ * built-in category's texture */
+#define UCATS (NCAT - NCAT_FIXED)
+#define UCAT_NAME 21
+static char (*s_ucat_name)[UCAT_NAME];
+static uint8_t s_ucat_icon[UCATS] = {4, 4, 4, 4};
+static int cat_exists(int c) {
+    return c >= 0 && c < NCAT && (c < NCAT_FIXED || (s_ucat_name && s_ucat_name[c - NCAT_FIXED][0]));
+}
+static int cat_off(int c) { return s_cat_hidden[c] || !cat_exists(c); } /* not on the bar */
+static int ucat_alloc(void) {
+    if (!s_ucat_name && (s_ucat_name = (char (*)[UCAT_NAME])sce_paf_malloc(UCATS * UCAT_NAME)) != NULL)
+        sce_paf_memset(s_ucat_name, 0, UCATS * UCAT_NAME);
+    return s_ucat_name != NULL;
+}
 static int s_start_cat = -1; /* XMB Settings "Start in": -1 the last used category, else that category */
 static int s_sort_az;      /* XMB Settings "Sort": 0 recently played first, 1 A-Z */
 static int s_vol_level = 2; /* XMB Settings "Sound volume": 0 low, 1 mid, 2 high */
@@ -182,10 +199,10 @@ static void read_button_assign(void) {
 /* position on the bar, counting only shown categories */
 /* the user's category order (XMB Settings > Arrange categories): rank =
  * place on the bar, saved as "order 01234567" */
-static uint8_t s_cat_rank[NCAT] = {0, 1, 2, 3, 4, 5, 6, 7};
+static uint8_t s_cat_rank[NCAT] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
 static int cat_vpos(int c) {
     int v = 0;
-    for (int i = 0; i < NCAT; i++) v += i != c && !s_cat_hidden[i] && s_cat_rank[i] < s_cat_rank[c];
+    for (int i = 0; i < NCAT; i++) v += i != c && !cat_off(i) && s_cat_rank[i] < s_cat_rank[c];
     return v;
 }
 static int cat_at_rank(int r) {
@@ -197,7 +214,7 @@ static int cat_at_rank(int r) {
 static int cat_next(int c, int step) {
     for (int r = s_cat_rank[c] + step; r >= 0 && r < NCAT; r += step) {
         int n = cat_at_rank(r);
-        if (n >= 0 && !s_cat_hidden[n]) return n;
+        if (n >= 0 && !cat_off(n)) return n;
     }
     return -1;
 }
@@ -206,7 +223,8 @@ static float s_cat_slide[NCAT]; /* swap animation: offset in bar steps, eased to
 static uint64_t s_swap_t;
 static void arrange_begin(void);
 static void w_cat_ascii(wchar_t *d, int n, const char *a);
-static const char *const k_cat_names_a[NCAT] = {"Settings", "Photo", "Music", "Video", "Game", "Network", "Utilities", "Emulators"};
+static const char *const k_cat_names_a[NCAT_FIXED] = {"Settings", "Photo", "Music", "Video", "Game", "Network", "Utilities", "Emulators"};
+static const char *cat_name(int c) { return c >= 0 && c < NCAT_FIXED ? k_cat_names_a[c] : cat_exists(c) ? s_ucat_name[c - NCAT_FIXED] : "?"; }
 
 /* XMB geometry from the PS3's own (firmware / RPCS3-measured values, as
  * collected by xmb-web), 1920x1080 scaled to 960x544, in paf coordinates
@@ -388,12 +406,16 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 #define ENTRY_FOLDER(id) (MAX_APPS + (id))
 /* Step 7: XMB Settings opens in place like a folder; its rows are entries */
 #define ENTRY_CFG(r) (MAX_APPS + 64 + (r))
-#define CFG_ROWS 16 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs */
+#define CFG_ROWS 17 /* Start in, Wave, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories */
 #define ROM_CONSOLES 12 /* k_cores */
 /* with ROMs shown, one "<console> emulator" row per console follows */
 static int cfg_rows(void);
 static void emu_line(int c, wchar_t *line);
 static void emu_pick_open(int c);
+static void ucat_panel_open(int sel_cat);
+static void name_cat_begin(int c);
+static void ucat_tex(int c);
+static void ucat_delete(int c);
 static int s_cfg_dirty; /* a setting changed: rebind the rows' text */
 static int s_open_folder;      /* folder shown instead of the category list, 0 = none */
 static int s_folder_ret;       /* category list position to return to */
@@ -644,7 +666,7 @@ static void load_user_cats(void) {
                 if (sceClibMemcmp(s_apps[i].id, l, 9) == 0) {
                     if (l[10] == 'h') {
                         s_apps[i].hidden = 1;
-                    } else {
+                    } else if (cat_exists(l[10] - '0')) { /* a deleted custom category: default place */
                         s_apps[i].user_cat = (char)(l[10] - '0');
                         s_apps[i].cat = s_apps[i].user_cat;
                     }
@@ -679,7 +701,7 @@ static void save_user_cats(void) {
     for (int i = 0; i < s_app_count; i++) {
         if (s_apps[i].system == 2) continue;
         if (s_apps[i].user_cat >= 0 && on + 14 < sout.n)
-            on += sceClibSnprintf(out + on, sout.n - on, "%s %d\n", s_apps[i].id, s_apps[i].user_cat);
+            on += sceClibSnprintf(out + on, sout.n - on, "%s %c\n", s_apps[i].id, (char)('0' + s_apps[i].user_cat)); /* one char: 10, 11 too */
         if (s_apps[i].hidden && on + 14 < sout.n) on += sceClibSnprintf(out + on, sout.n - on, "%s h\n", s_apps[i].id);
     }
     sceIoMkdir("ux0:data/xmbshell", 0777);
@@ -748,7 +770,7 @@ static void dump_apps(void) {
         int k = 0;
         for (; a->title[k] && k < 63; k++) t[k] = a->title[k] < 128 ? (char)a->title[k] : '?';
         t[k] = 0;
-        on += sceClibSnprintf(s.p + on, s.n - on, "%s %-9s %s %s%s\n", a->id, k_cat_names_a[(int)a->cat],
+        on += sceClibSnprintf(s.p + on, s.n - on, "%s %-9s %s %s%s\n", a->id, cat_name(a->cat),
                               a->system ? "s" : "u", t, a->hidden ? "  (hidden)" : "");
     }
     write_file("ux0:data/xmbshell/apps.txt", s.p, on);
@@ -777,7 +799,7 @@ static void rebuild_flist(void) {
 
 static void build_lists(void) {
     for (int c = 0; c < NCAT; c++) {
-        if (!s_list[c]) s_list[c] = (short *)sce_paf_malloc(sizeof(short) * (MAX_APPS + MAX_FOLDERS));
+        if (!s_list[c] && cat_exists(c)) s_list[c] = (short *)sce_paf_malloc(sizeof(short) * (MAX_APPS + MAX_FOLDERS));
         s_list_n[c] = 0;
     }
     for (int i = 0; i < s_app_count; i++) {
@@ -1765,7 +1787,7 @@ static void load_state(void) {
     /* the cursor (first line), as before */
     if (c < 0 || c >= NCAT) return;
     if (s_start_cat >= 0) c = s_start_cat, it = 0; /* the chosen category, top row */
-    if (s_cat_hidden[c]) c = 4;
+    if (cat_off(c)) c = 4;
     s_selected = c;
     s_item = it < s_list_n[c] ? it : 0;
     anim_snap(&s_item_anim, (float)s_item);
@@ -1917,9 +1939,9 @@ static void launch_selected(void) {
 
 static void set_label(void) {
     wchar_t w[48];
-    if (s_arrange == 2) w_copy(w, 48, L"<  "), w_cat_ascii(w, 48, k_cat_names_a[s_selected]), w_cat_ascii(w, 48, "  >");
-    else if (s_arrange == 1) w_copy(w, 48, L"Arrange: "), w_cat_ascii(w, 48, k_cat_names_a[s_selected]);
-    else w_copy(w, 48, k_cat_names[s_selected]);
+    if (s_arrange == 2) w_copy(w, 48, L"<  "), w_cat_ascii(w, 48, cat_name(s_selected)), w_cat_ascii(w, 48, "  >");
+    else if (s_arrange == 1) w_copy(w, 48, L"Arrange: "), w_cat_ascii(w, 48, cat_name(s_selected));
+    else w_copy(w, 48, L""), w_cat_ascii(w, 48, cat_name(s_selected));
     if (s_label) s_label->SetString(paf::wstring(w));
 }
 
@@ -1948,7 +1970,7 @@ static void layout_bar(void) {
     drawn_fa = fa;
     for (int i = 0; i < NCAT; i++) {
         if (!s_cat[i]) continue;
-        if (s_cat_hidden[i]) {
+        if (cat_off(i)) {
             s_cat[i]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
             continue;
         }
@@ -2127,7 +2149,7 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
 /* ---------- the side panel: Options (Triangle) and XMB Settings ----------
  * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
-enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU };
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM };
 /* OPT_MENU rows depend on what Triangle was pressed on */
 enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
@@ -2157,6 +2179,7 @@ static int folders_in_cat(void) {
  * (OPT_NAME). SceShell has no text_box widget (RCO and factory both 0x0 on
  * hardware), so its IME can't be opened from here. */
 static int s_name_folder; /* folder being named, 0 = keyboard down */
+static int s_name_cat = -1; /* custom category slot being named, -1 = none */
 #define OSK_MAX 20
 static char s_osk_buf[OSK_MAX + 1];
 static int s_osk_len, s_osk_col, s_osk_upper;
@@ -2198,11 +2221,15 @@ static void save_settings_now(void);
 static void save_settings(void) { s_settings_dirty = 1, s_settings_t = now_us(); }
 static void save_settings_now(void) {
     s_settings_dirty = 0;
-    char b[768]; /* + one emu line per console */
+    char b[1024]; /* + one emu line per console, + custom categories */
     int n = 0;
     for (int c = 0; c < NCAT; c++)
-        if (s_cat_hidden[c]) n += sceClibSnprintf(b + n, sizeof b - n, "hide %d\n", c);
-    n += sceClibSnprintf(b + n, sizeof b - n, "start_cat %d\n", s_start_cat);
+        if (s_cat_hidden[c]) n += sceClibSnprintf(b + n, sizeof b - n, "hide %c\n", (char)('0' + c));
+    if (s_start_cat < 0) n += sceClibSnprintf(b + n, sizeof b - n, "start_cat -1\n");
+    else n += sceClibSnprintf(b + n, sizeof b - n, "start_cat %c\n", (char)('0' + s_start_cat));
+    for (int j = 0; j < UCATS; j++) /* "ucat <slot> <icon> <name>" */
+        if (cat_exists(NCAT_FIXED + j))
+            n += sceClibSnprintf(b + n, sizeof b - n, "ucat %c %c %s\n", (char)('0' + NCAT_FIXED + j), (char)('0' + s_ucat_icon[j]), s_ucat_name[j]);
     n += sceClibSnprintf(b + n, sizeof b - n, "wave %s\n", wave_preset_key(s_wave_preset));
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\nidle %d\n", s_sort_az, s_vol_level, s_bat_on, s_idle_opt);
@@ -2216,7 +2243,7 @@ static void save_settings_now(void) {
     if (fd >= 0) sceIoWrite(fd, b, n), sceIoClose(fd);
 }
 static void load_settings(void) {
-    char b[384] = {0};
+    char b[1024] = {0}; /* as written: it was 384, the end (order) got cut */
     SceUID fd = sceIoOpen(XS_SETTINGS_PATH, SCE_O_RDONLY, 0);
     if (fd < 0) return;
     sceIoRead(fd, b, sizeof b - 1);
@@ -2246,20 +2273,34 @@ static void load_settings(void) {
                 s_emu[c][k] = 0;
             }
         }
-        if (sceClibStrncmp(l, "order ", 6) == 0) { /* a permutation of 0..7, or ignored */
+        if (sceClibStrncmp(l, "order ", 6) == 0) { /* a permutation of 0..11 (or of 0..7, older), or ignored */
             uint8_t rk[NCAT];
-            int seen = 0, ok = 1;
-            for (int r = 0; r < NCAT && ok; r++) {
+            int seen = 0, ok = 1, r = 0;
+            for (; r < NCAT && ok && l[6 + r] >= '0' && l[6 + r] < '0' + NCAT; r++) {
                 int c = l[6 + r] - '0';
-                if (c < 0 || c >= NCAT || (seen & (1 << c))) ok = 0;
+                if (seen & (1 << c)) ok = 0;
                 else seen |= 1 << c, rk[c] = (uint8_t)r;
             }
-            if (ok) sceClibMemcpy(s_cat_rank, rk, NCAT);
+            if (ok && r == NCAT_FIXED && seen == (1 << NCAT_FIXED) - 1) /* old 8: custom slots at the end */
+                for (int c = NCAT_FIXED; c < NCAT; c++) rk[c] = (uint8_t)c;
+            if (ok && (r == NCAT || r == NCAT_FIXED) && (r == NCAT_FIXED ? seen == (1 << NCAT_FIXED) - 1 : seen == (1 << NCAT) - 1))
+                sceClibMemcpy(s_cat_rank, rk, NCAT);
+        }
+        if (sceClibStrncmp(l, "ucat ", 5) == 0 && l[6] == ' ' && l[8] == ' ') {
+            int c = l[5] - '0', ic = l[7] - '0';
+            if (c >= NCAT_FIXED && c < NCAT && ic >= 0 && ic < NCAT_FIXED && ucat_alloc()) {
+                int k = 0;
+                for (const char *q = l + 9; q[k] && q[k] != 10 && q[k] != 13 && k < UCAT_NAME - 1; k++) s_ucat_name[c - NCAT_FIXED][k] = q[k];
+                s_ucat_name[c - NCAT_FIXED][k] = 0;
+                s_ucat_icon[c - NCAT_FIXED] = (uint8_t)ic;
+            }
         }
     }
     sfx_enable(s_sfx_on);
     sfx_volume(s_vol_level);
-    xs_log("settings: sort %s, volume %d, battery %d", s_sort_az ? "a-z" : "recent", s_vol_level, s_bat_on);
+    int nu = 0;
+    for (int c = NCAT_FIXED; c < NCAT; c++) nu += cat_exists(c);
+    xs_log("settings: sort %s, volume %d, battery %d, %d custom categories", s_sort_az ? "a-z" : "recent", s_vol_level, s_bat_on, nu);
     for (char *l = b; *l; l++)
         if (sceClibStrncmp(l, "wave ", 5) == 0)
             for (int i = 0; i < wave_preset_count(); i++) {
@@ -2285,6 +2326,33 @@ static int hidden_app(int k) { /* k-th hidden app */
 /* the XMB Settings rows: categories that can be hidden, then the hidden apps */
 static const int k_cfg_cats[6] = {1, 2, 3, 5, 6, 7};
 
+static int move_count(void) {
+    int n = 0;
+    for (int c = 0; c < NCAT; c++) n += cat_exists(c);
+    return n;
+}
+static int move_cat_at(int r) {
+    for (int c = 0; c < NCAT; c++)
+        if (cat_exists(c) && r-- == 0) return c;
+    return -1;
+}
+static int move_row_of(int c) {
+    int r = 0;
+    for (int i = 0; i < c && i < NCAT; i++) r += cat_exists(i);
+    return r;
+}
+/* Custom categories panel: the named slots, then "Create Category" while one is free */
+static int s_ucat_cur = -1, s_ucat_del; /* slot being edited; Delete pressed once */
+static int ucat_count(void) {
+    int n = 0;
+    for (int c = NCAT_FIXED; c < NCAT; c++) n += cat_exists(c);
+    return n;
+}
+static int ucat_at(int r) { /* slot of row r, -1 = the Create row */
+    for (int c = NCAT_FIXED; c < NCAT; c++)
+        if (cat_exists(c) && r-- == 0) return c;
+    return -1;
+}
 static int opt_count(void) {
     switch (s_opt_mode) {
     case OPT_MENU: {
@@ -2293,7 +2361,9 @@ static int opt_count(void) {
     }
     case OPT_FOLDER: return 1 + folders_in_cat();
     case OPT_INFO: return 4;
-    case OPT_MOVE: return NCAT;
+    case OPT_MOVE: return move_count();
+    case OPT_UCAT: return ucat_count() + (ucat_count() < UCATS);
+    case OPT_UCAT_ITEM: return 3;
     case OPT_CFG: return cfg_rows();
     case OPT_HIDDEN: return hidden_count();
     case OPT_WAVE: return wave_preset_count();
@@ -2306,7 +2376,7 @@ static int opt_count(void) {
 /* Last used -> each shown category in bar order -> Last used */
 static void start_cat_next(void) {
     do s_start_cat = s_start_cat >= NCAT - 1 ? -1 : s_start_cat + 1;
-    while (s_start_cat >= 0 && s_cat_hidden[s_start_cat]);
+    while (s_start_cat >= 0 && cat_off(s_start_cat));
     xs_log("settings: start in %d", s_start_cat);
 }
 
@@ -2367,7 +2437,7 @@ static void cfg_line(int r, wchar_t *line) {
     if (r == 0) {
         w_copy(line, 64, L"Start in:  ");
         if (s_start_cat < 0) w_cat_ascii(line, 64, "Last used");
-        else for (const wchar_t *c = k_cat_names[s_start_cat]; *c; c++) { char a[2] = {(char)*c, 0}; w_cat_ascii(line, 64, a); }
+        else w_cat_ascii(line, 64, cat_name(s_start_cat));
     } else if (r == 1) {
         w_copy(line, 64, L"Wave:  ");
         w_cat_ascii(line, 64, wave_preset_name(s_wave_preset));
@@ -2396,6 +2466,12 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 15) {
         w_copy(line, 64, L"ROMs (ux0:roms):  ");
         w_cat_ascii(line, 64, s_roms_on ? "Shown" : "Hidden");
+    } else if (r == 16) {
+        int n = 0;
+        for (int c = NCAT_FIXED; c < NCAT; c++) n += cat_exists(c);
+        char b[40];
+        sceClibSnprintf(b, sizeof b, "Custom categories (%d/%d)", n, UCATS);
+        w_copy(line, 64, L""), w_cat_ascii(line, 64, b);
     } else {
         char b[32];
         sceClibSnprintf(b, sizeof b, "Hidden apps (%d)", hidden_count());
@@ -2483,7 +2559,19 @@ static void opt_line(int r, wchar_t *line) {
         if (r == 3) w_copy(line, 64, L"Location  "), w_cat_ascii(line, 64, a->system ? "vs0:app" : "ux0:app");
         break;
     case OPT_MOVE:
-        w_copy(line, 64, k_cat_names[r]); /* PS3: no mark, opens on the current category */
+        w_copy(line, 64, L""), w_cat_ascii(line, 64, cat_name(move_cat_at(r))); /* PS3: no mark, opens on the current category */
+        break;
+    case OPT_UCAT: {
+        int c = ucat_at(r);
+        w_copy(line, 64, L"");
+        w_cat_ascii(line, 64, c >= 0 ? cat_name(c) : "Create Category");
+        break;
+    }
+    case OPT_UCAT_ITEM:
+        w_copy(line, 64, L"");
+        if (r == 0) w_cat_ascii(line, 64, "Rename");
+        if (r == 1) w_cat_ascii(line, 64, "Icon:  "), w_cat_ascii(line, 64, s_ucat_cur >= NCAT_FIXED ? cat_name(s_ucat_icon[s_ucat_cur - NCAT_FIXED]) : "");
+        if (r == 2) w_cat_ascii(line, 64, s_ucat_del && s_opt_sel == 2 ? "Delete: press again (apps go back)" : "Delete");
         break;
     case OPT_CFG: cfg_line(r, line); break;
     case OPT_WAVE: w_copy(line, 64, L""), w_cat_ascii(line, 64, wave_preset_name(r)); break;
@@ -2547,6 +2635,11 @@ static void opt_draw(void) {
             w_copy(t, 48, L"Name:  ");
             w_cat_ascii(t, 48, s_osk_buf);
             w_cat_ascii(t, 48, "_");
+            s_opt_title->SetString(paf::wstring(t));
+        } else if (s_opt_mode == OPT_UCAT || s_opt_mode == OPT_UCAT_ITEM) {
+            wchar_t t[48];
+            w_copy(t, 48, L"");
+            w_cat_ascii(t, 48, s_opt_mode == OPT_UCAT ? "Custom categories" : cat_name(s_ucat_cur));
             s_opt_title->SetString(paf::wstring(t));
         } else if (s_opt_mode == OPT_EMU) { /* the console the list is for */
             wchar_t t[48];
@@ -2613,7 +2706,8 @@ static void opt_set_mode(int m) {
     s_opt_mode = m;
     s_opt_sel = s_opt_top = 0;
     s_del_armed = 0, s_del_app = -1;
-    if (m == OPT_MOVE && s_opt_app >= 0) s_opt_sel = s_apps[s_opt_app].cat;
+    if (m == OPT_MOVE && s_opt_app >= 0) s_opt_sel = move_row_of(s_apps[s_opt_app].cat);
+    s_ucat_del = 0;
     opt_draw();
 }
 
@@ -2716,6 +2810,8 @@ static void cfg_activate(int r) {
         save_settings();
         xs_log("settings: roms %d", s_roms_on);
         s_roms_rescan = 1; /* after the panel: the lists change under it */
+    } else if (r == 16) {
+        ucat_panel_open(0);
     } else {
         s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
         opt_set_mode(OPT_HIDDEN);
@@ -2750,7 +2846,92 @@ static int name_edit_begin(int id) {
     xs_log("folder %d: keyboard open", id);
     return 1;
 }
+static void name_cat_begin(int c) {
+    const char *cur = cat_exists(c) ? s_ucat_name[c - NCAT_FIXED] : "";
+    s_osk_len = 0;
+    for (; cur[s_osk_len] && s_osk_len < OSK_MAX; s_osk_len++) s_osk_buf[s_osk_len] = cur[s_osk_len];
+    s_osk_buf[s_osk_len] = 0;
+    s_osk_upper = s_osk_len == 0;
+    s_osk_col = 0;
+    s_name_cat = c, s_name_folder = 0;
+    s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
+    opt_set_mode(OPT_NAME);
+    xs_log("custom category %d: keyboard open", c);
+}
+/* a custom category's icon: the texture of the built-in category it borrows */
+static void ucat_tex(int c) {
+    if (c < NCAT_FIXED || c >= NCAT || !s_cat[c]) return;
+    ui::Widget *src = s_cat[s_ucat_icon[c - NCAT_FIXED]];
+    if (!src) return;
+    intrusive_ptr<graph::Surface> t;
+    src->GetTexture(t);
+    if (t.get()) s_cat[c]->SetTexture(t);
+}
+static void ucat_panel_open(int sel_cat) {
+    s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
+    opt_set_mode(OPT_UCAT);
+    for (int r = 0; r < ucat_count(); r++)
+        if (ucat_at(r) == sel_cat) s_opt_sel = r;
+    opt_draw();
+    xs_log("custom categories: %d of %d", ucat_count(), UCATS);
+}
+/* where an app goes without a user choice (as the scan places it) */
+static int default_cat(int i) {
+    const App *a = &s_apps[i];
+    if (a->system == 3) return 7; /* a ROM: Emulators */
+    if (a->system == 2) return 0;
+    return a->system ? system_cat(a->title) : homebrew_cat(a->id, a->title);
+}
+/* its apps and folders back where they came from (folders: Game) */
+static void ucat_delete(int c) {
+    if (!cat_exists(c)) return;
+    int moved = 0;
+    for (int i = 0; i < s_app_count; i++)
+        if (s_apps[i].cat == c || s_apps[i].user_cat == c) s_apps[i].user_cat = -1, s_apps[i].cat = (char)default_cat(i), moved++;
+    for (int k = 0; k < MAX_FOLDERS; k++)
+        if (s_folder_name[k][0] && s_folder_cat[k] == c) s_folder_cat[k] = 4;
+    xs_log("custom category %d \"%s\" deleted, %d apps back", c, cat_name(c), moved);
+    s_ucat_name[c - NCAT_FIXED][0] = 0;
+    s_cat_hidden[c] = 0;
+    if (s_start_cat == c) s_start_cat = -1;
+    if (s_open_folder) folder_close();
+    if (s_selected == c) s_selected = 4, s_item = s_item_cat[4];
+    save_user_cats();
+    save_state(); /* folder categories */
+    save_settings();
+    lists_changed();
+    anim_snap(&s_cat_anim, (float)cat_vpos(s_selected));
+    s_layout_gen++;
+    set_label();
+}
 static void osk_finish(int keep) {
+    if (s_name_cat >= 0) { /* a custom category's name */
+        int c = s_name_cat, was = cat_exists(c);
+        s_name_cat = -1;
+        while (s_osk_len > 0 && s_osk_buf[s_osk_len - 1] == ' ') s_osk_buf[--s_osk_len] = 0;
+        const char *b = s_osk_buf;
+        while (*b == ' ') b++;
+        if (keep && *b && ucat_alloc()) {
+            sceClibStrncpy(s_ucat_name[c - NCAT_FIXED], b, UCAT_NAME - 1);
+            s_ucat_name[c - NCAT_FIXED][UCAT_NAME - 1] = 0;
+            if (!was) s_cat_hidden[c] = 0, s_ucat_icon[c - NCAT_FIXED] = 4; /* Game's icon to start */
+            ucat_tex(c);
+            save_settings();
+            lists_changed();
+            anim_snap(&s_cat_anim, (float)cat_vpos(s_selected));
+            s_layout_gen++; /* on the bar */
+            set_label();
+            xs_log("custom category %d %s \"%s\"", c, was ? "renamed" : "created", s_ucat_name[c - NCAT_FIXED]);
+        }
+        if (was) {
+            s_ucat_cur = c;
+            s_opt_app = -1, s_opt_open = 1;
+            opt_set_mode(OPT_UCAT_ITEM);
+        } else {
+            ucat_panel_open(c);
+        }
+        return;
+    }
     int id = s_name_folder;
     while (s_osk_len > 0 && s_osk_buf[s_osk_len - 1] == ' ') s_osk_buf[--s_osk_len] = 0;
     const char *b = s_osk_buf;
@@ -2898,6 +3079,7 @@ static void opt_apply(void) {
         opt_set_mode(OPT_MENU);
         return;
     case OPT_MOVE:
+        r = move_cat_at(r);
         if (app >= 0 && r >= 0 && r < NCAT && s_apps[app].cat != r) {
             s_apps[app].cat = (char)r;
             s_apps[app].user_cat = (char)r;
@@ -2933,6 +3115,39 @@ static void opt_apply(void) {
             opt_set_mode(OPT_HIDDEN);
         }
         return;
+    case OPT_UCAT: {
+        int c = ucat_at(r);
+        if (c >= 0) {
+            s_ucat_cur = c;
+            opt_set_mode(OPT_UCAT_ITEM);
+        } else { /* Create: the first free slot, named on the keyboard */
+            for (c = NCAT_FIXED; c < NCAT && cat_exists(c); c++) {
+            }
+            if (c < NCAT) name_cat_begin(c);
+        }
+        return;
+    }
+    case OPT_UCAT_ITEM: {
+        int c = s_ucat_cur;
+        if (!cat_exists(c)) return opt_close();
+        if (r == 0) {
+            name_cat_begin(c);
+        } else if (r == 1) { /* the next built-in category's icon */
+            uint8_t *ic = &s_ucat_icon[c - NCAT_FIXED];
+            *ic = (uint8_t)((*ic + 1) % NCAT_FIXED);
+            ucat_tex(c);
+            save_settings();
+            xs_log("custom category %d: icon of %s", c, cat_name(*ic));
+            opt_draw();
+        } else if (!s_ucat_del) {
+            s_ucat_del = 1;
+            opt_draw();
+        } else {
+            ucat_delete(c);
+            ucat_panel_open(0);
+        }
+        return;
+    }
     case OPT_EMU:
         if (s_emu_opts && r < s_emu_n) {
             sceClibStrncpy(s_emu[s_emu_console], s_emu_opts[r], 16);
@@ -2975,6 +3190,8 @@ static void opt_back(void) {
     } else if (s_opt_mode == OPT_WAVE) { /* back: the saved colorway again */
         wave_apply(s_wave_preset, 0.4f);
         opt_close();
+    } else if (s_opt_mode == OPT_UCAT_ITEM) {
+        ucat_panel_open(s_ucat_cur);
     } else {
         opt_close();
     }
@@ -3910,6 +4127,7 @@ static void frame(void *arg) {
     if (boot_done && s_page && !s_theme_loaded) {
         s_theme_loaded = 1;
         load_theme_icons();
+        for (int c = NCAT_FIXED; c < NCAT; c++) ucat_tex(c); /* after the theme: they borrow its icons */
         xs_stage("theme done");
         wave_boot_apply(0.0f); /* again: SceShell reloads its wave values after plugin start (a4b9f00 log) */
         sceIoRemove(GUARD_PATH); /* all steps passed: clear the boot guard */
@@ -4147,7 +4365,7 @@ static void frame(void *arg) {
 
 /* ---------- user theme icons ---------- */
 
-static const char *const k_theme_icons[NCAT] = {"tex_system", "tex_photo", "tex_music",
+static const char *const k_theme_icons[NCAT_FIXED] = {"tex_system", "tex_photo", "tex_music",
                                              "tex_video", "tex_game", "tex_network", "tex_utilities", "tex_emulators"};
 
 /* Texture pool: our plugin has none of its own (NULL, which crashed the
@@ -4389,7 +4607,8 @@ static void open_page(void) {
      * screen: it flashed over the black boot screen (video 0:40.2, user: bug) */
     s_page->SetMetaAlpha(0.0f);
     xs_log("xmb_page: see-through until the intro (no boot flash)");
-    static const char *const ids[NCAT] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5", "xmb_cat_6", "xmb_cat_7"};
+    static const char *const ids[NCAT] = {"xmb_cat_0", "xmb_cat_1", "xmb_cat_2", "xmb_cat_3", "xmb_cat_4", "xmb_cat_5",
+                                          "xmb_cat_6", "xmb_cat_7", "xmb_cat_8", "xmb_cat_9", "xmb_cat_10", "xmb_cat_11"};
     for (int i = 0; i < NCAT; i++) s_cat[i] = s_page->FindChild(ids[i]);
     s_label = (ui::Text *)s_page->FindChild("xmb_cat_label");
     anim_snap(&s_cat_anim, (float)cat_vpos(s_selected));

@@ -39,6 +39,22 @@
         <plane style="xmb_style_icon" texture="tex_cat_emulators" id="xmb_cat_7">
           <layout_hint size="96, 96" />
         </plane>
+        <!-- custom category slot 1: the code gives it a built-in category's texture -->
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_cat_8">
+          <layout_hint size="96, 96" />
+        </plane>
+        <!-- custom category slot 2: the code gives it a built-in category's texture -->
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_cat_9">
+          <layout_hint size="96, 96" />
+        </plane>
+        <!-- custom category slot 3: the code gives it a built-in category's texture -->
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_cat_10">
+          <layout_hint size="96, 96" />
+        </plane>
+        <!-- custom category slot 4: the code gives it a built-in category's texture -->
+        <plane style="xmb_style_icon" texture="tex_cat_game" id="xmb_cat_11">
+          <layout_hint size="96, 96" />
+        </plane>
         <!-- Step 3: soft glow behind the selected item's icon (code places it) -->
         <plane style="xmb_style_icon" texture="tex_focus_glow" id="xmb_focus_glow">
           <layout_hint size="112, 112" />
