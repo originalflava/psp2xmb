@@ -393,7 +393,7 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 /* with ROMs shown, one "<console> emulator" row per console follows */
 static int cfg_rows(void);
 static void emu_line(int c, wchar_t *line);
-static void emu_next(int c);
+static void emu_pick_open(int c);
 static int s_cfg_dirty; /* a setting changed: rebind the rows' text */
 static int s_open_folder;      /* folder shown instead of the category list, 0 = none */
 static int s_folder_ret;       /* category list position to return to */
@@ -864,38 +864,36 @@ static int emu_options(int c, char out[][16], int max) {
     return n;
 }
 static int cfg_rows(void) { return CFG_ROWS + (s_roms_on ? ROM_CONSOLES : 0); }
+/* an emulator choice as the user knows it: the app's own title, or "RetroArch <core>" */
+static void emu_name(const char *x, char *b, int n) {
+    if (x[0] != '#') {
+        sceClibSnprintf(b, n, "RetroArch %s", x);
+        return;
+    }
+    int app = -1;
+    for (int i = 0; i < s_app_count && app < 0; i++)
+        if (!sceClibStrncmp(s_apps[i].id, x + 1, 9)) app = i;
+    int k = 0;
+    if (app >= 0)
+        for (; s_apps[app].title[k] && k < n - 1; k++) b[k] = s_apps[app].title[k] < 128 ? (char)s_apps[app].title[k] : '?';
+    b[k] = 0;
+    if (!k) sceClibSnprintf(b, n, "%s", x + 1);
+}
 static void emu_line(int c, wchar_t *line) {
-    char b[64];
+    char b[64], name[40];
     const char *x = s_emu[c];
     char opt[1][16];
     if (!x[0]) x = emu_options(c, opt, 1) ? opt[0] : "";
     if (!x[0]) sceClibSnprintf(b, sizeof b, "%s:  none installed", k_cores[c].name);
-    else if (x[0] == '#') {
-        int app = -1;
-        for (int i = 0; i < s_app_count && app < 0; i++)
-            if (!sceClibStrncmp(s_apps[i].id, x + 1, 9)) app = i;
-        char t[40];
-        int k = 0;
-        if (app >= 0)
-            for (; s_apps[app].title[k] && k < 39; k++) t[k] = s_apps[app].title[k] < 128 ? (char)s_apps[app].title[k] : '?';
-        t[k] = 0;
-        sceClibSnprintf(b, sizeof b, "%s:  %s", k_cores[c].name, app >= 0 ? t : x + 1);
-    } else sceClibSnprintf(b, sizeof b, "%s:  RetroArch %s", k_cores[c].name, x);
+    else emu_name(x, name, sizeof name), sceClibSnprintf(b, sizeof b, "%s:  %s", k_cores[c].name, name);
     w_copy(line, 64, L""), w_cat_ascii(line, 64, b);
 }
 static void save_settings(void);
-static void emu_next(int c) {
-    char opt[8][16];
-    int n = emu_options(c, opt, 8);
-    if (!n) return;
-    int cur = 0;
-    for (int k = 0; k < n; k++)
-        if (!sceClibStrncmp(opt[k], s_emu[c], 16)) cur = k;
-    if (!s_emu[c][0]) cur = 0;
-    sceClibStrncpy(s_emu[c], opt[(cur + 1) % n], 16);
-    save_settings();
-    xs_log("settings: %s emulator %s (%d/%d, row redrawn)", k_cores[c].name, s_emu[c], (cur + 1) % n + 1, n);
-}
+/* the side panel's emulator list: looked up once when it opens (paf heap,
+ * freed on close), never per draw */
+#define EMU_MAX 8
+static char (*s_emu_opts)[16];
+static int s_emu_n, s_emu_console;
 static char s_core_file[ROM_CONSOLES][40]; /* found core; "" = not looked yet, "-" = none */
 static const char *rom_core_file(int c) {
     if (s_core_file[c][0] == 0) {
@@ -2063,7 +2061,7 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
 /* ---------- the side panel: Options (Triangle) and XMB Settings ----------
  * modes: OPT_MENU (Start / Information / Move to... / Hide), OPT_INFO,
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
-enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME };
+enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU };
 /* OPT_MENU rows depend on what Triangle was pressed on */
 enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
@@ -2234,6 +2232,7 @@ static int opt_count(void) {
     case OPT_HIDDEN: return hidden_count();
     case OPT_WAVE: return wave_preset_count();
     case OPT_NAME: return 6;
+    case OPT_EMU: return s_emu_opts ? s_emu_n : 0;
     }
     return 0;
 }
@@ -2423,6 +2422,15 @@ static void opt_line(int r, wchar_t *line) {
         break;
     case OPT_CFG: cfg_line(r, line); break;
     case OPT_WAVE: w_copy(line, 64, L""), w_cat_ascii(line, 64, wave_preset_name(r)); break;
+    case OPT_EMU: {
+        if (!s_emu_opts || r >= s_emu_n) break;
+        char b[40];
+        emu_name(s_emu_opts[r], b, sizeof b);
+        w_copy(line, 64, L""), w_cat_ascii(line, 64, b);
+        const char *cur = s_emu[s_emu_console];
+        if (cur[0] ? !sceClibStrncmp(cur, s_emu_opts[r], 16) : r == 0) w_cat_ascii(line, 64, "  *"); /* in use */
+        break;
+    }
     case OPT_HIDDEN: {
         int app = hidden_app(r);
         if (app >= 0) w_copy(line, 64, s_apps[app].title);
@@ -2476,6 +2484,11 @@ static void opt_draw(void) {
             w_copy(t, 48, L"Name:  ");
             w_cat_ascii(t, 48, s_osk_buf);
             w_cat_ascii(t, 48, "_");
+            s_opt_title->SetString(paf::wstring(t));
+        } else if (s_opt_mode == OPT_EMU) { /* the console the list is for */
+            wchar_t t[48];
+            w_copy(t, 48, L"");
+            w_cat_ascii(t, 48, k_cores[s_emu_console].name);
             s_opt_title->SetString(paf::wstring(t));
         } else {
             s_opt_title->SetString(paf::wstring(titles[s_opt_mode]));
@@ -2560,6 +2573,26 @@ static void opt_close(void) {
     s_opt_open = 0;
     s_name_folder = 0;
     opt_draw();
+    if (s_emu_opts) sce_paf_free(s_emu_opts), s_emu_opts = NULL, s_emu_n = 0;
+}
+
+/* X on a "<console>: <emulator>" row: the installed choices in the side panel */
+static void emu_pick_open(int c) {
+    if (!s_emu_opts) s_emu_opts = (char (*)[16])sce_paf_malloc(16 * EMU_MAX);
+    if (!s_emu_opts) return;
+    s_emu_n = emu_options(c, s_emu_opts, EMU_MAX);
+    if (!s_emu_n) {
+        sce_paf_free(s_emu_opts), s_emu_opts = NULL;
+        xs_log("settings: %s: no emulator installed", k_cores[c].name);
+        return;
+    }
+    s_emu_console = c;
+    s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
+    opt_set_mode(OPT_EMU);
+    for (int k = 0; k < s_emu_n; k++)
+        if (s_emu[c][0] && !sceClibStrncmp(s_emu_opts[k], s_emu[c], 16)) s_opt_sel = k;
+    opt_draw();
+    xs_log("settings: %s emulator list (%d choices)", k_cores[c].name, s_emu_n);
 }
 
 /* moving in the Colour panel previews the colorway (not Original: Sony's
@@ -2571,8 +2604,7 @@ static void wave_preview(void) {
 /* X on an in-place XMB Settings row */
 static void cfg_activate(int r) {
     if (r >= CFG_ROWS) {
-        emu_next(r - CFG_ROWS);
-        s_cfg_dirty = 1; /* the row shows the new emulator (it kept the old text: user) */
+        emu_pick_open(r - CFG_ROWS); /* a list, not X-cycling (user) */
         return;
     }
     if (r == 0) {
@@ -2837,6 +2869,15 @@ static void opt_apply(void) {
         } else {
             opt_set_mode(OPT_HIDDEN);
         }
+        return;
+    case OPT_EMU:
+        if (s_emu_opts && r < s_emu_n) {
+            sceClibStrncpy(s_emu[s_emu_console], s_emu_opts[r], 16);
+            save_settings();
+            xs_log("settings: %s emulator %s (picked from the list)", k_cores[s_emu_console].name, s_emu[s_emu_console]);
+            s_cfg_dirty = 1; /* the row shows it */
+        }
+        opt_close();
         return;
     case OPT_WAVE: /* keep the previewed colorway */
         s_wave_preset = r;
