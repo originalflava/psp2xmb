@@ -1521,6 +1521,9 @@ static int s_launch_frames; /* >0 while a launch is under way */
  * and hides the page, even once SceShell has left the home screen */
 #define LAUNCH_FADE_US 200000
 static uint64_t s_launch_fade_t;
+#define RETURN_FADE_US 200000
+static uint64_t s_return_fade_t; /* #20: the fade-in back home */
+static int s_intro_done; /* the coldboot intro has run: later shows fade in */
 static void launch_fade_out(void) {
     if (s_page) s_launch_fade_t = now_us();
 }
@@ -3950,13 +3953,12 @@ static void frame(void *arg) {
     int vis = home_shown && !s_overlays && !qm;
     { /* Step 8 (try): PS3-style coldboot - the XMB fades in over the wave the
        * first time it shows after boot (eased, 1.4 s) */
-        static int intro_done;
         static uint64_t intro_t;
-        if (vis && !intro_done && s_page && !s_launch_fade_t) {
+        if (vis && !s_intro_done && s_page && !s_launch_fade_t) {
             uint64_t n = now_us();
             if (!intro_t) intro_t = n;
             float q = (float)(n - intro_t) / 1400000.0f;
-            if (q >= 1.0f) q = 1.0f, intro_done = 1, xs_log("coldboot intro: done");
+            if (q >= 1.0f) q = 1.0f, s_intro_done = 1, xs_log("coldboot intro: done");
             s_page->SetMetaAlpha(q * q * (3.0f - 2.0f * q));
         }
     }
@@ -4116,7 +4118,20 @@ static void frame(void *arg) {
         if (lt > 8000) s_lt_over8++;
     }
     update_background();
-    if (s_show_next && ++s_show_next > 2) s_show_next = 0, s_page->Show();
+    if (s_show_next && ++s_show_next > 2) {
+        s_show_next = 0, s_page->Show();
+        /* #20, PS3: back from a game or LiveArea the XMB fades in (it was cut in) */
+        if (s_intro_done) s_page->SetMetaAlpha(0.0f), s_return_fade_t = now_us();
+    }
+    if (s_return_fade_t) {
+        float p = (float)(now_us() - s_return_fade_t) / RETURN_FADE_US;
+        if (p >= 1.0f || s_launch_fade_t) {
+            s_return_fade_t = 0;
+            if (!s_launch_fade_t) s_page->SetMetaAlpha(1.0f);
+            static int logged;
+            if (!logged++) xs_log("return: XMB faded in over %d ms", RETURN_FADE_US / 1000);
+        } else s_page->SetMetaAlpha(p * p * (3.0f - 2.0f * p));
+    }
 }
 
 /* ---------- user theme icons ---------- */
