@@ -1863,7 +1863,7 @@ static void folder_open(int id) {
         w[q] = 0;
         s_crumb->SetString(paf::wstring(w));
     }
-    xs_log("folder %d open (%d apps)", id, s_flist_n);
+    xs_log("folder %d open (%d apps), other categories fade out", id, s_flist_n);
 }
 
 static void cfg_inplace_open(void) {
@@ -1959,8 +1959,9 @@ static void layout_bar(void) {
         /* PS3 (user's screenshot): the selected category nearly solid, every
          * other one see-through grey, the far ones fading out */
         float alpha = d <= 1.0f ? 0.5f + 0.42f * f : d <= 3.0f ? 0.5f : d <= 4.0f ? 0.5f - 0.25f * (d - 3.0f) : 0.25f;
-        /* in a folder / XMB Settings the bar stays, faded (PS3: ~25%) */
-        if (i != s_selected) alpha *= (1.0f - DIM_FADE * s_dim) * (1.0f - 0.5f * fa);
+        /* #10, PS3: in a folder / XMB Settings the other categories fade out
+         * (only the parent stays, stepped left); they stayed at 50% */
+        if (i != s_selected) alpha *= (1.0f - DIM_FADE * s_dim) * (1.0f - fa);
         float fx = 0.0f; /* in a folder: the category steps 128 px left, 0.83x */
         if (i == s_selected) fx = -128.0f * fa, scale *= 1.0f - 0.17f * fa;
         if (s_arrange == 2 && i == s_selected) scale *= 1.15f, y += 8.0f, alpha = 1.0f; /* lifted: being carried */
