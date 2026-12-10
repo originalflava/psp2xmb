@@ -806,20 +806,43 @@ static void build_lists(void) {
 }
 
 /* RetroArch Vita cores, by folder name or file extension */
-struct RomCore { const char *core; const char *words; };
+/* cores: candidates in order, the first one in ux0:app/RETROVITA is used */
+struct RomCore { const char *name; const char *cores; const char *words; };
 static const RomCore k_cores[] = {
-    {"fceumm", "nes fc famicom nintendo .nes .fds .unf"},
-    {"snes9x2005", "snes sfc superfamicom super nintendo .smc .sfc .swc .fig"},
-    {"gambatte", "gb gbc gameboy .gb .gbc .dmg"},
-    {"mgba", "gba advance .gba"},
-    {"genesis_plus_gx", "genesis megadrive md mastersystem sms gamegear gg segacd sega .md .gen .smd .sms .gg .sg"},
-    {"pcsx_rearmed", "psx ps1 playstation .cue .pbp .chd .m3u"},
-    {"mednafen_pce_fast", "pce pcengine turbografx tg16 .pce"},
-    {"mednafen_ngp", "ngp ngpc neogeopocket .ngp .ngc"},
-    {"mednafen_wswan", "wonderswan ws wsc .ws .wsc"},
-    {"stella2014", "atari2600 a2600 2600 .a26"},
-    {"fbalpha2012", "arcade fba fbneo mame neogeo cps1 cps2 .zip"},
+    {"NES", "fceumm nestopia quicknes", "nes fc famicom nintendo .nes .fds .unf"},
+    {"SNES", "snes9x2005 snes9x2010 snes9x2002 snes9x", "snes sfc superfamicom super .smc .sfc .swc .fig"},
+    {"Game Boy", "gambatte mgba", "gb gbc gameboy .gb .gbc .dmg"},
+    {"Game Boy Advance", "mgba gpsp vba_next", "gba advance .gba"},
+    {"Mega Drive", "genesis_plus_gx picodrive", "genesis megadrive md mastersystem sms gamegear gg segacd sega .md .gen .smd .sms .gg .sg"},
+    {"PlayStation", "pcsx_rearmed", "psx ps1 playstation .cue .pbp .chd .m3u"},
+    {"PC Engine", "mednafen_pce_fast", "pce pcengine turbografx tg16 .pce"},
+    {"Neo Geo Pocket", "mednafen_ngp", "ngp ngpc neogeopocket .ngp .ngc"},
+    {"WonderSwan", "mednafen_wswan", "wonderswan ws wsc .ws .wsc"},
+    {"Atari 2600", "stella2014 stella", "atari2600 a2600 2600 .a26"},
+    {"Arcade", "fbalpha2012 fbneo mame2003_plus mame2003 fbalpha", "arcade fba fbneo mame neogeo cps1 cps2 .zip"},
 };
+#define ROM_CONSOLES 11
+static char s_core_file[ROM_CONSOLES][40]; /* found core; "" = not looked yet, "-" = none */
+static const char *rom_core_file(int c) {
+    if (s_core_file[c][0] == 0) {
+        s_core_file[c][0] = '-'; /* looked: none */
+        for (const char *p = k_cores[c].cores; *p;) {
+            const char *e = p;
+            while (*e && *e != ' ') e++;
+            char f[40], path[80];
+            sceClibSnprintf(f, sizeof f, "%.*s_libretro.self", (int)(e - p), p);
+            sceClibSnprintf(path, sizeof path, "ux0:app/RETROVITA/%s", f);
+            SceIoStat st;
+            if (sceIoGetstat(path, &st) >= 0) {
+                sceClibStrncpy(s_core_file[c], f, sizeof s_core_file[c]);
+                break;
+            }
+            p = *e ? e + 1 : e;
+        }
+        xs_log("roms: %s core %s", k_cores[c].name, s_core_file[c][0] == '-' ? "not found" : s_core_file[c]);
+    }
+    return s_core_file[c][0] == '-' ? NULL : s_core_file[c];
+}
 #define NCORES ((int)(sizeof k_cores / sizeof k_cores[0]))
 static int word_in(const char *words, const char *w) { /* w is lower case */
     int n = sceClibStrnlen(w, 32);
@@ -859,7 +882,7 @@ static void add_rom(const char *dir, const char *folder, const char *file) {
     int core = rom_core(folder, file);
     if (core < 0) return;
     int k = s_rom_n++;
-    sceClibSnprintf(s_rom_path[k], 96, "%s/%s", dir, file);
+    sceClibSnprintf(s_rom_path[k], 96, "ux0:/%s/%s", dir + 4, file); /* ux0:/roms/... as RetroArch launchers pass it */
     s_rom_core[k] = (short)core;
     int i = s_app_count++;
     App *a = &s_apps[i];
@@ -1396,11 +1419,22 @@ static void launch_app(int app, int direct) {
     }
     if (s_apps[app].system == 3) { /* a ROM: RetroArch with core + content */
         int k = s_rom_of[app];
+        const char *core = rom_core_file(s_rom_core[k]);
+        if (!core) {
+            xs_log("rom %s: no %s core in ux0:app/RETROVITA", s_rom_path[k], k_cores[s_rom_core[k]].name);
+            return;
+        }
         char u[256];
-        sceClibSnprintf(u, sizeof u, "psgm:play?titleid=RETROVITA&param=app0:/%s_libretro.self&param2=%s", k_cores[s_rom_core[k]].core, s_rom_path[k]);
+        sceClibSnprintf(u, sizeof u, "psgm:play?titleid=RETROVITA&param=app0:/%s&param2=%s", core, s_rom_path[k]);
+        /* a suspended RetroArch only resumes and drops the parameters: closed first */
+        if (s_running_app >= 0 && !sceClibStrncmp(s_apps[s_running_app].id, "RETROVITA", 9)) {
+            int d = sceAppMgrDestroyOtherApp();
+            xs_log("rom: RetroArch was suspended, closed 0x%08X", d);
+            sceKernelDelayThread(300 * 1000);
+        }
         if (s_page) s_page->Hide();
         s_launch_frames = 1;
-        int r = sceAppMgrLaunchAppByUri(0x20000, u);
+        int r = sceAppMgrLaunchAppByUri(0xFFFFF, u); /* the flags RetroArch launchers (RetroFlow) use */
         xs_log("rom %s: 0x%08X", u, r);
         if (r < 0 && s_page) s_page->Show(), s_launch_frames = 0;
         return;
