@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- xmbshell resources. Build: psp2cxml-tool xmbshell.xml
+<!-- psp2xmb resources. Build: psp2cxml-tool psp2xmb.xml
      paf layout: origin at the screen centre, y up. -->
-<resource version="0.1" type="normal" id="xmbshell_plugin">
+<resource version="0.1" type="normal" id="psp2xmb_plugin">
   <pagetable>
     <page id="xmb_page">
       <plane style="xmb_style_clear" id="xmb_root">

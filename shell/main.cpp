@@ -1,4 +1,4 @@
-/* xmbshell.suprx (under *main): the XMB home screen, inside SceShell.
+/* psp2xmb.suprx (under *main): the XMB home screen, inside SceShell.
  *
  * 0.2: loads our RCO as a paf plugin, opens the XMB page (category bar for
  * now) and hides SceShell's bubble layer. Wave, status bar, Quick Menu,
@@ -36,15 +36,15 @@
 
 using namespace paf;
 
-#define RCO_PATH "ur0:data/xmbshell/xmbshell.rco"
+#define RCO_PATH "ur0:data/psp2xmb/psp2xmb.rco"
 /* Icons of a PSP theme, if the user put them here (file names as the theme's
  * own extracted textures, e.g. tex_game.32bit.png). Never shipped with
- * xmbshell: the user's own files. */
-#define THEME_DIR "ux0:data/xmbshell/theme/"
-#define THEME_DIR_UR0 "ur0:data/xmbshell/theme/"
-#define LOG_PATH_UR0 "ur0:data/xmbshell/xmbshell.log"
-#define LOG_PATH "ux0:data/xmbshell.log"
-#define GUARD_PATH "ux0:data/xmbshell.boot"
+ * psp2xmb: the user's own files. */
+#define THEME_DIR "ux0:data/psp2xmb/theme/"
+#define THEME_DIR_UR0 "ur0:data/psp2xmb/theme/"
+#define LOG_PATH "ur0:data/psp2xmb/psp2xmb.log"
+#define LOG_PATH_OLD "ur0:data/psp2xmb/psp2xmb.old.log"
+#define GUARD_PATH "ux0:data/psp2xmb.boot"
 
 #define HASH_HOME_PAGE 0x5E9535B3u
 #define HASH_BUBBLES 0xCBD8EDA5u
@@ -60,7 +60,7 @@ void operator delete(void *p, unsigned int) { sce_paf_free(p); }
 static ui::Widget *s_statusbar; /* SceShell's status bar page (indicator_plugin) */
 static int s_input_owned;
 
-/* Log lines go to two files (ur0 next to the RCO, and ux0). Until the
+/* Log lines go to ur0:data/psp2xmb/psp2xmb.log, next to the RCO. Until the
  * log thread runs (after `theme done`) each line is written at once, so a
  * boot crash still leaves its trail. After that, lines collect in a 4 KB
  * heap buffer and the log thread writes them once a second: no file I/O on
@@ -73,21 +73,24 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
 }
 
 static void log_write(const char *buf, int n) {
-    static const char *const paths[2] = {LOG_PATH_UR0, LOG_PATH};
-    for (int i = 0; i < 2; i++) {
-        SceUID fd = sceIoOpen(paths[i], SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
-        if (fd >= 0) {
-            sceIoWrite(fd, buf, n);
-            sceIoClose(fd);
-        }
+    SceUID fd = sceIoOpen(LOG_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
+    if (fd >= 0) {
+        sceIoWrite(fd, buf, n);
+        sceIoClose(fd);
     }
+}
+/* each boot starts a new log; the last one stays as psp2xmb.old.log, so a
+ * session that crashed and rebooted the Vita is still there to attach */
+extern "C" void xs_log_new_session(void) {
+    sceIoRemove(LOG_PATH_OLD);
+    sceIoRename(LOG_PATH, LOG_PATH_OLD);
 }
 
 extern "C" void xs_log(const char *fmt, ...) {
@@ -132,7 +135,7 @@ static int log_thread(SceSize, void *) {
 
 static void start_log_thread(void) {
     char *a = (char *)sce_paf_malloc(LOG_RING), *b = (char *)sce_paf_malloc(LOG_RING);
-    SceUID t = a && b ? sceKernelCreateThread("xmbshell_log", log_thread, 0xA0, 0x2000, 0, 0, NULL) : -1;
+    SceUID t = a && b ? sceKernelCreateThread("psp2xmb_log", log_thread, 0xA0, 0x2000, 0, 0, NULL) : -1;
     if (t < 0) {
         if (a) sce_paf_free(a);
         if (b) sce_paf_free(b);
@@ -146,7 +149,7 @@ static void start_log_thread(void) {
 }
 
 /* Boot trail: each step is appended to the boot guard file. If the Vita
- * crashes, the next boot renames it to ux0:data/xmbshell.crash.txt, and its
+ * crashes, the next boot renames it to ux0:data/psp2xmb.crash.txt, and its
  * last line is the step that crashed. */
 extern "C" void xs_stage(const char *step) {
     SceUID fd = sceIoOpen(GUARD_PATH, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_APPEND, 0666);
@@ -675,10 +678,10 @@ static void scan_dir(const char *base, int system, Scratch &sfo) {
     xs_log("apps: %d in %s", added, base);
 }
 
-/* ---------- the user's own placement: ux0:data/xmbshell/categories.txt ---------- */
+/* ---------- the user's own placement: ux0:data/psp2xmb/categories.txt ---------- */
 /* one line per moved app: "<TITLEID> <category 0-7>", or "<TITLEID> h" for hidden */
 
-#define CATS_PATH "ux0:data/xmbshell/categories.txt"
+#define CATS_PATH "ux0:data/psp2xmb/categories.txt"
 
 static void load_user_cats(void) {
     Scratch s(16384);
@@ -731,13 +734,13 @@ static void save_user_cats(void) {
             on += sceClibSnprintf(out + on, sout.n - on, "%s %c\n", s_apps[i].id, (char)('0' + s_apps[i].user_cat)); /* one char: 10, 11 too */
         if (s_apps[i].hidden && on + 14 < sout.n) on += sceClibSnprintf(out + on, sout.n - on, "%s h\n", s_apps[i].id);
     }
-    sceIoMkdir("ux0:data/xmbshell", 0777);
+    sceIoMkdir("ux0:data/psp2xmb", 0777);
     write_file(CATS_PATH, out, on);
 }
 
-/* ---------- last played: ux0:data/xmbshell/played.txt, "<TITLEID> <order>" ---------- */
+/* ---------- last played: ux0:data/psp2xmb/played.txt, "<TITLEID> <order>" ---------- */
 
-#define PLAYED_PATH "ux0:data/xmbshell/played.txt"
+#define PLAYED_PATH "ux0:data/psp2xmb/played.txt"
 static int s_played_max;
 
 static void load_played(void) {
@@ -783,7 +786,7 @@ static int app_before(int a, int b) {
     return wless(s_apps[a].title, s_apps[b].title);
 }
 
-/* ux0:data/xmbshell/apps.txt: every app found, to vet the lists:
+/* ux0:data/psp2xmb/apps.txt: every app found, to vet the lists:
  * "<TITLEID> <category> <u|s> <title>" (u = ux0:app, s = system) */
 void w_copy(wchar_t *d, int n, const wchar_t *a);
 static void dump_apps(void) {
@@ -800,7 +803,7 @@ static void dump_apps(void) {
         on += sceClibSnprintf(s.p + on, s.n - on, "%s %-9s %s %s%s\n", a->id, cat_name(a->cat),
                               a->system ? "s" : "u", t, a->hidden ? "  (hidden)" : "");
     }
-    write_file("ux0:data/xmbshell/apps.txt", s.p, on);
+    write_file("ux0:data/psp2xmb/apps.txt", s.p, on);
 }
 
 /* per-category lists: last played first, then by title */
@@ -1252,7 +1255,7 @@ static void scan_apps(void) {
         /* our own entry in Settings: the XMB's settings */
         App *a = &s_apps[s_app_count++];
         sce_paf_memset(a, 0, sizeof *a);
-        sceClibMemcpy(a->id, "XMBSHELL0", 10);
+        sceClibMemcpy(a->id, "PSP2XMB0", 10);
         w_copy(a->title, 64, L"XMB Settings");
         a->system = 2;
         a->cat = 0;
@@ -1293,7 +1296,7 @@ static void cfg_line(int r, wchar_t *line);
 
 /* Retail games' own sce_sys files are encrypted: LiveArea's plain copy in
  * ur0:appmeta comes first (as VitaXMB does), then the app's own folder. */
-/* PS3 icons for Sony's apps (user): ur0:data/xmbshell/icons/sys_<name>.png
+/* PS3 icons for Sony's apps (user): ur0:data/psp2xmb/icons/sys_<name>.png
  * (tools/ps3_icons.py) when on the card, else the app's own icon. Looked up
  * once per app; a missing file is logged once. */
 static const char *const k_sys_ps3[][2] = {{"settings", "settings"}, {"friends", "friends"}, {"remote play", "remoteplay"},
@@ -1303,7 +1306,7 @@ static const char *sys_ps3_name(int app) {
     if (s_apps[app].system == 2) {
         if (s_xmbset_icon < 0) {
             SceIoStat st;
-            s_xmbset_icon = sceIoGetstat("ur0:data/xmbshell/icons/cat_xmbsettings.png", &st) >= 0;
+            s_xmbset_icon = sceIoGetstat("ur0:data/psp2xmb/icons/cat_xmbsettings.png", &st) >= 0;
         }
         return s_xmbset_icon ? "xmbsettings" : NULL;
     }
@@ -1314,7 +1317,7 @@ static const char *sys_ps3_name(int app) {
             unsigned b = 1u << i;
             if (!(known & b)) {
                 char p[64];
-                sceClibSnprintf(p, sizeof p, "ur0:data/xmbshell/icons/sys_%s.png", k_sys_ps3[i][1]);
+                sceClibSnprintf(p, sizeof p, "ur0:data/psp2xmb/icons/sys_%s.png", k_sys_ps3[i][1]);
                 SceIoStat st;
                 known |= b;
                 if (sceIoGetstat(p, &st) >= 0) have |= b;
@@ -1334,21 +1337,21 @@ static void icons_boot_check(void) {
     int n = 0, k = 0;
     miss[0] = 0;
     for (unsigned i = 0; i < sizeof f / sizeof f[0]; i++) {
-        sceClibSnprintf(p, sizeof p, "ur0:data/xmbshell/icons/%s.png", f[i]);
+        sceClibSnprintf(p, sizeof p, "ur0:data/psp2xmb/icons/%s.png", f[i]);
         SceIoStat st;
         if (sceIoGetstat(p, &st) >= 0) continue;
         k++;
         if (n < (int)sizeof miss - 20) n += sceClibSnprintf(miss + n, sizeof miss - n, "%s%s", n ? " " : "", f[i]);
     }
-    if (k) xs_log("icons: %d of %d PS3 icon files missing in ur0:data/xmbshell/icons/, using built-in: %s", k, (int)(sizeof f / sizeof f[0]), miss);
+    if (k) xs_log("icons: %d of %d PS3 icon files missing in ur0:data/psp2xmb/icons/, using built-in: %s", k, (int)(sizeof f / sizeof f[0]), miss);
     else xs_log("icons: all %d PS3 icon files found", (int)(sizeof f / sizeof f[0]));
 }
 static void icon_src_path(int app, char *out, int size) {
     const char *ps3 = sys_ps3_name(app);
     if (ps3) {
         /* user: the XMB Settings row has its own icon (n48), the category the wrench */
-        if (s_apps[app].system == 2) sceClibSnprintf(out, size, "ur0:data/xmbshell/icons/cat_xmbsettings.png");
-        else sceClibSnprintf(out, size, "ur0:data/xmbshell/icons/sys_%s.png", ps3);
+        if (s_apps[app].system == 2) sceClibSnprintf(out, size, "ur0:data/psp2xmb/icons/cat_xmbsettings.png");
+        else sceClibSnprintf(out, size, "ur0:data/psp2xmb/icons/sys_%s.png", ps3);
         return;
     }
     sceClibSnprintf(out, size, "ur0:appmeta/%s/icon0.png", s_apps[app].id);
@@ -1401,7 +1404,7 @@ static volatile int s_cache_done; /* all apps processed */
 /* App icons (ur0:appmeta/<id>/icon0.png), decoded on demand: a small cache
  * keeps the ones around the selection. Zeroed memory is a valid empty
  * intrusive_ptr, so no constructors are needed. */
-#define CACHE_DIR "ux0:data/xmbshell/cache/"
+#define CACHE_DIR "ux0:data/psp2xmb/cache/"
 #define ICON_CACHE 8 /* 64x64 icons, 16 KB each (user: 32 KB back); the farthest of the 9 rows waits */
 static int s_icon_app[ICON_CACHE];
 static int s_icon_gen[ICON_CACHE];
@@ -1487,7 +1490,7 @@ static int pf_take(int app, const char *cache, uint8_t **buf, int *size) {
         sce_paf_memset(s_pf, 0, sizeof(IconPf) * ICON_PF);
     }
     if (!s_pf_thread) {
-        SceUID t = sceKernelCreateThread("xmbshell_iconpf", pf_thread, 0xA0, 0x2000, 0, 0, NULL);
+        SceUID t = sceKernelCreateThread("psp2xmb_iconpf", pf_thread, 0xA0, 0x2000, 0, 0, NULL);
         s_pf_thread = t >= 0 && sceKernelStartThread(t, 0, NULL) >= 0 ? 1 : -1;
         xs_log("icons: prefetch thread %s (0x%08X), icon files read off the UI thread", s_pf_thread > 0 ? "started" : "failed", t);
     }
@@ -2074,7 +2077,7 @@ static void launch_app(int app, int direct) {
 
 static float s_scroll;
 static void set_label(void);
-#define STATE_PATH "ux0:data/xmbshell/state.txt"
+#define STATE_PATH "ux0:data/psp2xmb/state.txt"
 /* category steps only mark the state dirty; frame() writes it once the XMB
  * has been still for a moment (no file write on the UI thread per press) */
 static int s_state_dirty;
@@ -2629,7 +2632,7 @@ static void folder_cycle_name(int id) {
 static int s_opt_mode, s_opt_top; /* s_opt_top: first row shown (scrolling lists) */
 
 /* (s_cat_hidden: declared with the category bar) */
-#define XS_SETTINGS_PATH "ux0:data/xmbshell/settings.txt"
+#define XS_SETTINGS_PATH "ux0:data/psp2xmb/settings.txt"
 /* wave colorways (wave.cpp k_tints): 0 = Silver (default); XMB Settings > Wave */
 extern "C" int wave_apply(int preset, float secs);
 extern "C" void wave_set_ribbon_off(int off);
@@ -3059,7 +3062,7 @@ static void app_uninstall(int app) {
     sceClibMemcpy(s_uninst_id, s_apps[app].id, 10);
     s_uninst_id[9] = 0;
     s_uninst_state = 1;
-    SceUID t = sceKernelCreateThread("xmbshell_delete", uninst_thread, 0xA0, 0x4000, 0, 0, NULL);
+    SceUID t = sceKernelCreateThread("psp2xmb_delete", uninst_thread, 0xA0, 0x4000, 0, 0, NULL);
     if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) s_uninst_state = 0, xs_log("delete %s: thread 0x%08X", s_uninst_id, t);
     else xs_log("delete %s: started", s_uninst_id);
 }
@@ -4840,8 +4843,8 @@ static int livearea_press(void) {
     s_tap_release = 2;
     return 1;
 }
-#define GATE_PENDING "ux0:data/xmbshell/la_gate.pending"
-#define GATE_OFF "ux0:data/xmbshell/la_gate.off"
+#define GATE_PENDING "ux0:data/psp2xmb/la_gate.pending"
+#define GATE_OFF "ux0:data/psp2xmb/la_gate.off"
 static uint64_t s_gate_t, s_gate_gone;
 static char s_gate_id[10];
 static void gate_disable(const char *why) {
@@ -5026,10 +5029,10 @@ static void wave_clock_tick(int month, int day, int hour, int minute) {
     if (first || minute % 10 == 0) wave_apply(s_wave_preset, first ? 0.0f : 3.0f);
     first = 0;
 }
-#define WAVE_LATCH "ux0:data/xmbshell/wave.try"
+#define WAVE_LATCH "ux0:data/psp2xmb/wave.try"
 /* Step 4 wave preset, inside the boot guard plus its own latch: if a boot
  * died in it, the latch file stays and the wave is never tried again (until
- * the user deletes ux0:data/xmbshell/wave.try). First tried at plugin start,
+ * the user deletes ux0:data/psp2xmb/wave.try). First tried at plugin start,
  * before the home screen, so the boot shows the preset rather than a fade. */
 static void wave_boot_apply(float secs) {
     static int latched;
@@ -5109,9 +5112,9 @@ static void hide_bubbles(const char *when) {
             ui::Widget *dots = find_hash(s_home, HASH_PAGE_DOTS, 0);
             if (dots) dots->Hide();
             s_bubbles_hidden = 1;
-            xs_log("bubbles hidden %s (dots %p)", when, dots);
+            xs_log("home: bubbles hidden %s", when);
             int lines = 0;
-            bubble_dump(bubbles, 0, &lines);
+            if (s_log_verbose) bubble_dump(bubbles, 0, &lines);
         }
     }
     if (s_home_veil && (s_bubbles_hidden || now_us() - s_veil_t > 1500000)) { /* was 3 s: the bubbles are only found once it lifts */
@@ -5273,8 +5276,8 @@ static void frame(void *arg) {
         if (vis) rescan_if_installed();
         if (vis) update_running_app();
         xs_log("home visible %d", vis);
-        if (vis) notice_probe(s_home);
-        if (vis && s_app_count) home_probe();
+        if (vis && s_log_verbose) notice_probe(s_home); /* widget dumps: Debug log only */
+        if (vis && s_app_count && s_log_verbose) home_probe();
         log_mem(vis ? "home" : "away", 1);
         s_mem_due[0] = now_us() + 2000000, s_mem_due[1] = now_us() + 10000000;
         if (s_lt_count) {
@@ -5373,7 +5376,7 @@ static void frame(void *arg) {
     }
     statusbar_fade(owned || on_la); /* user: the black status bar off on LiveAreas too */
     static int dumped;
-    if (owned && !dumped && s_statusbar) {
+    if (owned && !dumped && s_statusbar && s_log_verbose) {
         int lines = 0;
         dumped = 1;
         sb_dump(s_statusbar, 0, &lines);
@@ -5592,7 +5595,7 @@ static void icon_cache_name(int app, char *out, int size) {
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
 static int cache_thread(SceSize, void *) {
-    sceIoMkdir("ux0:data/xmbshell", 0777);
+    sceIoMkdir("ux0:data/psp2xmb", 0777);
     sceIoMkdir(CACHE_DIR, 0777);
     char path[64], name[32];
     int made = 0;
@@ -5624,7 +5627,7 @@ static int cache_thread(SceSize, void *) {
 }
 
 static void start_cache_thread(void) {
-    SceUID t = sceKernelCreateThread("xmbshell_cache", cache_thread, 0xA0, 0x10000, 0, 0, NULL);
+    SceUID t = sceKernelCreateThread("psp2xmb_cache", cache_thread, 0xA0, 0x10000, 0, 0, NULL);
     if (t >= 0) sceKernelStartThread(t, 0, NULL);
     else xs_log("cache thread: create failed 0x%08X", t);
 }
@@ -5634,7 +5637,7 @@ static void start_cache_thread(void) {
  * screen is up, not during plugin start. */
 /* PS3 icons: the rco holds them at 64 px (16 KB each, all 8 resident);
  * the SELECTED category alone gets its 96 px copy from
- * ur0:data/xmbshell/icons/ (+36 KB, our own pool only), swapped in once the
+ * ur0:data/psp2xmb/icons/ (+36 KB, our own pool only), swapped in once the
  * bar has rested on it for 10 frames, the 64 px one put back on the old */
 static const char *const k_cat_hd[NCAT_FIXED] = {"cat_settings", "cat_photo", "cat_music", "cat_video",
                                                  "cat_game", "cat_network", "cat_utilities", "cat_emulators"};
@@ -5659,7 +5662,7 @@ static void cat_hd_update(void) {
     hd = want;
     if (hd < 0 || !s_cat[hd]) return;
     char path[80];
-    sceClibSnprintf(path, sizeof path, "ur0:data/xmbshell/icons/%s.png", k_cat_hd[hd]);
+    sceClibSnprintf(path, sizeof path, "ur0:data/psp2xmb/icons/%s.png", k_cat_hd[hd]);
     intrusive_ptr<graph::Surface> surf;
     graph::SurfacePool *pool = s_plugin ? s_plugin->surface_pool : NULL; /* never SceShell's shared pool */
     int32_t err = 0;
@@ -5812,7 +5815,7 @@ static void open_page(void) {
     xs_stage("layout");
     layout_bar();
     xs_stage("page ready");
-    xs_log("xmb_page open: cats %p..%p label %p", s_cat[0], s_cat[5], s_label);
+    xs_log("boot: XMB page ready");
 }
 
 static void plugin_start_cb(Plugin *plugin) {
@@ -5822,7 +5825,7 @@ static void plugin_start_cb(Plugin *plugin) {
     }
     xs_stage("plugin started");
     s_plugin = plugin;
-    xs_log("plugin started: own surface pool %p", surface_pool());
+    xs_log("boot: plugin started, %s surface pool", surface_pool() ? "own" : "shared");
     load_settings(); /* the wave key, before the home screen; loaded again at boot_done */
     wave_boot_apply(0.0f);
     open_page();
@@ -5851,12 +5854,12 @@ struct InitParam2Raw {
     int32_t unk_0C;
 };
 
-/* Texture memory in KB from ux0:data/xmbshell/pool.txt (a number), to find
+/* Texture memory in KB from ux0:data/psp2xmb/pool.txt (a number), to find
  * what retail games can live with; XS_SURFACE_POOL when the file is absent.
  * 0 = paf's default (no own pool: icons won't load). */
 static int pool_kb(void) {
     char b[16] = {0};
-    SceUID fd = sceIoOpen("ux0:data/xmbshell/pool.txt", SCE_O_RDONLY, 0);
+    SceUID fd = sceIoOpen("ux0:data/psp2xmb/pool.txt", SCE_O_RDONLY, 0);
     if (fd < 0) return XS_SURFACE_POOL / 1024;
     sceIoRead(fd, b, sizeof b - 1);
     sceIoClose(fd);
@@ -5874,7 +5877,7 @@ static void plugin_set_param(Plugin::InitParam2 *ip) {
 
 static void plugin_load(void) {
     Plugin::InitParam param;
-    param.name = "xmbshell_plugin";
+    param.name = "psp2xmb_plugin";
     param.resource_file = RCO_PATH;
     param.caller_name = "__main__";
     param.start_func = plugin_start_cb;
@@ -5898,7 +5901,7 @@ static uint32_t s_overlay[MAX_OVERLAYS];
  * Adrenaline exits): everything found in the old one is gone with it. */
 extern "C" void xs_set_home(void *scene) {
     if (s_home != scene) {
-        if (s_home) xs_log("new home page %p (was %p)", scene, s_home);
+        if (s_home) xs_log("home: SceShell opened a new home page");
         s_strip = NULL;
         s_bubbles_hidden = 0; /* hide the new page's bubbles too */
         s_bubble_root = NULL;
@@ -6012,8 +6015,7 @@ static void crash_checks(int home_shown, int qm) {
     if (home_ok == 0 || strip_ok == 0) {
         static int warned;
         if (warned++ < 5) /* the home pointer is only reported (nothing would set it again); the strip is found again */
-            xs_log("check P0-1: STALE %s%s (home %p strip %p)", home_ok == 0 ? "home " : "", strip_ok == 0 ? "strip: found again" : "",
-                   (void *)s_home, (void *)s_strip);
+            xs_log("check P0-1: STALE %s%s", home_ok == 0 ? "home " : "", strip_ok == 0 ? "strip: found again" : "");
         if (strip_ok == 0) s_strip = NULL;
     }
     if (s_overlays && home_shown && !qm) {
@@ -6032,7 +6034,6 @@ extern "C" void xs_set_close_plugin(void *p) { s_close_plugin = p; }
 extern "C" void xs_page_event(uint32_t hash, int open) {
     static int count;
     if (count++ < 200) xs_log("page %s %08X", open ? "open " : "close", hash);
-    if (!open && hash == 0x9910C239u) xs_log("  (owner %p, coldboot_plugin %p)", s_close_plugin, Plugin::Find("coldboot_plugin"));
     if (is_base_page(hash)) return;
     if (open) {
         for (int i = 0; i < s_overlays; i++)

@@ -1,4 +1,4 @@
-/* PS3 XMB sound effects (user-supplied WAVs in ur0:data/xmbshell/sounds/,
+/* PS3 XMB sound effects (user-supplied WAVs in ur0:data/psp2xmb/sounds/,
  * not shipped: Sony's sounds stay out of the repo).
  *
  * Never blocks a frame: sfx_play() only stores a request and signals a
@@ -21,7 +21,7 @@
 extern "C" void xs_log(const char *fmt, ...);
 extern "C" void *sce_paf_malloc(size_t size);
 
-#define SFX_DIR "ur0:data/xmbshell/sounds/"
+#define SFX_DIR "ur0:data/psp2xmb/sounds/"
 #define GRAIN 256
 #define RESIDENT_MAX (16 * 1024)
 
@@ -168,7 +168,7 @@ static int sfx_thread(SceSize, void *) {
 
 extern "C" void sfx_start(void) {
     if (s_sema >= 0) return;
-    s_sema = sceKernelCreateSema("xmbshell_sfx", 0, 0, 1, NULL);
-    SceUID t = s_sema >= 0 ? sceKernelCreateThread("xmbshell_sfx", sfx_thread, 0x40, 0x2000, 0, 0, NULL) : -1;
+    s_sema = sceKernelCreateSema("psp2xmb_sfx", 0, 0, 1, NULL);
+    SceUID t = s_sema >= 0 ? sceKernelCreateThread("psp2xmb_sfx", sfx_thread, 0x40, 0x2000, 0, 0, NULL) : -1;
     if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) xs_log("sfx: thread failed 0x%08X", t);
 }

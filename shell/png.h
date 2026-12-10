@@ -1,5 +1,5 @@
-#ifndef XMBSHELL_PNG_H
-#define XMBSHELL_PNG_H
+#ifndef PSP2XMB_PNG_H
+#define PSP2XMB_PNG_H
 
 #include <stdint.h>
 

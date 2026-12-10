@@ -1,4 +1,4 @@
-/* xmbshell entry and hooks (C: taiHEN's TAI_CONTINUE does not compile as C++).
+/* psp2xmb entry and hooks (C: taiHEN's TAI_CONTINUE does not compile as C++).
  *
  * Bootstrap as in PSVshellPlus / Vita JP Overlay: SceShell calls
  * sceAVConfigRegisterCallback late in startup, when paf is running; our RCO
@@ -13,13 +13,14 @@
 #include <taihen.h>
 #include <stdint.h>
 
-#define RCO_PATH "ur0:data/xmbshell/xmbshell.rco"
-#define GUARD_PATH "ux0:data/xmbshell.boot"
-#define CRASH_PATH "ux0:data/xmbshell.crash.txt"
+#define RCO_PATH "ur0:data/psp2xmb/psp2xmb.rco"
+#define GUARD_PATH "ux0:data/psp2xmb.boot"
+#define CRASH_PATH "ux0:data/psp2xmb.crash.txt"
 #define HASH_HOME_PAGE 0x5E9535B3u
 #define HASH_STATUS_BAR 0xFFD7E3F0u
 
 void xs_log(const char *fmt, ...);
+void xs_log_new_session(void);
 void xs_stage(const char *step);
 void xs_plugin_load(void);
 void xs_set_home(void *scene);
@@ -66,9 +67,9 @@ static void *page_open_patched(void *plugin, const void *id, const void *param) 
 static SceInt32 av_register_patched(SceUID cbid, SceInt32 a2) {
     xs_stage("shell ready");
     s_open_hook = taiHookFunctionImport(&s_open_ref, "SceShell", 0x4D9A9DD0, 0x30B442D9, page_open_patched);
-    xs_log("hook PageOpen 0x%08X", s_open_hook);
+    if (s_open_hook < 0) xs_log("boot: hook PageOpen failed 0x%08X", s_open_hook);
     s_close_hook = taiHookFunctionImport(&s_close_ref, "SceShell", 0x4D9A9DD0, 0x3FE812F6, page_close_patched);
-    xs_log("hook PageClose 0x%08X", s_close_hook);
+    if (s_close_hook < 0) xs_log("boot: hook PageClose failed 0x%08X", s_close_hook);
     xs_plugin_load();
     SceInt32 ret = TAI_CONTINUE(SceInt32, s_av_ref, cbid, a2);
     taiHookRelease(s_av_hook, s_av_ref); /* one-shot */
@@ -81,14 +82,15 @@ void _start() __attribute__((weak, alias("module_start")));
 int module_start(SceSize args, const void *argp) {
     (void)args;
     (void)argp;
-    xs_log("######## xmbshell 0.3 start ########");
+    xs_log_new_session();
+    xs_log("######## psp2xmb 0.1 start ########");
     SceUID g = sceIoOpen(GUARD_PATH, SCE_O_RDONLY, 0);
     if (g >= 0) {
         sceIoClose(g);
         /* keep the trail of the crashed boot for the user */
         sceIoRemove(CRASH_PATH);
         if (sceIoRename(GUARD_PATH, CRASH_PATH) < 0) sceIoRemove(GUARD_PATH);
-        xs_log("previous boot did not finish: staying off this boot");
+        xs_log("crash: previous boot did not finish, psp2xmb stays off this boot (log of it: psp2xmb.old.log)");
         return SCE_KERNEL_START_NO_RESIDENT;
     }
     SceUID fd = sceIoOpen(RCO_PATH, SCE_O_RDONLY, 0);
@@ -102,7 +104,8 @@ int module_start(SceSize args, const void *argp) {
     xs_stage("module start");
     /* SceShell import of SceAVConfig: sceAVConfigRegisterCallback */
     s_av_hook = taiHookFunctionImport(&s_av_ref, "SceShell", 0x79E0F03F, 0xFB5E3E74, av_register_patched);
-    xs_log("hook sceAVConfigRegisterCallback 0x%08X", s_av_hook);
+    if (s_av_hook < 0) xs_log("boot: hook sceAVConfigRegisterCallback failed 0x%08X", s_av_hook);
+    else xs_log("boot: success, hooks set");
     if (s_av_hook < 0) {
         sceIoRemove(GUARD_PATH);
         return SCE_KERNEL_START_NO_RESIDENT;
