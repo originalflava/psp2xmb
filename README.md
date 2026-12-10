@@ -40,7 +40,6 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
 
 **Theme**
 - **Live wave colours**: presets plus a custom colour editor. They apply instantly, and nothing on flash is touched.
-- PS3 sound effects for moving, opening and going back.
 - Optional custom category icons from a theme folder.
 
 **Built to stay out of the way**
@@ -54,11 +53,10 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
 
 1. Download the latest release zip.
 2. Copy `psp2xmb.suprx` to `ur0:tai/`.
-3. Copy the `psp2xmb` folder (it holds `psp2xmb.rco`, `icons/` and `sounds/`) to `ur0:data/`. You should end up with:
+3. Copy the `psp2xmb` folder (it holds `psp2xmb.rco` and `icons/`) to `ur0:data/`. You should end up with:
    ```
    ur0:data/psp2xmb/psp2xmb.rco
    ur0:data/psp2xmb/icons/*.png
-   ur0:data/psp2xmb/sounds/*.wav
    ```
 4. Add the plugin under `*main` in `ur0:tai/config.txt`:
    ```
@@ -66,8 +64,6 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
    ur0:tai/psp2xmb.suprx
    ```
 5. Reboot.
-
-Sounds can be turned off or made quieter in **XMB Settings → Sound**.
 
 ### Uninstall
 Remove the `ur0:tai/psp2xmb.suprx` line from `config.txt` and reboot. Your settings stay in `ux0:data/psp2xmb/` in case you come back.
@@ -84,7 +80,7 @@ Remove the `ur0:tai/psp2xmb.suprx` line from `config.txt` and reboot. Your setti
 | Triangle | Options for the selected item or category |
 | PS | SceShell's app switcher, as usual |
 
-All XMB settings are in **Settings → XMB Settings**: Theme, Categories, Display, Sound, and ROMs & Emulators.
+All XMB settings are in **Settings → XMB Settings**.
 
 ---
 
@@ -113,4 +109,3 @@ The output goes to `build/shell/`: `psp2xmb.suprx`, `psp2xmb.rco`, and `icons/`.
 
 - Wave parameter layout from [psp2wpp](https://github.com/Princess-of-Sleeping/psp2wpp) by Princess-of-Sleeping (MIT).
 - Built with [VitaSDK](https://vitasdk.org) and taiHEN.
-- The XMB design, icons and sound effects are Sony's. psp2xmb is a fan project, not affiliated with Sony Interactive Entertainment.
