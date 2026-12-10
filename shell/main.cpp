@@ -2117,6 +2117,7 @@ static int s_opt_mode, s_opt_top; /* s_opt_top: first row shown (scrolling lists
 #define XS_SETTINGS_PATH "ux0:data/xmbshell/settings.txt"
 /* wave colorways (wave.cpp k_tints): 0 = Silver (default); XMB Settings > Wave */
 extern "C" int wave_apply(int preset, float secs);
+extern "C" unsigned scePafGraphicsCurrentWave; /* paf_wave_stub.S: >= 0x20 = no wave up yet */
 extern "C" int wave_preset_count(void);
 extern "C" const char *wave_preset_key(int i);
 extern "C" const char *wave_preset_name(int i);
@@ -3803,6 +3804,17 @@ static void frame(void *arg) {
         log_mem("boot", 1);
         start_log_thread();
         sfx_start();
+    }
+    { /* the boot apply ran before SceShell had a wave up (log: current wave 32):
+       * SceShell then loads its own (blue) wave, so the preset is shown again
+       * once that wave is up (current wave < 32, as a Settings change sees it) */
+        static int wave_wait = -1;
+        if (wave_wait < 0 && s_theme_loaded) wave_wait = s_wave_applied > 0 && scePafGraphicsCurrentWave >= 0x20;
+        if (wave_wait == 1 && scePafGraphicsCurrentWave < 0x20) {
+            wave_wait = 0;
+            xs_log("wave: SceShell's wave %u is up, preset shown again", scePafGraphicsCurrentWave);
+            s_wave_applied = wave_apply(s_wave_preset, 0.0f);
+        }
     }
     if (!s_page) return; /* the XMB page failed to open */
     if (!s_home) {
