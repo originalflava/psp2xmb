@@ -4576,10 +4576,12 @@ static void strip_to_home(void) {
 /* one-time look at a Sony app's LiveArea (Email: X must press its Start
  * gate, ForShell only re-opens the LiveArea): page tree with widget types */
 static void la_dump(ui::Widget *w, int depth, int *lines) {
-    if (!w || depth > 7 || *lines >= 90) return;
+    if (!w || depth > 12 || *lines >= 120) return;
     int n = w->GetChildrenNum();
     const char *ty = w->GetTypeName();
-    xs_log("la %*s%08X %s kids %d%s", depth * 2, "", (unsigned)w->GetName().GetIDHash(), ty ? ty : "?", n, w->IsVisible() ? "" : " (hidden)");
+    const float *sz = (const float *)w->GetSize(0);
+    xs_log("la %*s%08X %s %dx%d kids %d%s", depth * 2, "", (unsigned)w->GetName().GetIDHash(), ty ? ty : "?", sz ? (int)sz[0] : -1, sz ? (int)sz[1] : -1, n,
+           w->IsVisible() ? "" : " (hidden)");
     (*lines)++;
     for (int i = 0; i < n; i++) la_dump(w->GetChild(i), depth + 1, lines);
 }
@@ -4614,20 +4616,23 @@ static void livearea_probe(void) {
      * the content. Visible widgets only, with x */
     if (s_strip->GetChildrenNum() > 0) la_dump_vis(s_strip->GetChild(0), 0, &lines);
 }
-/* the LiveArea's Start gate: the biggest visible button inside the strip's
- * content (the home page has app_icon_2d bubbles, not buttons) */
+/* the LiveArea's Start gate (p34 tree: group 3C5B4927, 292x158, on the card
+ * in view). p34: the 80x78 plane_button at x 0 only turned the page (strip
+ * -960 -> -1920); p32: the 840x150 button_base is the link frame (browser).
+ * The gate: a widget of gate size (250-340 x 120-180) whose type has
+ * "button", searched under hidden parents too (the gate's child isn't
+ * reported visible). */
 static void la_find_button(ui::Widget *w, int depth, ui::Widget **best, float *best_area, float x) {
-    if (!w || !w->IsVisible() || depth > 10) return;
+    if (!w || depth > 12) return;
     x += pos_x(w); /* screen x of this widget (paf: 0 = the screen centre) */
     const char *ty = w->GetTypeName();
-    /* p32: the biggest "button" was a 840x150 button_base - the LiveArea's
-     * link frame (it opened the browser). The Start gate is a plane_button */
-    if (ty && !sceClibStrncmp(ty, "plane_button", 13)) {
-        const float *sz = (const float *)w->GetSize(0);
-        float a = sz ? sz[0] * sz[1] : 0.0f;
-        int on_screen = x > -480.0f && x < 480.0f; /* the gate of the card in view, not a neighbour's */
-        xs_log("livearea: button %08X %s size %dx%d at x %d%s", (unsigned)w->GetName().GetIDHash(), ty, sz ? (int)sz[0] : -1, sz ? (int)sz[1] : -1, (int)x, on_screen ? "" : " (other card)");
-        if (on_screen && a > *best_area) *best = w, *best_area = a;
+    const float *sz = (const float *)w->GetSize(0);
+    if (ty && sz && sceClibStrstr(ty, "button")) {
+        int gate = sz[0] >= 250.0f && sz[0] <= 340.0f && sz[1] >= 120.0f && sz[1] <= 180.0f;
+        int on_screen = x > -480.0f && x < 480.0f; /* the card in view, not a neighbour's */
+        xs_log("livearea: button %08X %s size %dx%d at x %d%s%s", (unsigned)w->GetName().GetIDHash(), ty, (int)sz[0], (int)sz[1], (int)x,
+               on_screen ? "" : " (other card)", gate ? " (gate size)" : "");
+        if (gate && on_screen && sz[0] * sz[1] > *best_area) *best = w, *best_area = sz[0] * sz[1];
     }
     for (int i = 0; i < w->GetChildrenNum(); i++) la_find_button(w->GetChild(i), depth + 1, best, best_area, x);
 }
@@ -4637,7 +4642,12 @@ static int livearea_press(void) {
     float area = 0.0f;
     la_find_button(s_strip->GetChild(0), 0, &best, &area, 0.0f); /* as the card formula: the content x is the scroll */
     if (!best) {
-        xs_log("livearea: no visible button to press");
+        static int dumped;
+        xs_log("livearea: no Start gate found (gate-size button on the card in view)");
+        if (!dumped++) { /* every widget of the strip content, hidden ones too, once */
+            int lines = 0;
+            la_dump(s_strip->GetChild(0), 0, &lines);
+        }
         return 0;
     }
     xs_log("livearea: pressing %08X", (unsigned)best->GetName().GetIDHash());
@@ -4989,7 +4999,9 @@ static void frame(void *arg) {
             /* user (p27: 3.7-5.4 s of nothing bothered them): no wait for the
              * wave any more; the XMB fades in 0.3 s after home is up and the
              * wave arrives behind it whenever SceShell has it */
-            if (!intro_t && n - first_vis >= 300000) {
+            /* user (p34): "don't fade in xmb before wave starts" - back to
+             * waiting for SceShell's wave (at most 10 s), then the fade */
+            if (!intro_t && n - first_vis >= 300000 && (scePafGraphicsCurrentWave < 0x20 || n - first_vis >= 10000000)) {
                 intro_t = n, s_intro_fading = 1;
                 xs_log("coldboot intro: fading in %d ms after home, wave %s", (int)((n - first_vis) / 1000), scePafGraphicsCurrentWave < 0x20 ? "up" : "not up yet");
             }
