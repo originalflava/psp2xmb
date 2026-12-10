@@ -413,8 +413,10 @@ static int folder_exists(int id) { return id == FOLDER_CFG || (id >= 1 && id <= 
 static int s_cfg_group = -1; /* XMB Settings group open in place, -1: the top level */
 static int cfg_top_rows(short *out);
 static int cfg_group_rows(int g, short *out);
+static int s_icon_set; /* XMB Settings > Theme > Icons: 0 theme/, 1 theme/ps3/ (the user's PS3 renders) */
+static void load_theme_icons(void);
 static int s_sub_off; /* user: no "Last played / Version" line under the selected item */
-#define CFG_ROWS 20 /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
+#define CFG_ROWS 21 /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
 #define ROM_CONSOLES 30 /* k_cores; new consoles only ever go at the end (settings save "emu <index>") */
 #define EMU_LEN 24 /* "@mednafen_pce_fast" (Emu4Vita++ core) + NUL */
 /* with ROMs shown, one "<console> emulator" row per console follows */
@@ -971,7 +973,7 @@ enum { G_THEME, G_CATS, G_DISPLAY, G_SOUND, G_ROMS, NGROUPS };
 static const wchar_t *const k_grp_name[NGROUPS] = {L"Theme", L"Categories", L"Display", L"Sound", L"ROMs & Emulators"};
 static int cfg_group_rows(int g, short *out) {
     static const signed char rows[NGROUPS][5] = {
-        {1, 18, -1},          /* Wave colour, Wave on/off */
+        {1, 18, 20, -1},      /* Wave colour, Wave on/off, Icons */
         {0, 14, 2, 16, -1},   /* Start in, Arrange, Show / Hide, Custom categories */
         {10, 19, 12, 13, -1}, /* Sort, Game info line, Battery, Idle dim */
         {9, 11, -1},          /* Sounds, Volume */
@@ -2596,6 +2598,7 @@ static void save_settings_now(void) {
     }
     if (s_wave_off) n += sceClibSnprintf(b + n, sizeof b - n, "waveoff 1\n");
     if (s_sub_off) n += sceClibSnprintf(b + n, sizeof b - n, "subline 0\n");
+    if (s_icon_set) n += sceClibSnprintf(b + n, sizeof b - n, "icons ps3\n");
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\nidle %d\n", s_sort_az, s_vol_level, s_bat_on, s_idle_opt);
     n += sceClibSnprintf(b + n, sizeof b - n, "roms %d\n", s_roms_on);
@@ -2631,6 +2634,7 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "roms ", 5) == 0) s_roms_on = l[5] == '1';
         if (sceClibStrncmp(l, "waveoff 1", 9) == 0) s_wave_off = 1, wave_set_ribbon_off(1);
         if (sceClibStrncmp(l, "subline 0", 9) == 0) s_sub_off = 1;
+        if (sceClibStrncmp(l, "icons ps3", 9) == 0) s_icon_set = 1;
         if (sceClibStrncmp(l, "wavec ", 6) == 0 && l[6] >= '0' && l[6] <= '2' && l[7] == ' ' && wavec()) {
             uint8_t v[WC];
             int ok = 1, nv = 9;
@@ -2875,6 +2879,9 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 15) {
         w_copy(line, 64, L"ROMs (ux0:roms):  ");
         w_cat_ascii(line, 64, s_roms_on ? "Shown" : "Hidden");
+    } else if (r == 20) {
+        w_copy(line, 64, L"Icons:  ");
+        w_cat_ascii(line, 64, s_icon_set ? "PS3" : "Theme folder");
     } else if (r == 19) {
         w_copy(line, 64, L"Game info line:  ");
         w_cat_ascii(line, 64, s_sub_off ? "Hidden" : "Shown");
@@ -3324,6 +3331,7 @@ static void reset_all_settings(void) {
     int roms = s_roms_on;
     s_start_cat = -1, s_sort_az = 0, s_vol_level = 2, s_bat_on = 1, s_idle_opt = 1, s_roms_on = 0, s_sfx_on = 1;
     s_sub_off = 0, s_wave_off = 0, s_wave_preset = 1;
+    if (s_icon_set) s_icon_set = 0, load_theme_icons();
     wave_set_ribbon_off(0);
     if (s_wavec)
         for (int k = 0; k < 3; k++) {
@@ -3424,6 +3432,10 @@ static void cfg_activate(int r) {
         ucat_panel_open(0);
     } else if (r == 17) {
         select_pick_open();
+    } else if (r == 20) { /* the other icon set, at once (missing files keep the current icon) */
+        s_icon_set = !s_icon_set;
+        save_settings();
+        load_theme_icons();
     } else if (r == 19) {
         s_sub_off = !s_sub_off;
         save_settings();
@@ -5108,9 +5120,10 @@ static graph::SurfacePool *surface_pool(void) {
 static int find_theme_file(const char *name, char *path, int size) {
     static const char *const dirs[2] = {THEME_DIR_UR0, THEME_DIR};
     static const char *const exts[2] = {".32bit.png", ".png"};
+    const char *set = s_icon_set ? "ps3/" : "";
     for (int d = 0; d < 2; d++)
         for (int e = 0; e < 2; e++) {
-            sceClibSnprintf(path, size, "%s%s%s", dirs[d], name, exts[e]);
+            sceClibSnprintf(path, size, "%s%s%s%s", dirs[d], set, name, exts[e]);
             SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
             if (fd >= 0) {
                 sceIoClose(fd);
@@ -5293,7 +5306,7 @@ static void start_cache_thread(void) {
 static void load_theme_icons(void) {
     int loaded = 0;
     char st[96], path[96];
-    for (int i = 0; i < 6; i++) {
+    for (int i = 0; i < NCAT_FIXED; i++) {
         if (!s_cat[i]) continue;
         if (!find_theme_file(k_theme_icons[i], path, sizeof path)) continue;
         graph::SurfacePool *pool = surface_pool();
@@ -5333,7 +5346,7 @@ static void load_theme_icons(void) {
         loaded++;
         xs_log("theme %s: decoded, SetTexture %d", path, r);
     }
-    xs_log("theme icons loaded: %d/6", loaded);
+    xs_log("theme icons loaded: %d/%d (%s)", loaded, NCAT_FIXED, s_icon_set ? "theme/ps3" : "theme");
 }
 
 static void open_page(void) {
