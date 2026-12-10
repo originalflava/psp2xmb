@@ -2,6 +2,9 @@
 
 Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 ## 2026-12-09 late (untested on hw)
+- p26 (untested on hw): p25 log ok (custom cats, launch fade, auto-return). Intro wait 5->10 s + no input before it
+  (31dd234), old label fades out on category switch (9aa88d3), Select button pick list row 17 (Arrange/Off/app).
+  Not done on purpose: ROM scan off boot path (0.7 s, invisible under Sony's spinner; later = visible hitch).
 - p25 (untested on hw): custom categories, 4 slots 8..11 (RCO xmb_cat_8..11, NEW RCO NEEDED), XMB Settings row 16
   'Custom categories' -> create/rename/icon/delete. settings.txt read buffer 384->1024 (order line was cut).
 - p24 (untested on hw): user wants what the PS3 does for every review item. Pushed: emulator pick list
