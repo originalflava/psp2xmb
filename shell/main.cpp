@@ -68,6 +68,16 @@ static int s_input_owned;
 #define LOG_RING 4096
 static char *s_log_buf[2]; /* [0] filling, [1] being written */
 static volatile int s_log_len, s_log_lock, s_log_dropped;
+/* release default (user): after boot only lines that report a problem are
+ * kept; XMB Settings > Display > Debug log: On keeps everything */
+static int s_log_verbose;
+static int log_important(const char *l) {
+    static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
+                                    "X gate", "####", " 0x8", "dropped"};
+    for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
+        if (sceClibStrstr(l, k[i])) return 1;
+    return 0;
+}
 
 static void log_write(const char *buf, int n) {
     static const char *const paths[2] = {LOG_PATH_UR0, LOG_PATH};
@@ -89,10 +99,12 @@ extern "C" void xs_log(const char *fmt, ...) {
     if (n <= 0) return;
     if (n > (int)sizeof line - 2) n = sizeof line - 2;
     line[n++] = '\n';
-    if (!s_log_buf[0]) {
+    if (!s_log_buf[0]) { /* boot: everything, so a boot crash leaves its trail */
         log_write(line, n);
         return;
     }
+    line[n] = 0;
+    if (!s_log_verbose && !log_important(line)) return;
     while (__sync_lock_test_and_set(&s_log_lock, 1)) sceKernelDelayThread(50);
     if (s_log_len + n <= LOG_RING) sceClibMemcpy(s_log_buf[0] + s_log_len, line, n), s_log_len += n;
     else s_log_dropped++;
@@ -130,7 +142,7 @@ static void start_log_thread(void) {
     s_log_buf[1] = b;
     s_log_buf[0] = a; /* last: xs_log switches to the buffer from here on */
     sceKernelStartThread(t, 0, NULL);
-    xs_log("log thread: started (1 s flush)");
+    xs_log("log thread: started (1 s flush), %s", s_log_verbose ? "debug log on" : "quiet: problems only (Debug log: Off)");
 }
 
 /* Boot trail: each step is appended to the boot guard file. If the Vita
@@ -418,7 +430,7 @@ static int s_icon_set; /* XMB Settings > Theme > Icons: 0 the built-in PS3 icons
 static void load_theme_icons(void);
 static void cat_hd_update(void);
 static int s_sub_off; /* user: no "Last played / Version" line under the selected item */
-#define CFG_ROWS 21 /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
+#define CFG_ROWS 22 /* + Debug log (21) */ /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
 #define ROM_CONSOLES 30 /* k_cores; new consoles only ever go at the end (settings save "emu <index>") */
 #define EMU_LEN 24 /* "@mednafen_pce_fast" (Emu4Vita++ core) + NUL */
 /* with ROMs shown, one "<console> emulator" row per console follows */
@@ -963,7 +975,7 @@ static int cfg_group_rows(int g, short *out) {
     static const signed char rows[NGROUPS][5] = {
         {1, 18, 20, -1},      /* Wave colour, Wave on/off, Icons */
         {0, 14, 2, 16, -1},   /* Start in, Arrange, Show / Hide, Custom categories */
-        {10, 19, 12, 13, -1}, /* Sort, Game info line, Battery, Idle dim */
+        {10, 19, 12, 13, 21}, /* Sort, Game info line, Battery, Idle dim, Debug log */
         {9, 11, -1},          /* Sounds, Volume */
         {15, -1}};            /* ROMs, then one emulator row per console */
     int n = 0;
@@ -1279,7 +1291,35 @@ static void cfg_line(int r, wchar_t *line);
 
 /* Retail games' own sce_sys files are encrypted: LiveArea's plain copy in
  * ur0:appmeta comes first (as VitaXMB does), then the app's own folder. */
+/* PS3 icons for Sony's apps (user): ur0:data/xmbshell/icons/sys_<name>.png
+ * (tools/ps3_icons.py) when on the card, else the app's own icon. Looked up
+ * once per app; a missing file is logged once. */
+static const char *const k_sys_ps3[][2] = {{"settings", "settings"}, {"friends", "friends"}, {"remote play", "remoteplay"},
+                                            {"ps4 link", "remoteplay"}, {"store", "store"}, {"message", "messages"}};
+static const char *sys_ps3_name(int app) {
+    if (!s_apps[app].system || s_apps[app].system >= 2) return NULL;
+    for (unsigned i = 0; i < sizeof k_sys_ps3 / sizeof k_sys_ps3[0]; i++)
+        if (wcontains(s_apps[app].title, k_sys_ps3[i][0])) {
+            static unsigned have, known, logged; /* per name: bit = file there / looked / logged */
+            unsigned b = 1u << i;
+            if (!(known & b)) {
+                char p[64];
+                sceClibSnprintf(p, sizeof p, "ur0:data/xmbshell/icons/sys_%s.png", k_sys_ps3[i][1]);
+                SceIoStat st;
+                known |= b;
+                if (sceIoGetstat(p, &st) >= 0) have |= b;
+                else if (!(logged & b)) logged |= b, xs_log("icons: sys_%s.png missing, using built-in", k_sys_ps3[i][1]);
+            }
+            return have & b ? k_sys_ps3[i][1] : NULL;
+        }
+    return NULL;
+}
 static void icon_src_path(int app, char *out, int size) {
+    const char *ps3 = sys_ps3_name(app);
+    if (ps3) {
+        sceClibSnprintf(out, size, "ur0:data/xmbshell/icons/sys_%s.png", ps3);
+        return;
+    }
     sceClibSnprintf(out, size, "ur0:appmeta/%s/icon0.png", s_apps[app].id);
     SceIoStat st;
     if (sceIoGetstat(out, &st) >= 0) return;
@@ -2616,6 +2656,7 @@ static void save_settings_now(void) {
     if (s_wave_off) n += sceClibSnprintf(b + n, sizeof b - n, "waveoff 1\n");
     if (s_sub_off) n += sceClibSnprintf(b + n, sizeof b - n, "subline 0\n");
     if (s_icon_set) n += sceClibSnprintf(b + n, sizeof b - n, "icons theme\n");
+    if (s_log_verbose) n += sceClibSnprintf(b + n, sizeof b - n, "log debug\n");
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\nidle %d\n", s_sort_az, s_vol_level, s_bat_on, s_idle_opt);
     n += sceClibSnprintf(b + n, sizeof b - n, "roms %d\n", s_roms_on);
@@ -2652,6 +2693,7 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "waveoff 1", 9) == 0) s_wave_off = 1, wave_set_ribbon_off(1);
         if (sceClibStrncmp(l, "subline 0", 9) == 0) s_sub_off = 1;
         if (sceClibStrncmp(l, "icons theme", 11) == 0) s_icon_set = 1;
+        if (sceClibStrncmp(l, "log debug", 9) == 0) s_log_verbose = 1;
         if (sceClibStrncmp(l, "wavec ", 6) == 0 && l[6] >= '0' && l[6] <= '2' && l[7] == ' ' && wavec()) {
             uint8_t v[WC];
             int ok = 1, nv = 9;
@@ -2898,6 +2940,9 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 15) {
         w_copy(line, 64, L"ROMs (ux0:roms):  ");
         w_cat_ascii(line, 64, s_roms_on ? "Shown" : "Hidden");
+    } else if (r == 21) {
+        w_copy(line, 64, L"Debug log:  ");
+        w_cat_ascii(line, 64, s_log_verbose ? "On" : "Off");
     } else if (r == 20) {
         w_copy(line, 64, L"Icons:  ");
         w_cat_ascii(line, 64, s_icon_set ? "Theme folder" : s_icon_restart ? "PS3 (after a restart)" : "PS3");
@@ -3360,7 +3405,7 @@ static void wave_preview(void) {
 static void reset_all_settings(void) {
     int roms = s_roms_on;
     s_start_cat = -1, s_sort_az = 0, s_vol_level = 2, s_bat_on = 1, s_idle_opt = 1, s_roms_on = 0, s_sfx_on = 1;
-    s_sub_off = 0, s_wave_off = 0, s_wave_preset = 1;
+    s_sub_off = 0, s_wave_off = 0, s_wave_preset = 1, s_log_verbose = 0;
     if (s_icon_set) s_icon_set = 0, s_icon_restart = 1;
     wave_set_ribbon_off(0);
     if (s_wavec)
@@ -3462,6 +3507,10 @@ static void cfg_activate(int r) {
         ucat_panel_open(0);
     } else if (r == 17) {
         select_pick_open();
+    } else if (r == 21) {
+        s_log_verbose = !s_log_verbose;
+        save_settings();
+        xs_log("debug log %s", s_log_verbose ? "on" : "off - problems only from here");
     } else if (r == 20) { /* the theme folder at once; the rco's PS3 icons come back with a restart */
         s_icon_set = !s_icon_set;
         save_settings();
@@ -4677,6 +4726,35 @@ static int livearea_press(void) {
     s_tap_release = 2;
     return 1;
 }
+#define GATE_PENDING "ux0:data/xmbshell/la_gate.pending"
+#define GATE_OFF "ux0:data/xmbshell/la_gate.off"
+static uint64_t s_gate_t, s_gate_gone;
+static char s_gate_id[10];
+static void gate_disable(const char *why) {
+    write_file(GATE_OFF, why, sceClibStrnlen(why, 64));
+    sceIoRemove(GATE_PENDING);
+    s_gate_t = 0;
+    xs_log("livearea: X gate crash, disabled (%s)", why);
+}
+/* after a gate tap: the app alive 8 s -> the gate stays on; gone for 2 s
+ * within 10 s -> it crashed: off */
+static void gate_tick(void) {
+    if (!s_gate_t) return;
+    uint64_t n = now_us();
+    SceUID pid = -1;
+    int alive = sceAppMgrGetIdByName(&pid, s_gate_id) >= 0 && pid > 0;
+    if (alive) s_gate_gone = 0;
+    else if (!s_gate_gone) s_gate_gone = n;
+    if (s_gate_gone && n - s_gate_gone > 2000000) {
+        gate_disable("the app closed within 10 s of the tap");
+    } else if (alive && n - s_gate_t > 8000000) {
+        sceIoRemove(GATE_PENDING);
+        s_gate_t = 0;
+        xs_log("livearea: X gate ok - %s running 8 s after the tap", s_gate_id);
+    } else if (n - s_gate_t > 10000000) {
+        gate_disable("the app never ran after the tap");
+    }
+}
 static void livearea_input(int on_la) {
     if (s_tap_release && --s_tap_release == 0 && s_tap_env) { /* the finger lifts */
         ui::wutil::PostTouchScreenEvent(s_tap_env, ui::EV_TOUCH_RELEASE, inputdevice::touchscreen::Data::STATE_RELEASE, s_tap_x, s_tap_y, 0, 0);
@@ -4714,11 +4792,24 @@ static void livearea_input(int on_la) {
     } else if (pressed & s_btn_ok) {
         xs_log("livearea: start %s (card %d)", s_apps[s_la_app].id, card);
         if (!sceClibStrncmp(s_apps[s_la_app].id, "NPXS", 4)) {
-            /* user: Settings crashed on a pressed gate (p35, DoButtonEvent)
-             * and on a posted touch (6798a91). X does nothing on a Sony
-             * app's LiveArea now: Start is tapped by hand */
-            xs_log("livearea: %s is a Sony app - X off here, tap Start", s_apps[s_la_app].id);
-            if (0 && livearea_press()) {
+            /* user (p38): the C2-12828-1 crashes were the font hooks; X taps
+             * the gate again (paf touch event, as a finger). Guarded: an app
+             * that dies within 10 s of the tap, or a tap whose app was never
+             * seen running (SceShell crash), turns it off for good. */
+            SceIoStat st;
+            if (sceIoGetstat(GATE_OFF, &st) >= 0) {
+                xs_log("livearea: X gate off (crashed before; delete " GATE_OFF " to retry) - tap Start");
+                return;
+            }
+            if (sceIoGetstat(GATE_PENDING, &st) >= 0) {
+                gate_disable("the last tap's app never ran 8 s");
+                return;
+            }
+            xs_log("livearea: X gate on, start via finger tap");
+            if (livearea_press()) {
+                write_file(GATE_PENDING, "1", 1);
+                s_gate_t = now_us(), s_gate_gone = 0;
+                sceClibStrncpy(s_gate_id, s_apps[s_la_app].id, 9);
                 mark_played(s_la_app);
                 save_state();
                 s_launch_frames = 1;
@@ -5027,7 +5118,7 @@ static void frame(void *arg) {
              * wave arrives behind it whenever SceShell has it */
             /* user (p34): "don't fade in xmb before wave starts" - back to
              * waiting for SceShell's wave (at most 10 s), then the fade */
-            if (!intro_t && n - first_vis >= 300000 && (scePafGraphicsCurrentWave < 0x20 || n - first_vis >= 10000000)) {
+            if (!intro_t && n - first_vis >= 300000 && (scePafGraphicsCurrentWave < 0x20 || n - first_vis >= 4000000)) {
                 intro_t = n, s_intro_fading = 1;
                 xs_log("coldboot intro: fading in %d ms after home, wave %s", (int)((n - first_vis) / 1000), scePafGraphicsCurrentWave < 0x20 ? "up" : "not up yet");
             }
@@ -5053,6 +5144,7 @@ static void frame(void *arg) {
     /* a LiveArea up on the home scene (not over an app or the Quick Menu) */
     int on_la = s_home->IsVisible() && !on_home_page() && !s_overlays && !qm;
     livearea_input(on_la);
+    gate_tick();
     watch_tick(vis, on_la); /* a title the XMB started closed: back home */
     /* a launch that never left home (failed): show the XMB again */
     if (s_launch_frames && vis && ++s_launch_frames > 240) {
@@ -5165,7 +5257,7 @@ static void frame(void *arg) {
         unsigned extra = pad.buttons & 0xFFFF0000u;
         if (extra != last_extra) xs_log("buttons extra 0x%08X", extra), last_extra = extra;
     }
-    statusbar_fade(owned);
+    statusbar_fade(owned || on_la); /* user: the black status bar off on LiveAreas too */
     static int dumped;
     if (owned && !dumped && s_statusbar) {
         int lines = 0;
@@ -5379,7 +5471,10 @@ static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
 
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
-static void icon_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_round64b.png" /* the bubble circle; rebuilt from <id>_r64.raw when that is there */, s_apps[app].id); }
+static void icon_cache_name(int app, char *out, int size) {
+    if (sys_ps3_name(app)) sceClibSnprintf(out, size, "%s_ps3n.png", s_apps[app].id); /* PS3 icon: no circle */
+    else sceClibSnprintf(out, size, "%s_round64b.png" /* the bubble circle; rebuilt from <id>_r64.raw when that is there */, s_apps[app].id);
+}
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
 static int cache_thread(SceSize, void *) {
@@ -5397,7 +5492,7 @@ static int cache_thread(SceSize, void *) {
             if (pass == 0) {
                 icon_src_path(i, path, sizeof path);
                 icon_cache_name(i, name, sizeof name);
-                s_convert_round = 1;
+                s_convert_round = !sys_ps3_name(i);
                 if (!convert_to_cache(path, name, 2)) s_apps[i].icon_failed = 1; /* 128 -> 64, round */
                 s_convert_round = 0;
             } else {
@@ -5458,7 +5553,8 @@ static void cat_hd_update(void) {
     if (pool && err >= 0 && file.get()) surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file));
     if (!surf.get()) {
         failed++;
-        xs_log("icons: %s not loaded (0x%08X) - the 64 px one stays", path, (unsigned)err);
+        if (err < 0) failed = 99; /* not on the card: no retries, one line (user: the log was spammed) */
+        xs_log("icons: %s.png missing (0x%08X), using built-in", k_cat_hd[hd], (unsigned)err);
         return;
     }
     s_cat[hd]->SetTexture(surf);
