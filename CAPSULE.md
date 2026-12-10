@@ -3,8 +3,9 @@
 Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 ## 2026-12-09 late (untested on hw)
 - p27 (untested on hw): waves - PS3 Auto gone, ribbon reflection off (blue test), Custom 1-3 RGB editor;
-  PS3 icon frame (NEW RCO). Font probe in boot.c (log-only SceLibPvf export hooks, user OK'd boot path):
-  next = swap Latin font to ur0:data/xmbshell/font/SCE-PS3-RD-R-LATIN.TTF per what the log shows. Fonts never in git.
+  PS3 icon frame (NEW RCO). PS3 font SCRAPPED (p38, 9c878cd): the SceLibPvf export hooks crashed Settings and
+  Friends (C2-12828-1). Never hook shared modules (SceLibPvf, ScePaf) - only SceShell's own imports.
+  LiveArea X is off on Sony (NPXS) apps; tap Start (DoButtonEvent / posted touch tested only with the font hooks on).
 - p26 (untested on hw): p25 log ok (custom cats, launch fade, auto-return). Intro wait 5->10 s + no input before it
   (31dd234), old label fades out on category switch (9aa88d3), Select button pick list row 17 (Arrange/Off/app).
   Not done on purpose: ROM scan off boot path (0.7 s, invisible under Sony's spinner; later = visible hitch).
