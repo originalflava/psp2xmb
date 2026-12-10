@@ -2305,6 +2305,7 @@ static int s_opt_mode, s_opt_top; /* s_opt_top: first row shown (scrolling lists
 /* wave colorways (wave.cpp k_tints): 0 = Silver (default); XMB Settings > Wave */
 extern "C" int wave_apply(int preset, float secs);
 extern "C" void wave_set_ribbon_off(int off);
+extern "C" void wave_custom_rgb(int slot, int part, float *rgb);
 extern "C" unsigned scePafGraphicsCurrentWave; /* paf_wave_stub.S: >= 0x20 = no wave up yet */
 extern "C" int wave_preset_count(void);
 extern "C" const char *wave_preset_key(int i);
@@ -2937,10 +2938,11 @@ static void swatch_draw(void) {
                 s_swatch[k]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
                 continue;
             }
-            const uint8_t *v = &s_wavec[s_wedit * WC + r];
+            float v[3]; /* as the wave shows it: Saturation applied (user) */
+            wave_custom_rgb(s_wedit, r / 3, v);
             float y = 140.0f - k * 40.0f;
             s_swatch[k]->SetPos(480.0f - 345.0f, y, 0.0f);
-            s_swatch[k]->SetColor(v[0] / 255.0f, v[1] / 255.0f, v[2] / 255.0f, 1.0f);
+            s_swatch[k]->SetColor(v[0], v[1], v[2], 1.0f);
             if (s_swatch_sel && r == s_opt_sel - s_opt_sel % 3) s_swatch_sel->SetPos(480.0f - 345.0f, y, 0.0f);
         }
         if (s_swatch_sel) /* ring on the colour being changed */
@@ -3483,7 +3485,7 @@ static void opt_apply(void) {
         if (wave_preset_custom(r) >= 0 && wavec()) { /* a custom one: its RGB sliders */
             s_wedit = wave_preset_custom(r);
             opt_set_mode(OPT_WAVE_EDIT);
-            xs_log("wave: custom %d editor open", s_wedit + 1);
+            xs_log("wave: custom %d editor open (swatches after saturation)", s_wedit + 1);
             return;
         }
         opt_close();

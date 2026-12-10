@@ -273,6 +273,14 @@ static void custom_tint(Tint *t, int slot) {
  * wave, p27). */
 static int s_ribbon_off;
 extern "C" void wave_set_ribbon_off(int off) { s_ribbon_off = off; }
+/* the editor's swatches: a custom colour as the wave shows it (after Saturation) */
+extern "C" void wave_custom_rgb(int slot, int part, float *rgb) {
+    Tint t;
+    t.shine = 1.0f;
+    custom_tint(&t, slot);
+    const float *c = part == 0 ? t.zen : part == 1 ? t.hor : t.edge; /* ribbon: its full colour (edge = x0.85) */
+    for (int i = 0; i < 3; i++) rgb[i] = part == 2 ? c[i] / 0.85f : c[i];
+}
 static void preset_tint(int p, Tint *t) {
     t->shine = 1.0f, t->glow = 0.0f, t->height = 1.0f, t->speed = 1.0f;
     if (p == P_BLACK) black_tint(t);
