@@ -11,6 +11,8 @@ Pushed 2026-12-09 (untested on hw): PS3 colorways, icons back to circle.
 - Look: title glow REMOVED (user: bloom bar = ugly rectangle; shadow copy invisible).
   Don't retry a title glow without asking. Alphas: cats 50%/.92,
   rows 55% even then fade, icons x0.92. Needs new RCO.
+- p21: emulator per console: cfg rows CFG_ROWS..+ROM_CONSOLES(12) when ROMs on; s_emu
+  ("" auto / core / #TITLEID), emu_options = installed cores + apps by title words.
 - p20: ROM ids R<FNV8> (stable); rom_folders() in load_state files unfiled ROMs into
   console folders (cat 7), removes empty ones when off. Core = first existing .self of
   candidates; URI flags 0xFFFFF, path ux0:/roms/..; suspended RETROVITA destroyed first.
