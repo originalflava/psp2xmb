@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "wallpaper"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -2656,7 +2656,7 @@ extern "C" int wave_preset_custom(int i); /* its slot 0-2, or -1 */
 #define WC 14 /* + saturation (byte 13) */
 static uint8_t *s_wavec;
 static int s_wpart; /* OPT_WAVE_RGB: 0 sky, 1 horizon, 2 ribbon */
-static int s_wave_off; /* user: the wave not drawn (XMB Settings > Wave) */
+static int s_wave_off; /* user (XMB Settings > Wave): 0 on, 1 off, 2 Vita wallpaper (ribbon off, Sony's home background shows) */
 static int s_wave_applied = -1; /* slots our preset is on, < 0: none */
 static int s_wedit = -1, s_wedit_dirty; /* slot in the editor; a value moved, not applied yet */
 static uint64_t s_wedit_t;
@@ -2694,7 +2694,7 @@ static void save_settings_now(void) {
         for (int j = 0; j < WC; j++) n += sceClibSnprintf(b + n, sizeof b - n, "%02x", s_wavec[k * WC + j]);
         b[n++] = 10;
     }
-    if (s_wave_off) n += sceClibSnprintf(b + n, sizeof b - n, "waveoff 1\n");
+    if (s_wave_off) n += sceClibSnprintf(b + n, sizeof b - n, "waveoff %d\n", s_wave_off);
     if (s_sub_off) n += sceClibSnprintf(b + n, sizeof b - n, "subline 0\n");
     if (s_icon_set) n += sceClibSnprintf(b + n, sizeof b - n, "icons theme\n");
     if (s_log_verbose) n += sceClibSnprintf(b + n, sizeof b - n, "log debug\n");
@@ -2731,7 +2731,7 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "battery ", 8) == 0) s_bat_on = l[8] != '0';
         if (sceClibStrncmp(l, "idle ", 5) == 0 && l[5] >= '0' && l[5] <= '4') s_idle_opt = l[5] - '0';
         if (sceClibStrncmp(l, "roms ", 5) == 0) s_roms_on = l[5] == '1';
-        if (sceClibStrncmp(l, "waveoff 1", 9) == 0) s_wave_off = 1, wave_set_ribbon_off(1);
+        if (sceClibStrncmp(l, "waveoff ", 8) == 0 && l[8] >= '1' && l[8] <= '2') s_wave_off = l[8] - '0', wave_set_ribbon_off(1);
         if (sceClibStrncmp(l, "subline 0", 9) == 0) s_sub_off = 1;
         if (sceClibStrncmp(l, "icons theme", 11) == 0) s_icon_set = 1;
         if (sceClibStrncmp(l, "log debug", 9) == 0) s_log_verbose = 1;
@@ -2992,7 +2992,7 @@ static void cfg_line(int r, wchar_t *line) {
         w_cat_ascii(line, 64, s_sub_off ? "Hidden" : "Shown");
     } else if (r == 18) {
         w_copy(line, 64, L"Wave:  ");
-        w_cat_ascii(line, 64, s_wave_off ? "Off" : "On");
+        w_cat_ascii(line, 64, s_wave_off == 2 ? "Vita wallpaper" : s_wave_off ? "Off" : "On");
     } else if (r == 17) {
         w_copy(line, 64, L"Select button:  ");
         int app = select_app();
@@ -3436,9 +3436,9 @@ static void emu_pick_open(int c) {
  * colorways, the sky stays (p27: holding the current wave at "none" only put
  * Sony's wave back). Not for Original, which we don't touch. */
 static void wave_onoff(void) {
-    wave_set_ribbon_off(s_wave_off);
+    wave_set_ribbon_off(s_wave_off != 0);
     s_wave_applied = wave_apply(s_wave_preset, 0.4f);
-    xs_log("wave: ribbon %s (%d)", s_wave_off ? "hidden" : "shown", s_wave_applied);
+    xs_log("wave: ribbon %s (%d)%s", s_wave_off ? "hidden" : "shown", s_wave_applied, s_wave_off == 2 ? ", wallpaper mode: Sony's home background shows" : "");
 }
 static void wave_preview(void) {
     if (s_opt_mode == OPT_WAVE && !wave_preset_stock(s_opt_sel)) wave_apply(s_opt_sel, 0.4f);
@@ -3569,7 +3569,7 @@ static void cfg_activate(int r) {
         s_layout_gen++;
         xs_log("settings: game info line %s", s_sub_off ? "hidden" : "shown");
     } else if (r == 18) {
-        s_wave_off = !s_wave_off;
+        s_wave_off = (s_wave_off + 1) % 3; /* On, Off, Vita wallpaper */
         save_settings();
         wave_onoff();
     } else {
@@ -4455,6 +4455,7 @@ static void handle_input(void) {
 
 static int s_overlays; /* pages open over the home screen */
 static void crash_checks(int home_shown, int qm);
+static void wallpaper_tick(void);
 static void notice_probe(ui::Widget *home);
 static void load_theme_icons(void);
 static void start_cache_thread(void);
@@ -5220,6 +5221,7 @@ static void frame(void *arg) {
     int qm = quick_menu_open();
     int vis = home_shown && !s_overlays && !qm;
     crash_checks(home_shown, qm);
+    wallpaper_tick();
     { /* Step 8 (try): PS3-style coldboot - the XMB fades in over the wave the
        * first time it shows after boot (eased, 1.4 s) */
         static uint64_t intro_t, first_vis;
@@ -5288,7 +5290,7 @@ static void frame(void *arg) {
             xs_log("layout: %u frames, avg %u us, worst %u us (%u icon loads in it), %u over 8 ms; %u.%u fps, wave %s", s_lt_count,
                    (unsigned)(s_lt_sum / s_lt_count), s_lt_worst, s_lt_worst_icons, s_lt_over8,
                    el ? (unsigned)(s_lt_count * 1000000ull / el) : 0, el ? (unsigned)(s_lt_count * 10000000ull / el % 10) : 0,
-                   s_wave_off ? "off" : "on");
+                   s_wave_off == 2 ? "wallpaper" : s_wave_off ? "off" : "on");
             s_lt_count = s_lt_worst = s_lt_over8 = s_lt_worst_icons = 0;
             s_lt_sum = 0;
         }
@@ -5984,6 +5986,47 @@ static void notice_probe(ui::Widget *home) {
         xs_log("shell page %08X visible %d kids %d", (unsigned)h, sc->IsVisible() ? 1 : 0, sc->GetChildrenNum());
         if (h == 0x9910C239u) notice_text(sc, 0, &lines);
     }
+}
+
+/* Wave: Vita wallpaper (test build). The ribbon is hidden and the picture is
+ * Sony's own home background (Settings > Theme & Background), drawn by
+ * SceShell from its own memory: nothing from our 512 KB pool. Read-only:
+ * logs SceShell's background page 9F7C030D once per page, so the next build
+ * knows where the picture lives if it doesn't show. */
+static void wp_dump(ui::Widget *w, int depth, int *lines) {
+    if (!w || depth > 4 || *lines >= 30) return;
+    int n = w->GetChildrenNum();
+    const char *ty = w->GetTypeName();
+    const float *sz = (const float *)w->GetSize(0);
+    xs_log("wallpaper: %*s%08X %s %dx%d alpha %d%% kids %d%s", depth * 2, "", (unsigned)w->GetName().GetIDHash(), ty ? ty : "?", sz ? (int)sz[0] : -1,
+           sz ? (int)sz[1] : -1, (int)(w->GetMetaAlpha() * 100.0f), n, w->IsVisible() ? "" : " (hidden)");
+    (*lines)++;
+    for (int i = 0; i < n; i++) wp_dump(w->GetChild(i), depth + 1, lines);
+}
+static void wallpaper_tick(void) {
+    static ui::Scene *seen;
+    static int missing;
+    static uint64_t next;
+    if (s_wave_off != 2 || !s_shell_plugin) return;
+    uint64_t t = now_us();
+    if (t < next) return;
+    next = t + 2000000;
+    int pn = (int)s_shell_plugin->draw_order.size(), home = -1;
+    for (int i = 0; i < pn && i < 24; i++) {
+        ui::Scene *sc = s_shell_plugin->draw_order[i].page;
+        if (sc && (uint32_t)sc->GetName().GetIDHash() == HASH_HOME_PAGE) home = i;
+    }
+    for (int i = 0; i < pn && i < 24; i++) {
+        ui::Scene *sc = s_shell_plugin->draw_order[i].page;
+        if (!sc || (uint32_t)sc->GetName().GetIDHash() != 0x9F7C030Du) continue;
+        if (sc == seen) return;
+        seen = sc;
+        int lines = 0;
+        xs_log("wallpaper: background page in draw slot %d (home page %d) of %d", i, home, pn);
+        wp_dump(sc, 0, &lines);
+        return;
+    }
+    if (!missing++) xs_log("wallpaper: no background page among %d shell pages", pn);
 }
 
 static int is_base_page(uint32_t h) {
