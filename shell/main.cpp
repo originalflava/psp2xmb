@@ -1308,7 +1308,8 @@ static void layout_items(void) {
      * pages and an icon read then took 442 ms (p16 log); wait 0.8 s */
     if (now_us() < s_icon_hold_until) s_icon_budget = 0;
     last_scroll = s_item_scroll;
-    for (int k = 0; k < ITEM_SLOTS && s_icon_budget > 0; k++) {
+    for (int kk = 0; kk < ITEM_SLOTS && s_icon_budget > 0; kk++) {
+        int k = (ITEMS_ABOVE + kk) % ITEM_SLOTS; /* the selected row's icon first */
         int a = bound[k];
         if (a < 0 || a >= MAX_APPS || icon_ok[k] || !s_item_icons[k]) continue;
         graph::Surface *surf = app_icon(a);
@@ -1316,7 +1317,6 @@ static void layout_items(void) {
             intrusive_ptr<graph::Surface> p(surf, true);
             s_item_icons[k]->SetTexture(p);
             icon_ok[k] = 1;
-            if (s_icon_fresh) fade_t[k] = tnow, fading = 1;
             s_row_ar[k] = icon_aspect(a);
             drawn = -1.0f; /* re-lay this row with the icon's own shape */
         } else if (s_apps[a].icon_failed) icon_ok[k] = 1; /* keeps the placeholder */
@@ -1430,7 +1430,6 @@ static void layout_items(void) {
             } else {
                 if (t) t->SetString(paf::wstring(s_apps[i].title));
                 graph::Surface *surf = ic ? app_icon(i) : NULL;
-                if (surf && s_icon_fresh) fade_t[k] = tnow, fading = 1;
                 icon_ok[k] = surf || s_apps[i].icon_failed;
                 s_row_ar[k] = surf ? icon_aspect(i) : 1.0f;
                 if (ic && surf) {
@@ -1485,7 +1484,9 @@ static void layout_items(void) {
             }
             ic->SetPos(SEL_X + xo, y, 0.0f);
             ic->SetScale(sx, sy, 1.0f);
-            ic->SetColor(1.0f, 1.0f, 1.0f, 0.92f * alpha * fi * fi * (3.0f - 2.0f * fi)); /* PS3: icons never fully solid */
+            /* #8, PS3: no stand-in icon while it is read, and none fading in:
+             * nothing until the real icon is there, then it is there */
+            ic->SetColor(1.0f, 1.0f, 1.0f, icon_ok[k] ? 0.92f * alpha * fi * fi * (3.0f - 2.0f * fi) : 0.0f); /* PS3: icons never fully solid */
         }
         if (s_sub && pos == s_item) {
             if (i != sub_entry || s_lists_gen != sub_gen) {
@@ -1502,13 +1503,13 @@ static void layout_items(void) {
         if (s_glow && pos == s_item) { /* follows the selected row; fades out as it scrolls away */
             s_glow->SetPos(SEL_X + xo, y, 0.0f);
             s_glow->SetScale(scale, scale, 1.0f);
-            s_glow->SetColor(1.0f, 1.0f, 1.0f, 0.55f * f * (1.0f - DIM_FADE * s_dim));
+            s_glow->SetColor(1.0f, 1.0f, 1.0f, icon_ok[k] ? 0.55f * f * (1.0f - DIM_FADE * s_dim) : 0.0f); /* #8: no glow blob before its icon */
             glow_set = 1;
         }
     }
     if (s_sub && !sub_set) s_sub->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     static int fade_logged;
-    if (fading && !fade_logged++) xs_log("icon fade-in: 150 ms");
+    if (!fade_logged++) xs_log("icons: no stand-in, no fade-in, selected row read first");
     if (s_glow) { /* Hide(), not alpha 0: a hidden plane costs no fill */
         static int glow_shown = -1;
         if (glow_set != glow_shown) glow_set ? s_glow->Show() : s_glow->Hide(), glow_shown = glow_set;
