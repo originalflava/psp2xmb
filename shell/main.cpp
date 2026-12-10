@@ -80,10 +80,6 @@ static void log_write(const char *buf, int n) {
     }
 }
 
-extern "C" void xs_touch_tap(int x, int y);
-extern "C" int xs_touch_calls(void);
-extern "C" int xs_touch_tap_seen(void);
-extern "C" void xs_touch_tap_reset(void);
 extern "C" void xs_log(const char *fmt, ...) {
     char line[256];
     va_list ap;
@@ -4628,6 +4624,8 @@ static void livearea_probe(void) {
  * "button", searched under hidden parents too (the gate's child isn't
  * reported visible). */
 static float s_gate_x, s_gate_y;
+static ui::Environment *s_tap_env;
+static int s_tap_x, s_tap_y, s_tap_release;
 static void la_find_button(ui::Widget *w, int depth, ui::Widget **best, float *best_area, float x, float y) {
     if (!w || depth > 12) return;
     x += pos_x(w); /* screen x of this widget (paf: 0 = the screen centre) */
@@ -4664,20 +4662,25 @@ static int livearea_press(void) {
     int tx = 480 + (int)s_gate_x, ty = 272 - (int)s_gate_y;
     if (tx < 0 || tx > 959) tx = 480;
     if (ty < 122 || ty > 422) ty = 272;
-    if (xs_touch_calls() == 0) {
-        xs_log("livearea: SceShell's touch reads aren't hooked (0 calls) - not pressed, tap Start");
+    /* p36: SceShell itself never reads the touch panel (paf does, in
+     * ScePaf - not hookable, shared). paf's own entry for a touch is
+     * wutil::PostTouchScreenEvent into the widgets' Environment: a press
+     * now, the release 2 frames later (livearea_input), as a finger */
+    s_tap_env = best->GetEnvironment();
+    if (!s_tap_env) {
+        xs_log("livearea: gate %08X has no environment - not pressed, tap Start", (unsigned)best->GetName().GetIDHash());
         return 0;
     }
+    s_tap_x = tx, s_tap_y = ty;
     xs_log("livearea: tapping %08X at %d,%d (paf %d,%d)", (unsigned)best->GetName().GetIDHash(), tx, ty, (int)s_gate_x, (int)s_gate_y);
-    xs_touch_tap(tx, ty);
+    ui::wutil::PostTouchScreenEvent(s_tap_env, ui::EV_TOUCH_PRESS, inputdevice::touchscreen::Data::STATE_PRESS, tx, ty, 128, 0);
+    s_tap_release = 2;
     return 1;
 }
 static void livearea_input(int on_la) {
-    { /* how many frames of the tap SceShell saw (once per tap) */
-        static int last;
-        int seen = xs_touch_tap_seen();
-        if (seen && seen == last) xs_log("livearea: the tap was seen in %d touch reads", seen), xs_touch_tap_reset();
-        last = seen;
+    if (s_tap_release && --s_tap_release == 0 && s_tap_env) { /* the finger lifts */
+        ui::wutil::PostTouchScreenEvent(s_tap_env, ui::EV_TOUCH_RELEASE, inputdevice::touchscreen::Data::STATE_RELEASE, s_tap_x, s_tap_y, 0, 0);
+        xs_log("livearea: tap released");
     }
     static int frames;
     static unsigned old;

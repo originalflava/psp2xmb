@@ -9,8 +9,6 @@
  * shared module (a ScePaf hook crashed every app that uses paf). */
 #include <psp2/io/fcntl.h>
 #include <psp2/kernel/modulemgr.h>
-#include <psp2/kernel/processmgr.h>
-#include <psp2/touch.h>
 #include <taihen.h>
 #include <stdint.h>
 
@@ -29,7 +27,6 @@ void xs_page_event(uint32_t hash, int open);
 void xs_page_closing(uint32_t hash);
 void xs_set_shell_plugin(void *plugin);
 void xs_set_close_plugin(void *plugin);
-static void touch_hooks(void);
 
 static tai_hook_ref_t s_av_ref, s_open_ref, s_close_ref;
 static SceUID s_av_hook = -1, s_open_hook = -1, s_close_hook = -1;
@@ -169,78 +166,11 @@ static SceInt32 av_register_patched(SceUID cbid, SceInt32 a2) {
     xs_log("hook PageOpen 0x%08X", s_open_hook);
     s_close_hook = taiHookFunctionImport(&s_close_ref, "SceShell", 0x4D9A9DD0, 0x3FE812F6, page_close_patched);
     xs_log("hook PageClose 0x%08X", s_close_hook);
-    touch_hooks();
     xs_plugin_load();
     SceInt32 ret = TAI_CONTINUE(SceInt32, s_av_ref, cbid, a2);
     taiHookRelease(s_av_hook, s_av_ref); /* one-shot */
     s_av_hook = -1;
     return ret;
-}
-
-/* LiveArea Start by a tap (user p35: DoButtonEvent on the gate started the
- * app with C2-12828-1 - Settings and Friends; a finger on the same gate
- * works). xs_touch_tap() makes SceShell's own touch reads see a finger on
- * x,y (screen pixels) for 120 ms, then no finger for 280 ms: a tap, through
- * SceShell's stock handler. Only SceShell's imports are hooked. */
-#define TOUCH_N 4
-static SceUID s_touch_hook[TOUCH_N] = {-1, -1, -1, -1};
-static tai_hook_ref_t s_touch_ref[TOUCH_N];
-static volatile SceUInt64 s_tap_t;
-static volatile int s_tap_x, s_tap_y, s_touch_calls, s_tap_seen;
-void xs_touch_tap(int x, int y) {
-    s_tap_x = x * 2, s_tap_y = y * 2; /* front panel 1920x1088 */
-    s_tap_seen = 0;
-    s_tap_t = sceKernelGetProcessTimeWide();
-}
-int xs_touch_calls(void) { return s_touch_calls; }
-int xs_touch_tap_seen(void) { return s_tap_seen; }
-void xs_touch_tap_reset(void) { s_tap_seen = 0; }
-static void touch_inject(SceUInt32 port, SceTouchData *d, int r) {
-    s_touch_calls++;
-    if (port != SCE_TOUCH_PORT_FRONT || r <= 0 || !d || !s_tap_t) return;
-    SceUInt64 dt = sceKernelGetProcessTimeWide() - s_tap_t;
-    if (dt > 400000) {
-        s_tap_t = 0;
-        return;
-    }
-    for (int i = 0; i < r; i++) {
-        if (dt > 120000) {
-            d[i].reportNum = 0; /* finger up */
-            continue;
-        }
-        d[i].reportNum = 1;
-        d[i].report[0].id = 0x7E;
-        d[i].report[0].force = 128;
-        d[i].report[0].x = (SceInt16)s_tap_x;
-        d[i].report[0].y = (SceInt16)s_tap_y;
-        s_tap_seen++;
-    }
-}
-static int touch_peek_p(SceUInt32 port, SceTouchData *d, SceUInt32 n) {
-    int r = TAI_CONTINUE(int, s_touch_ref[0], port, d, n);
-    touch_inject(port, d, r);
-    return r;
-}
-static int touch_read_p(SceUInt32 port, SceTouchData *d, SceUInt32 n) {
-    int r = TAI_CONTINUE(int, s_touch_ref[1], port, d, n);
-    touch_inject(port, d, r);
-    return r;
-}
-static int touch_peek2_p(SceUInt32 port, SceTouchData *d, SceUInt32 n) {
-    int r = TAI_CONTINUE(int, s_touch_ref[2], port, d, n);
-    touch_inject(port, d, r);
-    return r;
-}
-static int touch_read2_p(SceUInt32 port, SceTouchData *d, SceUInt32 n) {
-    int r = TAI_CONTINUE(int, s_touch_ref[3], port, d, n);
-    touch_inject(port, d, r);
-    return r;
-}
-static void touch_hooks(void) {
-    static const uint32_t nid[TOUCH_N] = {0xFF082DF0, 0x169A1D58, 0x3AD3D0A1, 0x39401BEA};
-    const void *fn[TOUCH_N] = {touch_peek_p, touch_read_p, touch_peek2_p, touch_read2_p};
-    for (int i = 0; i < TOUCH_N; i++) s_touch_hook[i] = taiHookFunctionImport(&s_touch_ref[i], "SceShell", TAI_ANY_LIBRARY, nid[i], fn[i]);
-    xs_log("hook SceShell touch: peek %08X read %08X peek2 %08X read2 %08X", s_touch_hook[0], s_touch_hook[1], s_touch_hook[2], s_touch_hook[3]);
 }
 
 void _start() __attribute__((weak, alias("module_start")));
@@ -281,8 +211,6 @@ int module_start(SceSize args, const void *argp) {
 int module_stop(SceSize args, const void *argp) {
     (void)args;
     (void)argp;
-    for (int i = 0; i < TOUCH_N; i++)
-        if (s_touch_hook[i] >= 0) taiHookRelease(s_touch_hook[i], s_touch_ref[i]);
     for (int i = 0; i < PV_N; i++)
         if (s_pv_hook[i] >= 0) taiHookRelease(s_pv_hook[i], s_pv_ref[i]);
     if (s_close_hook >= 0) taiHookRelease(s_close_hook, s_close_ref);
