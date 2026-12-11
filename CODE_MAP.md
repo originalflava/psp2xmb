@@ -27,12 +27,12 @@ Use: find the symbol here, then read ~40 lines around file:line. Never read whol
 ## shell/png.h (11 lines)
 - **defines**: PSP2XMB_PNG_H:2
 
-## shell/sfx.cpp (174 lines)
+## shell/sfx.cpp (187 lines)
 - **types**: Snd:34
-- **functions**: alias:32, sfx_enable:43, sfx_volume:45, sfx_play:50, le32:64, snd_load:67, sfx_thread:101, sfx_start:169
+- **functions**: alias:32, sfx_enable:43, sfx_volume:45, sfx_play:50, le32:65, snd_load:68, sfx_thread:102, sfx_start:182
 - **globals**: k_file:31, s_snd:39, s_req:40, s_sema:41, s_vol:44
 - **defines**: SFX_DIR "ur0:data/psp2xmb/sounds/":24, GRAIN 256:25, RESIDENT_MAX (16 * 1024):26
-- **log tags**: sfx:106
+- **log tags**: sfx:107
 
 ## shell/wave.cpp (451 lines)
 - **types**: Col:23, V4:24, WaveParam:26, Tint:197

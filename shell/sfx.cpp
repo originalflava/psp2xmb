@@ -49,10 +49,11 @@ extern "C" void sfx_volume(int level) { /* 0 low, 1 mid, 2 high */
 
 extern "C" void sfx_play(int id) {
     if (id < 0 || id >= SFX_N) return;
-    if (id == SFX_CURSOR) { /* fast scrolling: one click per 60 ms at most */
+    if (id == SFX_CURSOR) { /* fast scrolling: one click per 35 ms at most, under the 50 ms
+                              * fastest key repeat, so every step clicks (60 ms dropped every other: uneven, user) */
         static SceUInt64 last;
         SceUInt64 t = sceKernelGetProcessTimeWide();
-        if (t - last < 60000) return;
+        if (t - last < 35000) return;
         last = t;
     }
     id = alias(id);
@@ -121,6 +122,12 @@ static int sfx_thread(SceSize, void *) {
             if (!warned++) xs_log("sfx: no audio port 0x%08X", port);
             continue;
         }
+        /* user (long lists sounded wrong): the port stays open while sounds
+         * follow each other (300 ms after the last), instead of an open and
+         * a release around every 39 ms click, which made the clicks uneven */
+        static int kept_logged;
+        if (!kept_logged++) xs_log("sfx: port kept 300 ms between sounds, clicks every 35 ms at most");
+        for (;;) {
         int vol[2] = {s_vol, s_vol};
         sceAudioOutSetVolume(port, (SceAudioOutChannelFlag)(SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH), vol);
         while (id >= 0) {
@@ -161,6 +168,12 @@ static int sfx_thread(SceSize, void *) {
             id = next;
         }
         sceAudioOutOutput(port, NULL); /* wait for the last grain */
+        SceUInt wait_us = 300000;
+        if (sceKernelWaitSema(s_sema, 1, &wait_us) < 0) break; /* quiet 300 ms: give the port back */
+        id = s_req;
+        s_req = -1;
+        if (id < 0) break;
+        }
         sceAudioOutReleasePort(port);
     }
     return 0;
