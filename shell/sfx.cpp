@@ -7,8 +7,8 @@
  * the paf heap (~30 KB, nothing in the surface pool); longer ones stream from
  * the file one 256-frame grain at a time (1 KB buffer). The audio port is
  * opened per sound and released when it ends, so SceShell / apps keep every
- * port while the XMB is quiet. A new request cuts the playing sound off
- * (newest wins, as cursor sounds should). Format: 48 kHz 16-bit PCM, mono
+ * port while the XMB is quiet. Up to 2 sounds mix (sfx_thread), none cuts
+ * another off. Format: 48 kHz 16-bit PCM, mono
  * or stereo. */
 #include <psp2/audioout.h>
 #include <psp2/io/fcntl.h>
@@ -99,6 +99,41 @@ static int snd_load(int id) {
     return ok;
 }
 
+/* user (p43: "the click starts fading out after many scrolls"): sounds no
+ * longer cut each other (each cut faded the last click out); up to 2 play at
+ * once, mixed, as the PS3's overlapping cursor clicks. A third replaces the
+ * one nearest its end. */
+#define VOICES 2
+struct Voice {
+    int id;
+    uint32_t pos, frames;
+    SceUID fd; /* streamed sounds only */
+};
+static void voice_end(Voice &v) {
+    if (v.fd >= 0) sceIoClose(v.fd);
+    v.id = -1, v.fd = -1;
+}
+static void voice_start(Voice *v, int id) {
+    Voice *w = &v[0];
+    for (int i = 0; i < VOICES; i++) {
+        if (v[i].id < 0) {
+            w = &v[i];
+            break;
+        }
+        if (v[i].frames - v[i].pos < w->frames - w->pos) w = &v[i];
+    }
+    voice_end(*w);
+    Snd &s = s_snd[id];
+    if (!s.pcm) {
+        char path[64];
+        sceClibSnprintf(path, sizeof path, SFX_DIR "%s", k_file[id]);
+        w->fd = sceIoOpen(path, SCE_O_RDONLY, 0);
+        if (w->fd < 0) return;
+        sceIoLseek(w->fd, s.data_off, SCE_SEEK_SET);
+    }
+    w->id = id, w->pos = 0, w->frames = s.bytes / (s.ch * 2u);
+}
+
 static int sfx_thread(SceSize, void *) {
     int16_t *buf = (int16_t *)sce_paf_malloc(GRAIN * 4); /* one stereo grain */
     int found = 0, files = 0, resident = 0;
@@ -106,6 +141,8 @@ static int sfx_thread(SceSize, void *) {
         files += k_file[i] != NULL, found += snd_load(i), resident += s_snd[i].pcm ? (int)s_snd[i].bytes : 0;
     xs_log("sfx: %d/%d sounds (%d KB resident), %s", found, files, resident / 1024, buf ? "ready" : "no buffer");
     if (!buf) return 0;
+    Voice v[VOICES];
+    for (int i = 0; i < VOICES; i++) v[i].id = -1, v[i].fd = -1;
     for (;;) {
         sceKernelWaitSema(s_sema, 1, NULL);
         int id = s_req;
@@ -122,58 +159,49 @@ static int sfx_thread(SceSize, void *) {
             if (!warned++) xs_log("sfx: no audio port 0x%08X", port);
             continue;
         }
-        /* user (long lists sounded wrong): the port stays open while sounds
-         * follow each other (300 ms after the last), instead of an open and
-         * a release around every 39 ms click, which made the clicks uneven */
-        static int kept_logged;
-        if (!kept_logged++) xs_log("sfx: port kept 300 ms between sounds, clicks every 35 ms at most");
+        static int logged;
+        if (!logged++) xs_log("sfx: %d sounds mixed at once (no cut-offs), port kept 300 ms between sounds", VOICES);
+        int vol_set = -1;
+        voice_start(v, id);
+        /* the port stays open while sounds follow each other (300 ms after the last) */
         for (;;) {
-        int vol[2] = {s_vol, s_vol};
-        sceAudioOutSetVolume(port, (SceAudioOutChannelFlag)(SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH), vol);
-        while (id >= 0) {
-            Snd &s = s_snd[id];
-            SceUID fd = -1;
-            if (!s.pcm) { /* stream */
-                char path[64];
-                sceClibSnprintf(path, sizeof path, SFX_DIR "%s", k_file[id]);
-                fd = sceIoOpen(path, SCE_O_RDONLY, 0);
-                if (fd >= 0) sceIoLseek(fd, s.data_off, SCE_SEEK_SET);
+            int r = s_req;
+            if (r >= 0) s_req = -1, voice_start(v, r);
+            int active = 0;
+            for (int i = 0; i < VOICES; i++) active |= v[i].id >= 0;
+            if (!active) {
+                sceAudioOutOutput(port, NULL); /* wait for the last grain */
+                SceUInt wait_us = 300000;
+                if (sceKernelWaitSema(s_sema, 1, &wait_us) < 0) break; /* quiet 300 ms: give the port back */
+                continue;
             }
-            uint32_t frame_bytes = s.ch * 2u, frames = s.bytes / frame_bytes, pos = 0;
-            int next = -1, fading = 0;
-            int16_t tmp[GRAIN * 2]; /* one streamed grain (1 KB, on the thread's stack) */
-            while (pos < frames) {
-                uint32_t k = frames - pos < GRAIN ? frames - pos : GRAIN;
-                const int16_t *src = s.pcm ? s.pcm + pos * s.ch : tmp;
-                if (!s.pcm && (fd < 0 || sceIoRead(fd, tmp, k * frame_bytes) != (int)(k * frame_bytes))) break;
-                for (uint32_t f = 0; f < GRAIN; f++) { /* to stereo, zero-padded to a full grain */
-                    int16_t l = 0, r = 0;
-                    if (f < k) l = src[f * s.ch], r = src[f * s.ch + (s.ch - 1)];
-                    if (fading) { /* cut by a new sound: ~5 ms ramp to 0, no click, no overlap */
-                        int g = GRAIN - (int)f;
-                        l = (int16_t)(l * g / GRAIN), r = (int16_t)(r * g / GRAIN);
-                    }
-                    buf[f * 2] = l, buf[f * 2 + 1] = r;
-                }
-                int out = sceAudioOutOutput(port, buf); /* blocks this thread only */
-                if (out < 0 && plays <= 4) xs_log("sfx: output 0x%08X", out);
-                pos += k;
-                if (fading) break;
-                if (s_req >= 0) { /* newest wins: this one fades out over one grain first */
-                    next = s_req, s_req = -1;
-                    fading = 1;
-                }
+            if (vol_set != s_vol) {
+                int vol[2] = {s_vol, s_vol};
+                sceAudioOutSetVolume(port, (SceAudioOutChannelFlag)(SCE_AUDIO_VOLUME_FLAG_L_CH | SCE_AUDIO_VOLUME_FLAG_R_CH), vol);
+                vol_set = s_vol;
             }
-            if (fd >= 0) sceIoClose(fd);
-            id = next;
+            int32_t mix[GRAIN * 2];
+            sceClibMemset(mix, 0, sizeof mix);
+            for (int i = 0; i < VOICES; i++) {
+                Voice &w = v[i];
+                if (w.id < 0) continue;
+                Snd &s = s_snd[w.id];
+                uint32_t frame_bytes = s.ch * 2u, k = w.frames - w.pos < GRAIN ? w.frames - w.pos : GRAIN;
+                int16_t tmp[GRAIN * 2]; /* one streamed grain */
+                const int16_t *src = s.pcm ? s.pcm + w.pos * s.ch : tmp;
+                if (!s.pcm && (w.fd < 0 || sceIoRead(w.fd, tmp, k * frame_bytes) != (int)(k * frame_bytes))) {
+                    voice_end(w);
+                    continue;
+                }
+                for (uint32_t f = 0; f < k; f++) mix[f * 2] += src[f * s.ch], mix[f * 2 + 1] += src[f * s.ch + (s.ch - 1)];
+                w.pos += k;
+                if (w.pos >= w.frames) voice_end(w);
+            }
+            for (int f = 0; f < GRAIN * 2; f++) buf[f] = (int16_t)(mix[f] > 32767 ? 32767 : mix[f] < -32768 ? -32768 : mix[f]);
+            int out = sceAudioOutOutput(port, buf); /* blocks this thread only */
+            if (out < 0 && plays <= 4) xs_log("sfx: output 0x%08X", out);
         }
-        sceAudioOutOutput(port, NULL); /* wait for the last grain */
-        SceUInt wait_us = 300000;
-        if (sceKernelWaitSema(s_sema, 1, &wait_us) < 0) break; /* quiet 300 ms: give the port back */
-        id = s_req;
-        s_req = -1;
-        if (id < 0) break;
-        }
+        for (int i = 0; i < VOICES; i++) voice_end(v[i]);
         sceAudioOutReleasePort(port);
     }
     return 0;
@@ -182,6 +210,6 @@ static int sfx_thread(SceSize, void *) {
 extern "C" void sfx_start(void) {
     if (s_sema >= 0) return;
     s_sema = sceKernelCreateSema("psp2xmb_sfx", 0, 0, 1, NULL);
-    SceUID t = s_sema >= 0 ? sceKernelCreateThread("psp2xmb_sfx", sfx_thread, 0x40, 0x2000, 0, 0, NULL) : -1;
+    SceUID t = s_sema >= 0 ? sceKernelCreateThread("psp2xmb_sfx", sfx_thread, 0x40, 0x3000, 0, 0, NULL) /* 12 KB: the mixer keeps 3 KB of grains on the stack */ : -1;
     if (t < 0 || sceKernelStartThread(t, 0, NULL) < 0) xs_log("sfx: thread failed 0x%08X", t);
 }
