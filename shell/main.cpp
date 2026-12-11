@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "wallpaper", "focus: home"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "wallpaper", "focus: home", "triangle menu"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -4306,6 +4306,31 @@ static void arrange_input(unsigned pressed) {
         xs_log("arrange: done, order %s", o);
     }
 }
+/* left stick as a D-pad (dead zone around the centre, 128). The stick
+ * needs analog sampling (per process, set once); 0/0 = no stick data.
+ * Dominant axis with hysteresis: a direction engages past +-78 from the
+ * centre and holds until back inside +-50, so a stick resting near the
+ * edge doesn't flicker (each flicker would restart the key repeat).
+ * Read once per frame (it keeps state): the lists and the Triangle menu. */
+static unsigned stick_dir(const SceCtrlData &pad) {
+    static int analog_set;
+    if (!analog_set) analog_set = 1, sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
+    static unsigned stick;
+    if (pad.lx == 0 && pad.ly == 0) stick = 0;
+    else {
+        int dx = (int)pad.lx - 128, dy = (int)pad.ly - 128;
+        int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
+        int held_mag = stick & (SCE_CTRL_UP | SCE_CTRL_DOWN) ? ay : stick ? ax : 0;
+        int held_sign = stick & (SCE_CTRL_UP | SCE_CTRL_DOWN) ? (stick == SCE_CTRL_DOWN) == (dy > 0)
+                                                              : (stick == SCE_CTRL_RIGHT) == (dx > 0);
+        if (!(stick && held_mag > 50 && held_sign)) {
+            if (ay >= ax && ay > 78) stick = dy < 0 ? SCE_CTRL_UP : SCE_CTRL_DOWN;
+            else if (ax > ay && ax > 78) stick = dx < 0 ? SCE_CTRL_LEFT : SCE_CTRL_RIGHT;
+            else stick = 0;
+        }
+    }
+    return stick;
+}
 static void handle_input(void) {
     static unsigned held, old_buttons;
     static uint64_t next_repeat;
@@ -4333,8 +4358,17 @@ static void handle_input(void) {
     }
     /* a launch is under way (or its error dialog is up): the buttons belong to it */
     if (s_launch_frames) return;
-    if (s_opt_open) /* D-pad: held keys repeat in the panel and the keyboard */
-        pressed = (pressed & ~(SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) | panel_repeat(pad.buttons, pressed);
+    /* the stick, once per frame; its new direction counts as a press */
+    static unsigned stick_old;
+    unsigned stick = stick_dir(pad), stick_new = stick & ~stick_old;
+    stick_old = stick;
+    if (s_opt_open) { /* D-pad and stick (user): held keys repeat in the panel and the keyboard; the panel returns below, so the XMB behind never moves */
+        /* colour sliders: Left/Right change values, so the stick only moves between rows there */
+        unsigned sm = s_opt_mode == OPT_WAVE_EDIT || s_opt_mode == OPT_WAVE_RGB ? (SCE_CTRL_UP | SCE_CTRL_DOWN) : ~0u;
+        static int logged;
+        if ((stick_new & sm) && !logged++) xs_log("triangle menu: left stick browses it (mode %d)", s_opt_mode);
+        pressed = (pressed & ~(SCE_CTRL_UP | SCE_CTRL_DOWN | SCE_CTRL_LEFT | SCE_CTRL_RIGHT)) | panel_repeat(pad.buttons | (stick & sm), pressed | (stick_new & sm));
+    }
     if (s_opt_open && s_opt_mode == OPT_NAME) {
         osk_input(pressed);
         return;
@@ -4403,27 +4437,6 @@ static void handle_input(void) {
         return;
     }
     unsigned dir = pad.buttons & (SCE_CTRL_LEFT | SCE_CTRL_RIGHT | SCE_CTRL_UP | SCE_CTRL_DOWN);
-    /* left stick as a D-pad (dead zone around the centre, 128). The stick
-     * needs analog sampling (per process, set once); 0/0 = no stick data */
-    static int analog_set;
-    if (!analog_set) analog_set = 1, sceCtrlSetSamplingMode(SCE_CTRL_MODE_ANALOG);
-    /* dominant axis with hysteresis: a direction engages past +-78 from the
-     * centre and holds until back inside +-50, so a stick resting near the
-     * edge doesn't flicker (each flicker would restart the key repeat) */
-    static unsigned stick;
-    if (pad.lx == 0 && pad.ly == 0) stick = 0;
-    else {
-        int dx = (int)pad.lx - 128, dy = (int)pad.ly - 128;
-        int ax = dx < 0 ? -dx : dx, ay = dy < 0 ? -dy : dy;
-        int held_mag = stick & (SCE_CTRL_UP | SCE_CTRL_DOWN) ? ay : stick ? ax : 0;
-        int held_sign = stick & (SCE_CTRL_UP | SCE_CTRL_DOWN) ? (stick == SCE_CTRL_DOWN) == (dy > 0)
-                                                              : (stick == SCE_CTRL_RIGHT) == (dx > 0);
-        if (!(stick && held_mag > 50 && held_sign)) {
-            if (ay >= ax && ay > 78) stick = dy < 0 ? SCE_CTRL_UP : SCE_CTRL_DOWN;
-            else if (ax > ay && ax > 78) stick = dx < 0 ? SCE_CTRL_LEFT : SCE_CTRL_RIGHT;
-            else stick = 0;
-        }
-    }
     dir |= stick;
     /* PS3 key repeat: 300 ms, then 200 ms, faster by 1.4x each time, down to 50 ms */
     int move = 0;
