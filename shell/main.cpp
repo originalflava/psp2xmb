@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "wallpaper", "focus: home", "triangle menu"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "wallpaper", "focus: home", "triangle menu", "status bar: taps"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -4487,6 +4487,7 @@ static void start_cache_thread(void);
  * XMB has the screen, as on the PS3: alpha only, never Hide(), so the tray
  * and the notification logic keep running. Back to full alpha as soon as
  * the XMB lets go (launch, Quick Menu, LiveArea, no home page). */
+static void set_focus_tree(ui::Widget *w, bool on, int depth);
 static void statusbar_fade(int faded) {
     static ui::Widget *w;
     static int cur;
@@ -4499,6 +4500,19 @@ static void statusbar_fade(int faded) {
     if (faded) saved = w->GetMetaAlpha(), w->SetMetaAlpha(0.0f);
     else w->SetMetaAlpha(saved);
     xs_log("status bar %s (meta alpha %d%%)", faded ? "faded" : "shown", (int)(saved * 100.0f));
+}
+
+/* the status bar's taps and focus: off while it is faded (statusbar_fade) */
+static void statusbar_quiet(int quiet) {
+    static ui::Widget *w;
+    static int cur;
+    if (w != s_statusbar) w = s_statusbar, cur = 0; /* a new bar starts active */
+    if (!w || cur == quiet) return;
+    cur = quiet;
+    w->SetActivate(!quiet);
+    set_focus_tree(w, !quiet, 0);
+    static int logs;
+    if (logs++ < 6) xs_log("status bar: taps %s", quiet ? "off (faded)" : "on");
 }
 
 /* one-time dump of the status bar's widgets (hash, children), to find
@@ -5240,7 +5254,7 @@ static void frame(void *arg) {
             log_mem("no home", 1);
         }
         /* the status bar lives on: give it its input back */
-        if (s_input_owned && s_statusbar) s_statusbar->SetActivate(true), set_focus_tree(s_statusbar, true, 0);
+        statusbar_quiet(0);
         s_input_owned = 0;
         statusbar_fade(0);
         s_xmb_front = 0;
@@ -5372,7 +5386,6 @@ static void frame(void *arg) {
         /* The D-pad moves SceShell's focus cursor (to the notification
          * corner): no focus anywhere in the status bar or the hidden home
          * page while the XMB has the buttons. */
-        if (s_statusbar) s_statusbar->SetActivate(!owned), set_focus_tree(s_statusbar, !owned, 0);
         s_focus_kept_off = 0;
         set_focus_tree(s_home, !owned, 0);
         xs_log("status bar input %s", owned ? "off" : "on");
@@ -5410,7 +5423,11 @@ static void frame(void *arg) {
         unsigned extra = pad.buttons & 0xFFFF0000u;
         if (extra != last_extra) xs_log("buttons extra 0x%08X", extra), last_extra = extra;
     }
-    statusbar_fade(owned || on_la); /* user: the black status bar off on LiveAreas too */
+    /* user: the black status bar off on LiveAreas too. Faded = no taps
+     * either (review: on a LiveArea the invisible bar still opened Sony's
+     * notifications), and vis (not owned) keeps it off while a launch starts */
+    statusbar_quiet(vis || on_la);
+    statusbar_fade(vis || on_la);
     static int dumped;
     if (owned && !dumped && s_statusbar && s_log_verbose) {
         int lines = 0;
