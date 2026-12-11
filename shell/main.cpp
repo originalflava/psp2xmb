@@ -202,6 +202,7 @@ static int s_vol_level = 2; /* XMB Settings "Sound volume": 0 low, 1 mid, 2 high
 static int s_bat_on = 1;   /* XMB Settings "Battery %" next to the clock */
 static int s_clock_force;  /* redraw the clock line now */
 static int s_idle_opt = 1; /* XMB Settings "Idle dim": index into k_idle_s */
+static int s_la_skip; /* XMB Settings > Display > X button (user): 1 = X starts games and apps directly, no LiveArea */
 static int s_oled; /* XMB Settings > Display > OLED care (user, PCH-1000 burn-in): clock drifts and fades, Idle dim never Off */
 static const int k_idle_s[5] = {0, 30, 60, 300, 600};
 static const char *const k_idle_name[5] = {"Off", "30 seconds", "1 minute", "5 minutes", "10 minutes"};
@@ -434,7 +435,7 @@ static int s_icon_set; /* XMB Settings > Theme > Icons: 0 the built-in PS3 icons
 static void load_theme_icons(void);
 static void cat_hd_update(void);
 static int s_sub_off; /* user: no "Last played / Version" line under the selected item */
-#define CFG_ROWS 23 /* + OLED care (22) */ /* + Debug log (21) */ /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
+#define CFG_ROWS 24 /* + X button (23) */ /* + OLED care (22) */ /* + Debug log (21) */ /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
 #define ROM_CONSOLES 30 /* k_cores; new consoles only ever go at the end (settings save "emu <index>") */
 #define EMU_LEN 24 /* "@mednafen_pce_fast" (Emu4Vita++ core) + NUL */
 /* with ROMs shown, one "<console> emulator" row per console follows */
@@ -976,14 +977,14 @@ static int cfg_reset_row(void) { return cfg_rows() - 1; }
 enum { G_THEME, G_CATS, G_DISPLAY, G_SOUND, G_ROMS, NGROUPS };
 static const wchar_t *const k_grp_name[NGROUPS] = {L"Theme", L"Categories", L"Display", L"Sound", L"ROMs & Emulators"};
 static int cfg_group_rows(int g, short *out) {
-    static const signed char rows[NGROUPS][6] = {
+    static const signed char rows[NGROUPS][7] = {
         {1, 18, 20, -1},      /* Wave colour, Wave on/off, Icons */
         {0, 14, 2, 16, -1},   /* Start in, Arrange, Show / Hide, Custom categories */
-        {10, 19, 12, 13, 22, 21}, /* Sort, Game info line, Battery, Idle dim, OLED care, Debug log */
+        {10, 19, 12, 13, 23, 22, 21}, /* Sort, Game info line, Battery, Idle dim, X button, OLED care, Debug log */
         {9, 11, -1},          /* Sounds, Volume */
         {15, -1}};            /* ROMs, then one emulator row per console */
     int n = 0;
-    for (int i = 0; i < 6 && rows[g][i] >= 0; i++) out[n++] = (short)rows[g][i];
+    for (int i = 0; i < 7 && rows[g][i] >= 0; i++) out[n++] = (short)rows[g][i];
     if (g == G_ROMS && s_roms_on) {
         int any = 0;
         for (int c = 0; c < ROM_CONSOLES; c++) any |= s_rom_seen[c] > 0;
@@ -2394,7 +2395,13 @@ static void launch_selected(void) {
         save_state();
         return;
     }
-    launch_app(app, 0);
+    /* X button: Starts the game (user) - ux0 games and apps only; Sony's
+     * apps keep their own path (ForShell, X armed on their LiveArea) */
+    if (s_la_skip && !s_apps[app].system) {
+        static int logged;
+        if (!logged++) xs_log("launch: X starts %s directly (LiveArea skipped)", s_apps[app].id);
+        launch_app(app, 1);
+    } else launch_app(app, 0);
     mark_played(app);
     save_state();
 }
@@ -2636,13 +2643,18 @@ static void w_cat_ascii(wchar_t *d, int n, const char *a) {
  * OPT_MOVE (the categories), OPT_CFG (XMB Settings), OPT_HIDDEN (hidden apps) */
 enum { OPT_MENU, OPT_INFO, OPT_MOVE, OPT_CFG, OPT_HIDDEN, OPT_FOLDER, OPT_WAVE, OPT_NAME, OPT_EMU, OPT_UCAT, OPT_UCAT_ITEM, OPT_SELECT, OPT_WAVE_EDIT, OPT_WAVE_RGB, OPT_RESET, OPT_SHOWHIDE, OPT_UCAT_ICON, OPT_UCAT_APPS };
 /* OPT_MENU rows depend on what Triangle was pressed on */
-enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE, A_DEL_CAT };
+enum { A_START, A_INFO, A_MOVE, A_TO_FOLDER, A_OUT_FOLDER, A_HIDE, A_OPEN, A_RENAME, A_NEW_FOLDER, A_DEL_FOLDER, A_DELETE, A_DEL_CAT, A_LIVEAREA };
 static int s_opt_folder; /* folder the panel is about (Triangle on a folder row), 0 = an app */
 static int menu_actions(int *a) {
     int n = 0;
     if (s_opt_folder) a[n++] = A_OPEN, a[n++] = A_RENAME, a[n++] = A_NEW_FOLDER, a[n++] = A_DEL_FOLDER;
     else if (s_open_folder) a[n++] = A_START, a[n++] = A_INFO, a[n++] = A_OUT_FOLDER, a[n++] = A_HIDE;
     else a[n++] = A_START, a[n++] = A_INFO, a[n++] = A_MOVE, a[n++] = A_TO_FOLDER, a[n++] = A_HIDE;
+    /* X skips the LiveArea (user): Triangle still opens it, games and apps only */
+    if (s_la_skip && !s_opt_folder && s_opt_app >= 0 && s_apps[s_opt_app].system == 0) {
+        for (int i = n; i > 1; i--) a[i] = a[i - 1];
+        a[1] = A_LIVEAREA, n++; /* right under Start */
+    }
     /* ux0:app games and homebrew only, never Sony's apps or the suspended one */
     if (!s_opt_folder && s_opt_app >= 0 && s_apps[s_opt_app].system == 0 && s_opt_app != s_running_app) a[n++] = A_DELETE;
     /* user: a custom category can be deleted from the XMB itself */
@@ -2650,7 +2662,7 @@ static int menu_actions(int *a) {
     return n;
 }
 static const wchar_t *const k_action_names[] = {L"Start", L"Information", L"Move to...", L"Move to Folder...", L"Remove from Folder",
-                                                L"Hide", L"Open", L"Rename", L"Create Folder", L"Delete Folder", L"Delete", L"Delete Category"};
+                                                L"Hide", L"Open", L"Rename", L"Create Folder", L"Delete Folder", L"Delete", L"Delete Category", L"Open LiveArea"};
 /* OPT_FOLDER rows: "Create Folder", then this category's folders */
 static int folder_at(int k) {
     for (int i = 0; i < MAX_FOLDERS; i++)
@@ -2753,6 +2765,7 @@ static void save_settings_now(void) {
     if (s_wave_off) n += sceClibSnprintf(b + n, sizeof b - n, "waveoff %d\n", s_wave_off);
     if (s_sub_off) n += sceClibSnprintf(b + n, sizeof b - n, "subline 0\n");
     if (s_oled) n += sceClibSnprintf(b + n, sizeof b - n, "oled 1\n");
+    if (s_la_skip) n += sceClibSnprintf(b + n, sizeof b - n, "laskip 1\n");
     if (s_icon_set) n += sceClibSnprintf(b + n, sizeof b - n, "icons theme\n");
     if (s_log_verbose) n += sceClibSnprintf(b + n, sizeof b - n, "log debug\n");
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
@@ -2791,6 +2804,7 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "waveoff ", 8) == 0 && l[8] >= '1' && l[8] <= '2') s_wave_off = l[8] - '0', wave_set_ribbon_off(1);
         if (sceClibStrncmp(l, "subline 0", 9) == 0) s_sub_off = 1;
         if (sceClibStrncmp(l, "oled 1", 6) == 0) s_oled = 1;
+        if (sceClibStrncmp(l, "laskip 1", 8) == 0) s_la_skip = 1;
         if (sceClibStrncmp(l, "icons theme", 11) == 0) s_icon_set = 1;
         if (sceClibStrncmp(l, "log debug", 9) == 0) s_log_verbose = 1;
         if (sceClibStrncmp(l, "wavec ", 6) == 0 && l[6] >= '0' && l[6] <= '2' && l[7] == ' ' && wavec()) {
@@ -3039,6 +3053,9 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 15) {
         w_copy(line, 64, L"ROMs (ux0:roms):  ");
         w_cat_ascii(line, 64, s_roms_on ? "Shown" : "Hidden");
+    } else if (r == 23) {
+        w_copy(line, 64, L"X button:  ");
+        w_cat_ascii(line, 64, s_la_skip ? "Starts the game" : "Opens LiveArea");
     } else if (r == 22) {
         w_copy(line, 64, L"OLED care:  ");
         w_cat_ascii(line, 64, s_oled ? "On" : "Off");
@@ -3132,7 +3149,7 @@ static void opt_line(int r, wchar_t *line) {
     const App *a = s_opt_app >= 0 ? &s_apps[s_opt_app] : NULL;
     switch (s_opt_mode) {
     case OPT_MENU: {
-        int acts[8], n = menu_actions(acts);
+        int acts[12], n = menu_actions(acts);
         if (r < n) w_copy(line, 64, k_action_names[acts[r]]);
         if (r < n && acts[r] == A_DEL_FOLDER && s_del_armed == s_opt_folder && s_del_row == r && s_opt_sel == r)
             w_copy(line, 64, L"Delete Folder: press again");
@@ -3513,7 +3530,7 @@ static void wave_preview(void) {
 static void reset_all_settings(void) {
     int roms = s_roms_on;
     s_start_cat = -1, s_sort_az = 0, s_vol_level = 2, s_bat_on = 1, s_idle_opt = 1, s_roms_on = 0, s_sfx_on = 1;
-    s_sub_off = 0, s_wave_off = 0, s_wave_preset = 1, s_log_verbose = 0, s_oled = 0;
+    s_sub_off = 0, s_wave_off = 0, s_wave_preset = 1, s_log_verbose = 0, s_oled = 0, s_la_skip = 0;
     if (s_icon_set) s_icon_set = 0, s_icon_restart = 1;
     wave_set_ribbon_off(0);
     if (s_wavec)
@@ -3619,6 +3636,10 @@ static void cfg_activate(int r) {
         s_log_verbose = !s_log_verbose;
         save_settings();
         xs_log("debug log %s", s_log_verbose ? "on" : "off - problems only from here");
+    } else if (r == 23) {
+        s_la_skip = !s_la_skip;
+        save_settings();
+        xs_log("settings: X button %s", s_la_skip ? "starts games directly (Triangle > Open LiveArea for the LiveArea)" : "opens the LiveArea");
     } else if (r == 22) {
         s_oled = !s_oled;
         save_settings();
@@ -3838,7 +3859,7 @@ static void opt_apply(void) {
     int app = s_opt_app, r = s_opt_sel;
     switch (s_opt_mode) {
     case OPT_MENU: {
-        int acts[8], n = menu_actions(acts), f = s_opt_folder;
+        int acts[12], n = menu_actions(acts), f = s_opt_folder;
         if (r >= n) return;
         switch (acts[r]) {
         case A_START:
@@ -3848,6 +3869,14 @@ static void opt_apply(void) {
             launch_app(app, 1);
             break;
         case A_INFO: opt_set_mode(OPT_INFO); break;
+        case A_LIVEAREA:
+            opt_close();
+            s_la_app = app; /* X on it starts the game, as when X opened it */
+            xs_log("launch: %s LiveArea from the Triangle menu", s_apps[app].id);
+            launch_app(app, 0);
+            mark_played(app);
+            save_state();
+            break;
         case A_MOVE:
             opt_set_mode(OPT_MOVE);
             xs_log("move: %s is in %d", s_apps[app].id, s_apps[app].cat);
