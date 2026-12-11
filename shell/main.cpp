@@ -2480,22 +2480,6 @@ static int s_sfx_on = 1;
 static ui::Text *s_clock;
 static void wave_clock_tick(int month, int day, int hour, int minute);
 static ui::Widget *s_clock_line;
-/* Burn-in guard for OLED Vitas: the clock band (text + line) drifts one
- * step a minute around an 8-step loop, up to 10 px sideways and 4 px up or
- * down, so the same glyph edges never sit on the same pixels for hours.
- * Base position: text ends at screen x 944, band spans screen y 38..66. */
-static void clock_place(int minute_of_day) {
-    static const signed char k_drift[8][2] = {
-        {0, 0}, {5, 2}, {10, 0}, {5, -2}, {0, -4}, {-5, -2}, {-10, 0}, {-5, 2}};
-    static int placed = -1;
-    int i = minute_of_day & 7;
-    if (i == placed) return;
-    if (placed == -1) xs_log("clock: drift on, step %d", i);
-    placed = i;
-    float dx = (float)k_drift[i][0], dy = (float)k_drift[i][1];
-    if (s_clock) s_clock->SetPos(944.0f - 140.0f - 480.0f + dx, 272.0f - 52.0f + dy, 0.0f);
-    if (s_clock_line) s_clock_line->SetPos(944.0f - 110.0f - 480.0f + dx, 272.0f - 66.0f + dy, 0.0f);
-}
 static void update_clock(void) {
     static uint64_t next;
     static int shown = -1;
@@ -2518,7 +2502,6 @@ static void update_clock(void) {
     if (shown == -1) xs_log("clock: battery %d%%", bat);
     shown = key;
     wave_clock_tick(dt.month, dt.day, dt.hour, dt.minute);
-    clock_place(dt.hour * 60 + dt.minute);
     int h = dt.hour % 12;
     char b[32];
     int n = sceClibSnprintf(b, sizeof b, "%d/%d  %d:%02d %s", dt.month, dt.day, h ? h : 12, dt.minute, dt.hour < 12 ? "AM" : "PM");
@@ -5834,9 +5817,9 @@ static void open_page(void) {
     /* paf: origin at the screen centre, y up. Text right-aligned, ending at
      * screen x 944; the band spans screen y 38..66 */
     s_clock = (ui::Text *)s_page->FindChild("xmb_clock");
+    if (s_clock) s_clock->SetPos(944.0f - 140.0f - 480.0f, 272.0f - 52.0f, 0.0f);
     s_clock_line = s_page->FindChild("xmb_clock_line");
-    if (s_clock_line) s_clock_line->SetColor(1.0f, 1.0f, 1.0f, 0.25f);
-    clock_place(0); /* update_clock moves it to the current minute's step */
+    if (s_clock_line) s_clock_line->SetPos(944.0f - 110.0f - 480.0f, 272.0f - 66.0f, 0.0f), s_clock_line->SetColor(1.0f, 1.0f, 1.0f, 0.25f);
     if (s_dim_plane) s_dim_plane->SetColor(0.0f, 0.0f, 0.0f, 0.0f), s_dim_plane->SetPos(0.0f, 0.0f, 0.0f);
     if (s_bg) {
         s_bg->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
