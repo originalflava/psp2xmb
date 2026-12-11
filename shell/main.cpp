@@ -1406,7 +1406,7 @@ static volatile int s_cache_done; /* all apps processed */
  * keeps the ones around the selection. Zeroed memory is a valid empty
  * intrusive_ptr, so no constructors are needed. */
 #define CACHE_DIR "ux0:data/psp2xmb/cache/"
-#define ICON_CACHE 12 /* 64x64 icons, 16 KB each: the 9 rows on screen + 3 ahead. p41: 275 KB of the 512 KB pool free at boot with 8, ~210 KB with 12 */
+#define ICON_CACHE 10 /* 64x64 icons, 16 KB each: the 9 rows on screen + 1 ahead. p42 log: with 12, 47 KB of the 512 KB pool free while browsing (11 KB at worst), so 10 (user) */
 static int s_icon_app[ICON_CACHE];
 static int s_icon_gen[ICON_CACHE];
 static intrusive_ptr<graph::Surface> *s_icon_surf;
