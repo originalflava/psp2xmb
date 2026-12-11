@@ -4646,6 +4646,8 @@ static ui::Widget *s_strip; /* found again whenever SceShell opens a new home pa
  * the strip leaving for a LiveArea / app, or the strip resting back at home
  * (x 0) for 400 ms after it had moved. */
 static int s_ps_switch;
+static int s_row_vis, s_row_bad;
+static int s_row_trusted; /* seen SceShell hide the store row on close: visible = switcher, always */
 static void ps_switch_poll(float x0) {
     static unsigned old;
     static int moved;
@@ -4685,6 +4687,10 @@ static void ps_switch_poll(float x0) {
         return;
     }
     if (!s_ps_switch) return;
+    /* p42 log: with a trusted row up, these guesses and the row fought every
+     * frame ("off (left home)" / "on (store row still up)", dozens a second).
+     * The row is the authority: the switcher stays on until it is gone or PS */
+    if (s_row_trusted && s_row_vis) return;
     if (x0 <= -480.0f || !s_home->IsVisible()) {
         s_ps_switch = 0;
         xs_log("ps: switcher off (left home)");
@@ -4712,7 +4718,6 @@ static void ps_switch_poll(float x0) {
  * (user: PS on the switcher sometimes left the XMB drawn over the cards).
  * If it is still visible 1 s after the switcher closed, SceShell doesn't
  * hide it on close: stop trusting it. */
-static int s_row_vis, s_row_bad;
 static void hide_store_row(ui::Widget *strip) {
     s_row_vis = 0;
     for (int i = 0; i < strip->GetChildrenNum(); i++) {
@@ -4744,7 +4749,7 @@ static int on_home_page(void) {
                 s_ps_switch = 1;
                 xs_log("ps: switcher on (store row shown)");
             }
-            static int trusted; /* seen SceShell hide it on close: visible = switcher, always */
+            int &trusted = s_row_trusted;
             if (trusted && s_row_vis && !s_ps_switch) {
                 s_ps_switch = 1;
                 xs_log("ps: switcher on (store row still up)");
