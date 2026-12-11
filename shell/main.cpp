@@ -1483,7 +1483,9 @@ static int pf_thread(SceSize, void *) {
     return 0;
 }
 /* 1: the file is in memory (buf/size handed over), 0: wait, -1: load it directly */
-static int pf_take(int app, const char *cache, uint8_t **buf, int *size) {
+/* take = 0: only make sure the file is being read (rows coming on screen
+ * while the list moves); a finished read stays for the frame that decodes it */
+static int pf_take(int app, const char *cache, uint8_t **buf, int *size, int take = 1) {
     if (!s_theme_loaded) return -1; /* rule 6: no thread before the theme */
     if (!s_pf) {
         s_pf = (IconPf *)sce_paf_malloc(sizeof(IconPf) * ICON_PF);
@@ -1501,6 +1503,7 @@ static int pf_take(int app, const char *cache, uint8_t **buf, int *size) {
         IconPf *p = &s_pf[i];
         if (p->state != PF_FREE && p->app == app) {
             if (p->state == PF_READY) {
+                if (!take) return 0;
                 *buf = p->buf, *size = p->size, p->buf = NULL, p->state = PF_FREE;
                 s_pf_hits++;
                 return 1;
@@ -1559,7 +1562,12 @@ static graph::Surface *app_icon(int app) {
     icon_cache_name(app, cache, sizeof cache);
     if (s_apps[app].icon_failed) s_icon_surf[victim] = intrusive_ptr<graph::Surface>();
     else {
-        if (s_icon_budget <= 0) return NULL; /* next frame: the row stays pending */
+        if (s_icon_budget <= 0) { /* no decode this frame: start the file read now, so it is ready when one comes */
+            uint8_t *pb = NULL;
+            int ps = 0;
+            pf_take(app, cache, &pb, &ps, 0);
+            return NULL; /* next frame: the row stays pending */
+        }
         uint8_t *pbuf = NULL;
         int psize = 0, pf = pf_take(app, cache, &pbuf, &psize);
         if (pf == 0) return NULL; /* being read off the UI thread: next frame */
@@ -1680,7 +1688,12 @@ static void layout_items(void) {
     /* one icon load per frame, none while the list scrolls; rows still
      * waiting retry here (texture only, no text relayout) */
     static float last_scroll = -1.0f;
-    s_icon_budget = fabs_(s_item_scroll - last_scroll) < 0.01f ? 1 : 0; /* settled or crawling in */
+    /* moving: one every other frame (p42: a decode is 2.5-6 ms of a 16 ms
+     * frame), so rows coming on screen get their icon during the scroll */
+    static unsigned parity;
+    s_icon_budget = fabs_(s_item_scroll - last_scroll) < 0.01f ? 1 : (++parity & 1);
+    static int moving_logged;
+    if (!moving_logged && s_icon_budget && fabs_(s_item_scroll - last_scroll) >= 0.01f) moving_logged = 1, xs_log("scroll: icons load while the list moves (1 per 2 frames, file reads queued ahead)");
     /* just back home (switcher, an app): SceShell is still loading its own
      * pages and an icon read then took 442 ms (p16 log); wait 0.8 s */
     if (now_us() < s_icon_hold_until) s_icon_budget = 0;
@@ -1694,6 +1707,7 @@ static void layout_items(void) {
             intrusive_ptr<graph::Surface> p(surf, true);
             s_item_icons[k]->SetTexture(p);
             icon_ok[k] = 1;
+            fade_t[k] = tnow; /* PS3: a late icon fades in (150 ms), it doesn't pop */
             s_row_ar[k] = icon_aspect(a);
             drawn = -1.0f; /* re-lay this row with the icon's own shape */
         } else if (s_apps[a].icon_failed) icon_ok[k] = 1; /* keeps the placeholder */
@@ -1815,6 +1829,7 @@ static void layout_items(void) {
                 if (t) t->SetString(paf::wstring(s_apps[i].title));
                 graph::Surface *surf = ic ? app_icon(i) : NULL;
                 icon_ok[k] = surf || s_apps[i].icon_failed;
+                if (surf && s_icon_fresh) fade_t[k] = tnow; /* just read: fade in; already cached: there at once */
                 s_row_ar[k] = surf ? icon_aspect(i) : 1.0f;
                 if (ic && surf) {
                     intrusive_ptr<graph::Surface> p(surf, true);
@@ -1866,7 +1881,7 @@ static void layout_items(void) {
                 if (fi >= 1.0f) fi = 1.0f, fade_t[k] = 0;
                 else fading = 1;
             }
-            ic->SetPos(SEL_X + xo, y, 0.0f);
+            ic->SetPos(snapf(SEL_X + xo), snapf(y), 0.0f); /* whole pixels, as the titles: no half-pixel wobble between them */
             ic->SetScale(sx, sy, 1.0f);
             /* #8, PS3: no stand-in icon while it is read, and none fading in:
              * nothing until the real icon is there, then it is there */
@@ -1885,7 +1900,7 @@ static void layout_items(void) {
             sub_set = 1;
         }
         if (s_glow && pos == s_item) { /* follows the selected row; fades out as it scrolls away */
-            s_glow->SetPos(SEL_X + xo, y, 0.0f);
+            s_glow->SetPos(snapf(SEL_X + xo), snapf(y), 0.0f);
             s_glow->SetScale(scale, scale, 1.0f);
             s_glow->SetColor(1.0f, 1.0f, 1.0f, icon_ok[k] ? 0.55f * f * (1.0f - DIM_FADE * s_dim) : 0.0f); /* #8: no glow blob before its icon */
             glow_set = 1;
@@ -1893,7 +1908,7 @@ static void layout_items(void) {
     }
     if (s_sub && !sub_set) s_sub->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     static int fade_logged;
-    if (!fade_logged++) xs_log("icons: no stand-in, no fade-in, selected row read first, no frames");
+    if (!fade_logged++) xs_log("icons: no stand-in, late icons fade in 150 ms, selected row read first");
     if (s_glow) { /* Hide(), not alpha 0: a hidden plane costs no fill */
         static int glow_shown = -1;
         if (glow_set != glow_shown) glow_set ? s_glow->Show() : s_glow->Hide(), glow_shown = glow_set;
