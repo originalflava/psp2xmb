@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "wallpaper", "focus: home", "triangle menu", "status bar: taps", "oled:"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "wallpaper", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -2087,6 +2087,11 @@ static void launch_app(int app, int direct) {
             sceClibSnprintf(uri, sizeof uri, "psgm:play?titleid=%s", s_apps[app].id);
             r = try_uri(uri);
         }
+        if (r < 0 && direct) { /* a direct start refused (updating, no card...): its LiveArea says why */
+            xs_log("launch: %s refused a direct start 0x%08X, opening its LiveArea", s_apps[app].id, r);
+            sceClibSnprintf(uri, sizeof uri, "psgm:open?titleid=%s", s_apps[app].id);
+            r = try_uri(uri);
+        }
     }
     if (r < 0) launch_failed();
     if (r >= 0) watch_arm(s_apps[app].id);
@@ -2379,6 +2384,16 @@ static void launch_selected(void) {
     int app = cur_app(s_item);
     if (app < 0) return;
     s_la_app = s_apps[app].system ? -1 : app; /* launch_app arms it for Sony's NPXS apps too */
+    /* user: X on the suspended game resumes it at once. psgm:play on a
+     * suspended title resumes it (launch_app: RetroArch "only resumes");
+     * its LiveArea's Continue only took a finger */
+    if (!s_apps[app].system && app == s_running_app) {
+        xs_log("launch: %s is suspended, X resumes it (no LiveArea)", s_apps[app].id);
+        launch_app(app, 1);
+        mark_played(app);
+        save_state();
+        return;
+    }
     launch_app(app, 0);
     mark_played(app);
     save_state();
