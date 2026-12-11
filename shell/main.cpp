@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "wallpaper", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "wallpaper", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -5496,6 +5496,20 @@ static void frame(void *arg) {
         if (!owned) xs_log("focus: home handed back, %d hidden widgets kept unfocusable (no blue frame)", s_focus_kept_off);
     }
     s_input_owned = owned;
+    /* user (p43): the D-pad on a LiveArea still drew Sony's blue focus frame.
+     * X there is ours (livearea_input), so the home tree keeps no focus on a
+     * LiveArea either; it comes back when a title or overlay takes over */
+    {
+        static int la_focus_off;
+        int lf = on_la && !owned;
+        if (lf != la_focus_off) {
+            la_focus_off = lf;
+            if (lf) set_focus_tree(s_home, false, 0);
+            else if (!owned) s_focus_kept_off = 0, set_focus_tree(s_home, true, 0);
+            static int logs;
+            if (logs++ < 6) xs_log("focus: LiveArea %s", lf ? "unfocusable (no blue frame on the D-pad)" : "left, focus back");
+        }
+    }
     strip_touch(owned);
     if (s_strip_snap) { /* a sideways drag on the XMB moved SceShell's strip: back home (at most every 100 ms) */
         static uint64_t snap_t;
