@@ -4632,7 +4632,7 @@ static void sb_dump(ui::Widget *w, int depth, int *lines) {
 static int s_focus_kept_off;
 static void set_focus_tree(ui::Widget *w, bool on, int depth) {
     if (!w || depth > 24) return;
-    if (on && (!w->IsVisible() || w == s_bubble_root)) { /* the bubble area: shown in wallpaper mode, never focusable */
+    if (on && !w->IsVisible()) {
         s_focus_kept_off++;
         return;
     }
@@ -6172,56 +6172,7 @@ static void wp_dump(ui::Widget *w, int depth, int *lines) {
     (*lines)++;
     for (int i = 0; i < n; i++) wp_dump(w->GetChild(i), depth + 1, lines);
 }
-/* p43: the picture set in Theme & Background didn't show: page 9F7C030D's
- * plane stays hidden. Each home page in the bubble area has a 960x512
- * composite_drawer F1B811BF (the per-page background, very likely), hidden
- * with the bubbles. Wallpaper mode shows the bubble area again with
- * everything but those drawers hidden (icons, buttons), never activated
- * (no touch), re-checked every 250 ms as SceShell builds pages late. */
-#define HASH_PAGE_BG 0xF1B811BFu
-static void wp_strip_bubbles(ui::Widget *w, int depth, int *bg, int *hid) {
-    if (!w || depth > 8) return;
-    int n = w->GetChildrenNum(), has_bg = 0;
-    for (int i = 0; i < n; i++) {
-        ui::Widget *c = w->GetChild(i);
-        if (c && (uint32_t)c->GetName().GetIDHash() == HASH_PAGE_BG) has_bg = 1;
-    }
-    for (int i = 0; i < n; i++) {
-        ui::Widget *c = w->GetChild(i);
-        if (!c) continue;
-        if (has_bg) { /* a page: keep its background, hide its icons and buttons */
-            if ((uint32_t)c->GetName().GetIDHash() == HASH_PAGE_BG) (*bg)++;
-            else if (c->IsVisible()) c->Hide(), (*hid)++;
-            continue;
-        }
-        wp_strip_bubbles(c, depth + 1, bg, hid);
-    }
-}
-static void wallpaper_bubbles(void) {
-    static ui::Widget *shown;
-    static uint64_t next;
-    if (shown && shown != s_bubble_root) shown = NULL; /* a new home page: start over */
-    if (s_wave_off != 2 || !s_bubble_root || !s_bubbles_hidden) {
-        if (shown) shown->Hide(), shown = NULL, xs_log("wallpaper: off, bubble area hidden again");
-        return;
-    }
-    uint64_t t = now_us();
-    if (t < next) return;
-    next = t + 250000;
-    int bg = 0, hid = 0;
-    wp_strip_bubbles(s_bubble_root, 0, &bg, &hid); /* icons hidden before the area shows */
-    if (!shown) {
-        s_bubble_root->Show();
-        s_bubble_root->SetActivate(false); /* no touch, as when hidden */
-        shown = s_bubble_root;
-        xs_log("wallpaper: bubble area shown for its page backgrounds (%d found, %d icon groups hidden)", bg, hid);
-    } else if (hid) {
-        static int logs;
-        if (logs++ < 5) xs_log("wallpaper: %d icon groups hidden again (%d page backgrounds)", hid, bg);
-    }
-}
 static void wallpaper_tick(void) {
-    wallpaper_bubbles();
     static ui::Scene *seen;
     static int missing;
     static uint64_t next;
