@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "wallpaper", "focus: home", "triangle menu", "status bar: taps"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "wallpaper", "focus: home", "triangle menu", "status bar: taps", "oled:"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -202,6 +202,7 @@ static int s_vol_level = 2; /* XMB Settings "Sound volume": 0 low, 1 mid, 2 high
 static int s_bat_on = 1;   /* XMB Settings "Battery %" next to the clock */
 static int s_clock_force;  /* redraw the clock line now */
 static int s_idle_opt = 1; /* XMB Settings "Idle dim": index into k_idle_s */
+static int s_oled; /* XMB Settings > Display > OLED care (user, PCH-1000 burn-in): clock drifts and fades, Idle dim never Off */
 static const int k_idle_s[5] = {0, 30, 60, 300, 600};
 static const char *const k_idle_name[5] = {"Off", "30 seconds", "1 minute", "5 minutes", "10 minutes"};
 
@@ -433,7 +434,7 @@ static int s_icon_set; /* XMB Settings > Theme > Icons: 0 the built-in PS3 icons
 static void load_theme_icons(void);
 static void cat_hd_update(void);
 static int s_sub_off; /* user: no "Last played / Version" line under the selected item */
-#define CFG_ROWS 22 /* + Debug log (21) */ /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
+#define CFG_ROWS 23 /* + OLED care (22) */ /* + Debug log (21) */ /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
 #define ROM_CONSOLES 30 /* k_cores; new consoles only ever go at the end (settings save "emu <index>") */
 #define EMU_LEN 24 /* "@mednafen_pce_fast" (Emu4Vita++ core) + NUL */
 /* with ROMs shown, one "<console> emulator" row per console follows */
@@ -975,14 +976,14 @@ static int cfg_reset_row(void) { return cfg_rows() - 1; }
 enum { G_THEME, G_CATS, G_DISPLAY, G_SOUND, G_ROMS, NGROUPS };
 static const wchar_t *const k_grp_name[NGROUPS] = {L"Theme", L"Categories", L"Display", L"Sound", L"ROMs & Emulators"};
 static int cfg_group_rows(int g, short *out) {
-    static const signed char rows[NGROUPS][5] = {
+    static const signed char rows[NGROUPS][6] = {
         {1, 18, 20, -1},      /* Wave colour, Wave on/off, Icons */
         {0, 14, 2, 16, -1},   /* Start in, Arrange, Show / Hide, Custom categories */
-        {10, 19, 12, 13, 21}, /* Sort, Game info line, Battery, Idle dim, Debug log */
+        {10, 19, 12, 13, 22, 21}, /* Sort, Game info line, Battery, Idle dim, OLED care, Debug log */
         {9, 11, -1},          /* Sounds, Volume */
         {15, -1}};            /* ROMs, then one emulator row per console */
     int n = 0;
-    for (int i = 0; i < 5 && rows[g][i] >= 0; i++) out[n++] = (short)rows[g][i];
+    for (int i = 0; i < 6 && rows[g][i] >= 0; i++) out[n++] = (short)rows[g][i];
     if (g == G_ROMS && s_roms_on) {
         int any = 0;
         for (int c = 0; c < ROM_CONSOLES; c++) any |= s_rom_seen[c] > 0;
@@ -2480,6 +2481,20 @@ static int s_sfx_on = 1;
 static ui::Text *s_clock;
 static void wave_clock_tick(int month, int day, int hour, int minute);
 static ui::Widget *s_clock_line;
+/* OLED care: the clock band (text + line) steps around an 8-step loop, one
+ * step a minute, at most 3 px each way, so its glyph edges never sit on
+ * the same pixels for hours. Off: the base place (text ends at screen x 944). */
+static void clock_place(int minute_of_day) {
+    static const signed char k_drift[8][2] = {{0, 0}, {2, 1}, {3, 0}, {2, -1}, {0, -2}, {-2, -1}, {-3, 0}, {-2, 1}};
+    static int placed = -2;
+    int i = s_oled ? minute_of_day & 7 : -1;
+    if (i == placed) return;
+    if (s_oled && placed < 0) xs_log("oled: clock drift on, step %d", i);
+    placed = i;
+    float dx = i >= 0 ? (float)k_drift[i][0] : 0.0f, dy = i >= 0 ? (float)k_drift[i][1] : 0.0f;
+    if (s_clock) s_clock->SetPos(944.0f - 140.0f - 480.0f + dx, 272.0f - 52.0f + dy, 0.0f);
+    if (s_clock_line) s_clock_line->SetPos(944.0f - 110.0f - 480.0f + dx, 272.0f - 66.0f + dy, 0.0f);
+}
 static void update_clock(void) {
     static uint64_t next;
     static int shown = -1;
@@ -2502,6 +2517,7 @@ static void update_clock(void) {
     if (shown == -1) xs_log("clock: battery %d%%", bat);
     shown = key;
     wave_clock_tick(dt.month, dt.day, dt.hour, dt.minute);
+    clock_place(dt.hour * 60 + dt.minute);
     int h = dt.hour % 12;
     char b[32];
     int n = sceClibSnprintf(b, sizeof b, "%d/%d  %d:%02d %s", dt.month, dt.day, h ? h : 12, dt.minute, dt.hour < 12 ? "AM" : "PM");
@@ -2706,6 +2722,7 @@ static void save_settings_now(void) {
     }
     if (s_wave_off) n += sceClibSnprintf(b + n, sizeof b - n, "waveoff %d\n", s_wave_off);
     if (s_sub_off) n += sceClibSnprintf(b + n, sizeof b - n, "subline 0\n");
+    if (s_oled) n += sceClibSnprintf(b + n, sizeof b - n, "oled 1\n");
     if (s_icon_set) n += sceClibSnprintf(b + n, sizeof b - n, "icons theme\n");
     if (s_log_verbose) n += sceClibSnprintf(b + n, sizeof b - n, "log debug\n");
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
@@ -2743,6 +2760,7 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "roms ", 5) == 0) s_roms_on = l[5] == '1';
         if (sceClibStrncmp(l, "waveoff ", 8) == 0 && l[8] >= '1' && l[8] <= '2') s_wave_off = l[8] - '0', wave_set_ribbon_off(1);
         if (sceClibStrncmp(l, "subline 0", 9) == 0) s_sub_off = 1;
+        if (sceClibStrncmp(l, "oled 1", 6) == 0) s_oled = 1;
         if (sceClibStrncmp(l, "icons theme", 11) == 0) s_icon_set = 1;
         if (sceClibStrncmp(l, "log debug", 9) == 0) s_log_verbose = 1;
         if (sceClibStrncmp(l, "wavec ", 6) == 0 && l[6] >= '0' && l[6] <= '2' && l[7] == ' ' && wavec()) {
@@ -2991,6 +3009,9 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 15) {
         w_copy(line, 64, L"ROMs (ux0:roms):  ");
         w_cat_ascii(line, 64, s_roms_on ? "Shown" : "Hidden");
+    } else if (r == 22) {
+        w_copy(line, 64, L"OLED care:  ");
+        w_cat_ascii(line, 64, s_oled ? "On" : "Off");
     } else if (r == 21) {
         w_copy(line, 64, L"Debug log:  ");
         w_cat_ascii(line, 64, s_log_verbose ? "On" : "Off");
@@ -3462,7 +3483,7 @@ static void wave_preview(void) {
 static void reset_all_settings(void) {
     int roms = s_roms_on;
     s_start_cat = -1, s_sort_az = 0, s_vol_level = 2, s_bat_on = 1, s_idle_opt = 1, s_roms_on = 0, s_sfx_on = 1;
-    s_sub_off = 0, s_wave_off = 0, s_wave_preset = 1, s_log_verbose = 0;
+    s_sub_off = 0, s_wave_off = 0, s_wave_preset = 1, s_log_verbose = 0, s_oled = 0;
     if (s_icon_set) s_icon_set = 0, s_icon_restart = 1;
     wave_set_ribbon_off(0);
     if (s_wavec)
@@ -3568,6 +3589,11 @@ static void cfg_activate(int r) {
         s_log_verbose = !s_log_verbose;
         save_settings();
         xs_log("debug log %s", s_log_verbose ? "on" : "off - problems only from here");
+    } else if (r == 22) {
+        s_oled = !s_oled;
+        save_settings();
+        s_clock_force = 1; /* the clock moves to its place at once */
+        xs_log("settings: OLED care %s", s_oled ? "on (clock drifts 3 px, softer, fades after 15 s; Idle dim at least 1 minute)" : "off");
     } else if (r == 20) { /* the theme folder at once; the rco's PS3 icons come back with a restart */
         s_icon_set = !s_icon_set;
         save_settings();
@@ -4230,9 +4256,23 @@ static void idle_tick(int active) {
     float dt = t ? (float)(now - t) * 1e-6f : 0.0f;
     t = now;
     if (!active || s_opt_open || s_name_folder || !s_last_input) s_last_input = now, s_idle = 0;
-    if (!s_idle && k_idle_s[s_idle_opt] && now - s_last_input > (uint64_t)k_idle_s[s_idle_opt] * 1000000ull) {
+    int io = s_oled && !s_idle_opt ? 2 : s_idle_opt; /* OLED care: Idle dim Off counts as 1 minute */
+    if (!s_idle && k_idle_s[io] && now - s_last_input > (uint64_t)k_idle_s[io] * 1000000ull) {
         s_idle = 1;
-        xs_log("idle: XMB dimmed after %d s", k_idle_s[s_idle_opt]);
+        xs_log("idle: XMB dimmed after %d s", k_idle_s[io]);
+    }
+    /* OLED care: the clock band softer (80%) and gone after 15 s without
+     * input (0.6 s out, back in 0.25 s with any button or touch) */
+    static float ca = 1.0f, cset = -1.0f;
+    float ct = !s_oled ? 1.0f : active && now - s_last_input > 15000000ull ? 0.0f : 0.8f;
+    if (ca > ct) ca -= dt / 0.6f, ca = ca < ct ? ct : ca;
+    else if (ca < ct) ca += dt / 0.25f, ca = ca > ct ? ct : ca;
+    if (ca != cset) {
+        static int logged;
+        if (ct == 0.0f && ca == 0.0f && !logged++) xs_log("oled: clock faded after 15 s idle");
+        cset = ca;
+        if (s_clock) s_clock->SetColor(1.0f, 1.0f, 1.0f, ca);
+        if (s_clock_line) s_clock_line->SetColor(1.0f, 1.0f, 1.0f, 0.25f * ca);
     }
     if (!active) a = 1.0f; /* away: back at once */
     else if (s_idle) a -= dt / 1.0f; /* 1 s out */
