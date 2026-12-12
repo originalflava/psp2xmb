@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -169,6 +169,7 @@ static ui::Scene *s_page;
                       (indices stay put: categories.txt stores them) */
 #define NCAT 12 /* + 4 custom category slots (8..11), stored as '0' + index */
 static ui::Widget *s_cat[NCAT];
+static intrusive_ptr<graph::Surface> *s_cat_lo; /* the rco's 64 px category textures, NCAT_FIXED of them (cat_hd_update) */
 static ui::Text *s_label;
 static ui::Widget *volatile s_home; /* SceShell's home scene */
 static int s_bubbles_hidden;
@@ -5205,6 +5206,40 @@ static void wave_boot_apply(float secs) {
 static unsigned s_lt_count, s_lt_worst, s_lt_over8, s_lt_worst_icons;
 static uint64_t s_lt_sum, s_lt_t0;
 
+/* Who holds the own pool (user: name what eats it, don't guess). The rco's
+ * textures are fixed: 8 category icons 64 px (128 KB), folder 128 px (64),
+ * focus glow (16), swatches, knob, slider, row glow, panel: 236 KB from the
+ * rco files, 512 - 275 at boot. Everything else psp2xmb holds a reference to
+ * is counted here once each; what is left over is not ours (paf's). */
+#define RCO_TEX_KB 236
+static int surf_kb(graph::Surface *t) { return t ? (t->GetWidth() * t->GetHeight() * 4 + 512) >> 10 : 0; }
+static void log_pool_owners(int used_kb) {
+    graph::Surface *seen[48];
+    int ns = 0, kb[4] = {0, 0, 0, 0}, cnt[4] = {0, 0, 0, 0}; /* list cache, category 96 px, rows outside the cache, crumb */
+    for (int i = 0; i < NCAT_FIXED && s_cat_lo; i++)
+        if (s_cat_lo[i].get() && ns < 48) seen[ns++] = s_cat_lo[i].get(); /* rco */
+    if (s_folder_tex && s_folder_tex->get() && ns < 48) seen[ns++] = s_folder_tex->get(); /* rco */
+    int rco = ns;
+    auto add = [&](graph::Surface *t, int who) {
+        if (!t) return;
+        for (int j = 0; j < ns; j++)
+            if (seen[j] == t) return;
+        if (ns < 48) seen[ns++] = t;
+        kb[who] += surf_kb(t), cnt[who]++;
+    };
+    for (int i = 0; i < ICON_CACHE && s_icon_surf; i++) add(s_icon_surf[i].get(), 0);
+    intrusive_ptr<graph::Surface> t;
+    for (int i = 0; i < NCAT_FIXED && s_cat_lo; i++)
+        if (s_cat[i]) s_cat[i]->GetTexture(t), add(t.get(), 1);
+    for (int k = 0; k < ITEM_SLOTS; k++)
+        if (s_item_icons[k]) s_item_icons[k]->GetTexture(t), add(t.get(), 2);
+    if (s_crumb_icon) s_crumb_icon->GetTexture(t), add(t.get(), 3);
+    t = intrusive_ptr<graph::Surface>();
+    int ours = RCO_TEX_KB + kb[0] + kb[1] + kb[2] + kb[3];
+    xs_log("pool: %d KB used = rco %d + list icons %d (%d) + category 96 px %d (%d) + rows' textures outside the cache %d (%d) + crumb %d + not held by psp2xmb %d (%d rco refs known)",
+           used_kb, RCO_TEX_KB, kb[0], cnt[0], kb[1], cnt[1], kb[2], cnt[2], kb[3], used_kb - ours, rco);
+}
+
 /* Step 1 measurement (read only, allocates nothing): free memory at boot, on
  * every leave/return home (+2 s and +10 s later), and every 10 s on the XMB
  * when something moved by 32 KB or more. (System free memory was dropped:
@@ -5228,6 +5263,7 @@ static void log_mem(const char *tag, int force) {
     if (!moved) return;
     sceClibMemcpy(s_mem_last, v, sizeof v);
     xs_log("mem %s: paf heap %d | pool own %d shared %d KB", tag, v[0], v[1], v[2]);
+    if (own) log_pool_owners(512 - v[1]);
 }
 static uint64_t s_mem_due[2]; /* +2 s and +10 s samples after a home change */
 static uint64_t s_mem_tick;
@@ -5810,7 +5846,6 @@ static void start_cache_thread(void) {
  * bar has rested on it for 10 frames, the 64 px one put back on the old */
 static const char *const k_cat_hd[NCAT_FIXED] = {"cat_settings", "cat_photo", "cat_music", "cat_video",
                                                  "cat_game", "cat_network", "cat_utilities", "cat_emulators"};
-static intrusive_ptr<graph::Surface> *s_cat_lo; /* the rco's 64 px textures, NCAT_FIXED of them */
 static void cat_hd_update(void) {
     static int hd = -1, want = -1, rest, failed;
     if (s_icon_set || !s_theme_loaded || failed > 3) return;
