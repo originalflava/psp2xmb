@@ -6,6 +6,7 @@ Resident icons are DXT5 `.gxt` (a quarter of a PNG's image memory):
 - Folders (`shell/rco/texture/folder*.gxt`, 128 px, 16 KB each): folder 63, Game folder 64, Emulators folder 67.
 - Selected category (`shell/icons/cat_*.gxt`, 128 px, 16 KB; `cat_*.png` 96 px is the fallback).
 
-Through the icon cache (PNG, shrunk to 64 px): XMB Settings row 24 (`cat_xmbsettings.png`), Sony apps (`sys_*.png`):
+List icons as 64 px DXT5 gxt (4 KB, both styles, no circle, no card): XMB Settings row 24 (`cat_xmbsettings.gxt`), Sony apps (`sys_*.gxt`):
 Store 01, Settings 02 (toolbox), Photos 03, Music 04, Videos 05, Browser 07, Friends 08, Calendar 27, Email 34, Messages 34,
 Remote Play / PS4 Link 35, Trophies 40, Welcome Park 45, Near 59, Party 60, Content Manager 62.
+Game icons and their cards stay PNG, from the games' own files.

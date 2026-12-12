@@ -10,8 +10,8 @@ turns DXT5 .dds into swizzled .gxt: a quarter of a PNG's image memory
   shell/rco/texture/folder*.gxt          128 px folder icons (RCO, resident)
   shell/icons/cat_*.gxt                  128 px, the selected category (16 KB)
   shell/icons/cat_*.png                  96 px fallback if paf refuses a .gxt file
-  shell/icons/cat_xmbsettings.png        128 px, the XMB Settings row (icon cache)
-  shell/icons/sys_*.png                  128 px Sony app icons (icon cache -> 64)
+  shell/icons/cat_xmbsettings.gxt        64 px, the XMB Settings row (4 KB)
+  shell/icons/sys_*.gxt                  64 px Sony app icons (4 KB, copied to the cache as they are)
 """
 import os
 import subprocess
@@ -78,9 +78,9 @@ def main():
         scaled(im, 96).save(os.path.join(hd, "cat_%s.png" % name))
     for name, n in FOLDERS.items():
         gxt(icon(n), 128, os.path.join(tex, "%s.gxt" % name))
-    icon(XMBSET).save(os.path.join(hd, "cat_xmbsettings.png"))
+    gxt(icon(XMBSET), 64, os.path.join(hd, "cat_xmbsettings.gxt"))
     for name, n in SYS.items():
-        icon(n).save(os.path.join(hd, "sys_%s.png" % name))
+        gxt(icon(n), 64, os.path.join(hd, "sys_%s.gxt" % name))
     print("ok:", SRC)
 
 
