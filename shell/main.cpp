@@ -1005,7 +1005,7 @@ enum { G_THEME, G_CATS, G_DISPLAY, G_SOUND, G_ROMS, NGROUPS };
 static const wchar_t *const k_grp_name[NGROUPS] = {L"Theme", L"Categories", L"Display", L"Sound", L"ROMs & Emulators"};
 static int cfg_group_rows(int g, short *out) {
     static const signed char rows[NGROUPS][8] = {
-        {1, 18, 20, -1},      /* Wave colour, Wave on/off, Icons */
+        {1, 20, -1},          /* Wave colour, Icons (Wave on/off removed: user, test10, it never worked) */
         {0, 14, 2, 16, -1},   /* Start in, Arrange, Show / Hide, Custom categories */
         {10, 19, 12, 13, 23, 24, 22, 21}, /* Sort, Game info line, Battery, Idle dim, X button, Icon style, OLED care, Debug log */
         {9, 11, -1},          /* Sounds, Volume */
@@ -2926,7 +2926,6 @@ extern "C" int wave_preset_custom(int i); /* its slot 0-2, or -1 */
 #define WC 14 /* + saturation (byte 13) */
 static uint8_t *s_wavec;
 static int s_wpart; /* OPT_WAVE_RGB: 0 sky, 1 horizon, 2 ribbon */
-static int s_wave_off; /* user: the wave not drawn (XMB Settings > Wave) */
 static int s_wave_applied = -1; /* slots our preset is on, < 0: none */
 static int s_wedit = -1, s_wedit_dirty; /* slot in the editor; a value moved, not applied yet */
 static uint64_t s_wedit_t;
@@ -2964,7 +2963,6 @@ static void save_settings_now(void) {
         for (int j = 0; j < WC; j++) n += sceClibSnprintf(b + n, sizeof b - n, "%02x", s_wavec[k * WC + j]);
         b[n++] = 10;
     }
-    if (s_wave_off) n += sceClibSnprintf(b + n, sizeof b - n, "waveoff 1\n");
     if (s_sub_off) n += sceClibSnprintf(b + n, sizeof b - n, "subline 0\n");
     if (s_oled) n += sceClibSnprintf(b + n, sizeof b - n, "oled 1\n");
     if (s_la_skip) n += sceClibSnprintf(b + n, sizeof b - n, "laskip 1\n");
@@ -3004,7 +3002,6 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "battery ", 8) == 0) s_bat_on = l[8] != '0';
         if (sceClibStrncmp(l, "idle ", 5) == 0 && l[5] >= '0' && l[5] <= '4') s_idle_opt = l[5] - '0';
         if (sceClibStrncmp(l, "roms ", 5) == 0) s_roms_on = l[5] == '1';
-        if (sceClibStrncmp(l, "waveoff 1", 9) == 0) s_wave_off = 1, wave_set_ribbon_off(1);
         if (sceClibStrncmp(l, "subline 0", 9) == 0) s_sub_off = 1;
         if (sceClibStrncmp(l, "oled 1", 6) == 0) s_oled = 1;
         if (sceClibStrncmp(l, "laskip 1", 8) == 0) s_la_skip = 1;
@@ -3276,9 +3273,6 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 19) {
         w_copy(line, 64, L"Game info line:  ");
         w_cat_ascii(line, 64, s_sub_off ? "Hidden" : "Shown");
-    } else if (r == 18) {
-        w_copy(line, 64, L"Wave:  ");
-        w_cat_ascii(line, 64, s_wave_off ? "Off" : "On");
     } else if (r == 17) {
         w_copy(line, 64, L"Select button:  ");
         int app = select_app();
@@ -3718,14 +3712,6 @@ static void emu_pick_open(int c) {
 
 /* moving in the Colour panel previews the colorway (not Original: Sony's
  * values come back only with a restart) */
-/* XMB Settings > Wave: On / Off (user): Off = the ribbon transparent in our
- * colorways, the sky stays (p27: holding the current wave at "none" only put
- * Sony's wave back). Not for Original, which we don't touch. */
-static void wave_onoff(void) {
-    wave_set_ribbon_off(s_wave_off);
-    s_wave_applied = wave_apply(s_wave_preset, 0.4f);
-    xs_log("wave: ribbon %s (%d)", s_wave_off ? "hidden" : "shown", s_wave_applied);
-}
 static void wave_preview(void) {
     if (s_opt_mode == OPT_WAVE && !wave_preset_stock(s_opt_sel)) wave_apply(s_opt_sel, 0.4f);
 }
@@ -3738,7 +3724,7 @@ static void wave_preview(void) {
 static void reset_all_settings(void) {
     int roms = s_roms_on;
     s_start_cat = -1, s_sort_az = 0, s_vol_level = 2, s_bat_on = 1, s_idle_opt = 1, s_roms_on = 0, s_sfx_on = 1;
-    s_sub_off = 0, s_wave_off = 0, s_wave_preset = 1, s_log_verbose = 0, s_oled = 0, s_la_skip = 0;
+    s_sub_off = 0, s_wave_preset = 1, s_log_verbose = 0, s_oled = 0, s_la_skip = 0;
     if (!s_icon_card) s_icon_card = 1, icons_restyle();
     if (s_icon_set) s_icon_set = 0, s_icon_restart = 1;
     wave_set_ribbon_off(0);
@@ -3869,10 +3855,6 @@ static void cfg_activate(int r) {
         save_settings();
         s_layout_gen++;
         xs_log("settings: game info line %s", s_sub_off ? "hidden" : "shown");
-    } else if (r == 18) {
-        s_wave_off = !s_wave_off;
-        save_settings();
-        wave_onoff();
     } else {
         s_opt_app = -1, s_opt_folder = 0, s_opt_open = 1;
         opt_set_mode(OPT_HIDDEN);
@@ -5700,10 +5682,9 @@ static void frame(void *arg) {
             uint64_t el = now_us() - s_lt_t0;
             xs_log("layout: icons %u prefetched, %u read on the UI thread; %u rows re-bound (ring slots)", s_pf_hits, s_pf_direct, s_rebinds);
             s_rebinds = 0;
-            xs_log("layout: %u frames, avg %u us, worst %u us (%u icon loads in it), %u over 8 ms; %u.%u fps, wave %s", s_lt_count,
+            xs_log("layout: %u frames, avg %u us, worst %u us (%u icon loads in it), %u over 8 ms; %u.%u fps", s_lt_count,
                    (unsigned)(s_lt_sum / s_lt_count), s_lt_worst, s_lt_worst_icons, s_lt_over8,
-                   el ? (unsigned)(s_lt_count * 1000000ull / el) : 0, el ? (unsigned)(s_lt_count * 10000000ull / el % 10) : 0,
-                   s_wave_off ? "off" : "on");
+                   el ? (unsigned)(s_lt_count * 1000000ull / el) : 0, el ? (unsigned)(s_lt_count * 10000000ull / el % 10) : 0);
             s_lt_count = s_lt_worst = s_lt_over8 = s_lt_worst_icons = 0;
             s_lt_sum = 0;
         }
