@@ -6532,10 +6532,61 @@ static void cache_wipe_if_old(void) {
     write_file(CACHE_DIR "version.txt", CACHE_VERSION, sizeof CACHE_VERSION - 1);
     xs_log("cache: layout %s, %d old files deleted once", CACHE_VERSION, gone);
 }
+/* user (test10 reboot: 4 icons up 10 s after home): with nothing changed the
+ * pass only asks the card ~250 times whether files exist, while the rows' icon
+ * reads wait behind it. A full pass leaves done.txt: the apps.bin key, the cache
+ * layout, then "<TITLEID> <icon failed><card failed>" for each app that failed.
+ * Same key at boot: the flags come back from it and the pass is skipped. */
+#define CACHE_DONE CACHE_DIR "done.txt"
+static int s_cache_skipped;
+static void cache_done_key(char *k, int n) { sceClibSnprintf(k, n, "%08X %s\n", (unsigned)s_apps_key, CACHE_VERSION); }
+static int cache_done_load(void) {
+    if (!s_apps_key) return 0;
+    char k[32];
+    cache_done_key(k, sizeof k);
+    int kn = sceClibStrnlen(k, sizeof k), n = 0;
+    char *b = (char *)read_whole(CACHE_DONE, &n, 16 * 1024);
+    if (!b) return 0;
+    int ok = n >= kn && !sceClibMemcmp(b, k, kn), failed = 0;
+    for (char *l = b + kn; ok && *l;) {
+        char *e = l;
+        while (*e && *e != '\n') e++;
+        if (e - l >= 12 && l[9] == ' ')
+            for (int i = 0; i < s_app_count; i++)
+                if (!sceClibMemcmp(s_apps[i].id, l, 9)) {
+                    s_apps[i].icon_failed = l[10] == '1', s_apps[i].card_failed = l[11] == '1', failed++;
+                    break;
+                }
+        l = *e ? e + 1 : e;
+    }
+    sce_paf_free(b);
+    if (ok) xs_log("cache: nothing changed since the last full pass, skipped (%d apps' failures remembered)", failed);
+    return ok;
+}
+static void cache_done_save(void) {
+    if (!s_apps_key) return;
+    Scratch o(8192);
+    if (!o.p) return;
+    cache_done_key(o.p, o.n);
+    int n = sceClibStrnlen(o.p, o.n);
+    for (int i = 0; i < s_app_count && n < o.n - 16; i++)
+        if (s_apps[i].system != 3 && s_apps[i].system != 2 && (s_apps[i].icon_failed || s_apps[i].card_failed))
+            n += sceClibSnprintf(o.p + n, o.n - n, "%.9s %d%d\n", s_apps[i].id, s_apps[i].icon_failed ? 1 : 0, s_apps[i].card_failed ? 1 : 0);
+    write_file(CACHE_DONE, o.p, n);
+}
 static int cache_thread(SceSize, void *) {
     sceIoMkdir("ux0:data/psp2xmb", 0777);
     sceIoMkdir(CACHE_DIR, 0777);
     cache_wipe_if_old();
+    if (cache_done_load()) {
+        s_cache_skipped = 1;
+        s_cache_gen++;
+        while (!s_xmb_front) sceKernelDelayThread(250 * 1000);
+        wallpaper_convert();
+        s_cache_done = 1;
+        return sceKernelExitDeleteThread(0);
+    }
+    s_cache_skipped = 0;
     char path[64], name[32];
     int made = 0;
     /* icons first (small, needed for the list), then backgrounds */
@@ -6583,6 +6634,7 @@ static int cache_thread(SceSize, void *) {
         while (!s_xmb_front) sceKernelDelayThread(250 * 1000);
         wallpaper_convert();
     }
+    cache_done_save();
     s_cache_done = 1;
     xs_log("cache thread: %d files checked (new icons: %d, circle-cropped)", made, s_icons_kept);
     xs_log("cards: %d new from LiveArea Start images, %d new from the app's icon on a dark card, %d failed (80x45 PNG, decoded in paf's heap, never the texture pool)",
