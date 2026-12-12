@@ -5305,19 +5305,22 @@ static void log_pool_owners(int used_kb) {
             if (c.get() && ns < 48) seen[ns++] = c.get();
         }
     int rco = ns;
+    /* DXT5 gxt (1 byte a pixel): Sony apps' list icons, wherever they show (a row, the
+     * crumb: test8's -11 KB), and the selected category's gxt */
+    auto dxt = [&](graph::Surface *t, int who) {
+        if (who == 1) return s_cat_hd_gxt;
+        for (int i = 0; i < ICON_CACHE && s_icon_surf; i++)
+            if (s_icon_surf[i].get() == t) return s_icon_app[i] >= 0 && s_icon_app[i] < s_app_count && sys_ps3_name(s_icon_app[i]) ? 1 : 0;
+        return 0;
+    };
     auto add = [&](graph::Surface *t, int who) {
         if (!t) return;
         for (int j = 0; j < ns; j++)
             if (seen[j] == t) return;
         if (ns < 48) seen[ns++] = t;
-        kb[who] += who == 1 && s_cat_hd_gxt ? (t->GetWidth() * t->GetHeight() + 512) >> 10 : surf_kb(t), cnt[who]++;
+        kb[who] += dxt(t, who) ? (t->GetWidth() * t->GetHeight() + 512) >> 10 : surf_kb(t), cnt[who]++;
     };
-    for (int i = 0; i < ICON_CACHE && s_icon_surf; i++) {
-        int g = s_icon_app[i] >= 0 && s_icon_app[i] < s_app_count && sys_ps3_name(s_icon_app[i]) && s_icon_surf[i].get();
-        int before = kb[0];
-        add(s_icon_surf[i].get(), 0);
-        if (g && kb[0] > before) kb[0] = before + ((s_icon_surf[i]->GetWidth() * s_icon_surf[i]->GetHeight() + 512) >> 10); /* DXT5 gxt */
-    }
+    for (int i = 0; i < ICON_CACHE && s_icon_surf; i++) add(s_icon_surf[i].get(), 0);
     intrusive_ptr<graph::Surface> t;
     for (int i = 0; i < NCAT_FIXED && s_cat_lo; i++)
         if (s_cat[i]) s_cat[i]->GetTexture(t), add(t.get(), 1);
