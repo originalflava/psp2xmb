@@ -6209,6 +6209,8 @@ static int card_convert(int app, int ps1) {
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80g.png", s_apps[app].id);
     sceIoRemove(cache); /* PS1 cards were Bubble Manager's icon on a card */
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80h.png", s_apps[app].id);
+    sceIoRemove(cache); /* booted in PS3 Style: the round icon was saved under the card's name */
+    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80i.png", s_apps[app].id);
     SceIoStat st;
     if (sceIoGetstat(cache, &st) >= 0) return 1;
     if (ps1) { /* user: PS1 games in PS3 Style exactly as in Vita Style: the game's case icon, uncut, no card */
@@ -6257,9 +6259,11 @@ static int card_convert(int app, int ps1) {
 
 static void icon_cache_name(int app, char *out, int size) {
     if (sys_ps3_name(app)) sceClibSnprintf(out, size, "%s_ps3.gxt", s_apps[app].id); /* user: Sony's apps = their PS3 icon, as Sony does: a 64 px DXT5 gxt (4 KB), both styles, no circle, no card */
-    else if (s_icon_card && !s_apps[app].card_failed) sceClibSnprintf(out, size, "%s_xmb80h.png", s_apps[app].id); /* PS3 Style card (same name card_convert writes) */
+    else if (s_icon_card && !s_apps[app].card_failed) sceClibSnprintf(out, size, "%s_xmb80i.png", s_apps[app].id); /* PS3 Style card (same name card_convert writes) */
     else sceClibSnprintf(out, size, "%s_round64e.png" /* the bubble circle; PS1 bubbles: their case icon uncut (e: made again once for that) */, s_apps[app].id);
 }
+/* the Vita Style icon's file, whatever style is on (the cache thread makes both) */
+static void round_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_round64e.png", s_apps[app].id); }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
 static int cache_thread(SceSize, void *) {
@@ -6305,6 +6309,9 @@ static int cache_thread(SceSize, void *) {
                 }
                 int ps1 = ps1_extract(i);
                 if (ps1) sceClibSnprintf(path, sizeof path, CACHE_DIR "%s_ps1i.png", s_apps[i].id); /* the case, both styles */
+                /* test8 log: booted in PS3 Style, icon_cache_name gave the card's name, so the
+                 * round icon was written as the card and no card was made (round games) */
+                round_cache_name(i, name, sizeof name);
                 s_convert_round = !sys_ps3_name(i) && !ps1; /* Vita Style = main, but a PS1 case is never cut */
                 if (!convert_to_cache(path, name, ps1 ? 1 : 2)) s_apps[i].icon_failed = 1; /* 128 -> 64, round */
                 s_convert_round = 0;
