@@ -712,6 +712,31 @@ static void load_user_cats(void) {
     xs_log("categories.txt: %d apps placed", applied);
 }
 
+/* user: own names, ux0:data/psp2xmb/names.txt, one line per app:
+ * "<TITLEID>=<name>" (UTF-8, e.g. PSPEMU007=Policenauts). Read with
+ * categories.txt in the same scan; apps.bin keeps the real titles. */
+#define NAMES_PATH "ux0:data/psp2xmb/names.txt"
+static void load_names(void) {
+    Scratch s(8192);
+    if (!s.p || read_file(NAMES_PATH, s) <= 0) return;
+    int applied = 0;
+    for (char *l = s.p; *l;) {
+        char *e = l;
+        while (*e && *e != '\n') e++;
+        char *end = e;
+        while (end > l && (end[-1] == '\r' || end[-1] == ' ')) end--;
+        if (end - l >= 11 && l[9] == '=')
+            for (int i = 0; i < s_app_count; i++)
+                if (s_apps[i].system != 3 && sceClibMemcmp(s_apps[i].id, l, 9) == 0) {
+                    utf8_to_w(l + 10, (int)(end - l - 10), s_apps[i].title, 64);
+                    applied++;
+                    break;
+                }
+        l = *e ? e + 1 : e;
+    }
+    xs_log("names.txt: %d apps renamed", applied);
+}
+
 /* writes every moved app; lines for apps not installed right now are kept */
 static void save_user_cats(void) {
     Scratch so(16384), sout(16384);
@@ -1337,6 +1362,7 @@ static void scan_apps(void) {
         a->user_cat = -1;
     }
     load_user_cats();
+    load_names();
     load_played();
     build_lists();
     icons_boot_check();
