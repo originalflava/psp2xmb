@@ -6200,6 +6200,8 @@ static int card_convert(int app, int ps1) {
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80e.png", s_apps[app].id);
     sceIoRemove(cache); /* before the user's new PS3 icon set */
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80f.png", s_apps[app].id);
+    sceIoRemove(cache); /* the new set upside down */
+    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80g.png", s_apps[app].id);
     SceIoStat st;
     if (sceIoGetstat(cache, &st) >= 0) return 1;
     uint8_t *card = (uint8_t *)sce_paf_malloc(CARD_PX_W * CARD_PX_H * 4);
@@ -6237,8 +6239,8 @@ static int card_convert(int app, int ps1) {
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
 static void icon_cache_name(int app, char *out, int size) {
-    if (s_icon_card && !s_apps[app].card_failed) sceClibSnprintf(out, size, "%s_xmb80f.png", s_apps[app].id); /* PS3 Style card (same name card_convert writes) */
-    else if (sys_ps3_name(app)) sceClibSnprintf(out, size, "%s_ps3o.png", s_apps[app].id); /* PS3 icon: no circle (o: the user's new set) */
+    if (s_icon_card && !s_apps[app].card_failed) sceClibSnprintf(out, size, "%s_xmb80g.png", s_apps[app].id); /* PS3 Style card (same name card_convert writes) */
+    else if (sys_ps3_name(app)) sceClibSnprintf(out, size, "%s_ps3p.png", s_apps[app].id); /* PS3 icon: no circle (p: the user's new set, upright) */
     else sceClibSnprintf(out, size, "%s_round64e.png" /* the bubble circle; PS1 bubbles: their case icon uncut (e: made again once for that) */, s_apps[app].id);
 }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
@@ -6265,6 +6267,8 @@ static int cache_thread(SceSize, void *) {
                     }
                     sceClibSnprintf(old, sizeof old, CACHE_DIR "%s_ps3n.png", s_apps[i].id);
                     sceIoRemove(old); /* the old PS3 icon set */
+                    sceClibSnprintf(old, sizeof old, CACHE_DIR "%s_ps3o.png", s_apps[i].id);
+                    sceIoRemove(old); /* the new set, upside down */
                 }
                 icon_cache_name(i, name, sizeof name);
                 int ps1 = ps1_extract(i);
@@ -6464,7 +6468,7 @@ static void open_page(void) {
                 ui::Widget *w = s_page->FindChild(fp[i]);
                 if (w) w->GetTexture(s_folder_tex[i + 1]), w->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
             }
-            xs_log("icons: folders from the rco (DXT5 gxt): folder %s, Game %s, Emulators %s", s_folder_tex[0].get() ? "ok" : "missing",
+            xs_log("icons: folders from the rco (DXT5 gxt, upright art): folder %s, Game %s, Emulators %s", s_folder_tex[0].get() ? "ok" : "missing",
                    s_folder_tex[1].get() ? "ok" : "missing (old rco?)", s_folder_tex[2].get() ? "ok" : "missing (old rco?)");
         }
     }

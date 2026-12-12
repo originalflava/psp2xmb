@@ -14,7 +14,6 @@ turns DXT5 .dds into swizzled .gxt: a quarter of a PNG's image memory
   shell/icons/sys_*.png                  128 px Sony app icons (icon cache -> 64)
 """
 import os
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -38,7 +37,8 @@ SYS = {  # Sony apps (shell/main.cpp k_sys_ps3), user's picks
 
 
 def icon(n):
-    return Image.open(os.path.join(SRC, "icon_%02d_128x128.png" % n)).convert("RGBA")
+    # the user's source PNGs are stored upside down (user, on the Vita): turned upright here
+    return Image.open(os.path.join(SRC, "icon_%02d_128x128.png" % n)).convert("RGBA").transpose(Image.FLIP_TOP_BOTTOM)
 
 
 def scaled(im, px):
@@ -67,7 +67,7 @@ def main():
     for n in range(1, 71):
         p = os.path.join(SRC, "icon_%02d_128x128.png" % n)
         if os.path.exists(p):
-            shutil.copy(p, os.path.join(ref, "icon_%02d.png" % n))
+            icon(n).save(os.path.join(ref, "icon_%02d.png" % n))  # upright
     for f in os.listdir(hd):
         if f.startswith(("cat_", "sys_")) and f.endswith((".png", ".gxt")):
             os.remove(os.path.join(hd, f))
