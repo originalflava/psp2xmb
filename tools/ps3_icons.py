@@ -1,47 +1,44 @@
-"""PS3 XMB icons from the user's extracted set (user: "100% correct" source).
+"""PS3 XMB icons from the user's set (white, shape in alpha, 128 px PNGs).
 
-    python tools/ps3_icons.py [source folder, default assets/ps3_icons/src]
+    python tools/ps3_icons.py <source folder> <psp2gxt.exe>
 
-Only needed to regenerate the icons: the build uses the PNGs already in git.
-
-The folder holds pairs: nN.png (N even) is the icon - white, shape in alpha,
-alpha 127 = empty, 255 = full - and nN-1.png (odd, greyscale) is its blurred
-glow. The PS3 draws the glow behind the icon ("they meld together"); here the
-glow goes in at 35% white, then the icon on top. Writes:
-  assets/ps3_icons/nN.png       the composited 128 px icons (all pairs)
-  shell/rco/texture/cat_*.png   64 px category icons (in the RCO, resident)
-  shell/icons/cat_*.png         96 px, only the selected category loads one
-  shell/icons/sys_*.png         128 px system app icons (cache-converted to 64)
+Source: icon_NN_128x128.png (NN = 01..70). psp2gxt (Sony SDK, never in git)
+turns DXT5 .dds into swizzled .gxt: a quarter of a PNG's image memory
+(64 px: 4 KB, not 16; 128 px: 16 KB, not 64). Writes:
+  assets/ps3_icons/icon_NN.png           the 70 source icons (reference)
+  shell/rco/texture/cat_*.gxt            64 px category icons (RCO, resident)
+  shell/rco/texture/folder*.gxt          128 px folder icons (RCO, resident)
+  shell/icons/cat_*.gxt                  128 px, the selected category (16 KB)
+  shell/icons/cat_*.png                  96 px fallback if paf refuses a .gxt file
+  shell/icons/cat_xmbsettings.png        128 px, the XMB Settings row (icon cache)
+  shell/icons/sys_*.png                  128 px Sony app icons (icon cache -> 64)
 """
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 
 from PIL import Image
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = sys.argv[1] if len(sys.argv) > 1 else os.path.join(ROOT, "assets", "ps3_icons", "src")
+SRC, GXT = sys.argv[1], sys.argv[2]
 
-CATS = {  # user's mapping: the Settings category is the wrench, Utilities the card (n58)
-    "settings": 46, "photo": 6, "music": 8, "video": 10, "game": 12,
-    "network": 14, "utilities": 58, "emulators": 56,
+CATS = {  # user: Settings category = wrench, the Settings app = toolbox
+    "settings": 23, "photo": 3, "music": 4, "video": 5, "game": 6,
+    "network": 7, "utilities": 29, "emulators": 28,
 }
-XMBSET = 48  # the XMB Settings row itself (shell/icons/cat_xmbsettings.png, 128 px)
-SYS = {  # system apps (shell/main.cpp k_sys_ps3)
-    "settings": 46, "friends": 16, "remoteplay": 70, "store": 2, "messages": 68,
+FOLDERS = {"folder": 63, "folder_game": 64, "folder_emu": 67}  # user: Games / Emulators folders
+XMBSET = 24  # the XMB Settings row
+SYS = {  # Sony apps (shell/main.cpp k_sys_ps3), user's picks
+    "store": 1, "settings": 2, "photos": 3, "music": 4, "videos": 5, "browser": 7,
+    "friends": 8, "calendar": 27, "email": 34, "messages": 34, "remoteplay": 35,
+    "trophies": 40, "welcomepark": 45, "near": 59, "party": 60, "contentmanager": 62,
 }
-GLOW = 0.35
 
 
 def icon(n):
-    ic = Image.open(os.path.join(SRC, "n%d.png" % n)).convert("RGBA")
-    a = ic.getchannel("A").point(lambda v: max(0, v - 127) * 255 // 128)
-    out = Image.new("RGBA", ic.size, (255, 255, 255, 0))
-    gp = os.path.join(SRC, "n%d.png" % (n - 1))
-    if os.path.exists(gp):
-        g = Image.open(gp).convert("L").point(lambda v: int(v * GLOW))
-        out = Image.merge("RGBA", (*Image.new("RGB", ic.size, (255, 255, 255)).split(), g))
-    top = Image.merge("RGBA", (*Image.new("RGB", ic.size, (255, 255, 255)).split(), a))
-    return Image.alpha_composite(out, top)
+    return Image.open(os.path.join(SRC, "icon_%02d_128x128.png" % n)).convert("RGBA")
 
 
 def scaled(im, px):
@@ -50,22 +47,37 @@ def scaled(im, px):
     return Image.merge("RGBA", (*Image.new("RGB", (px, px), (255, 255, 255)).split(), a))
 
 
+def gxt(im, px, out):
+    with tempfile.TemporaryDirectory() as t:
+        dds = os.path.join(t, "i.dds")
+        scaled(im, px).save(dds, pixel_format="DXT5")
+        subprocess.run([GXT, "-i", dds, "-o", out], check=True, stdout=subprocess.DEVNULL)
+    with open(out, "rb") as f:
+        h = f.read(64)
+    assert h[:4] == b"GXT\0" and h[52:56] == b"\0\0\0\x87", out  # UBC3 (DXT5)
+
+
 def main():
-    out = os.path.join(ROOT, "assets", "ps3_icons")
-    os.makedirs(out, exist_ok=True)
-    for f in os.listdir(out):
-        if f.endswith(".png"):
-            os.remove(os.path.join(out, f))
-    for n in range(2, 71, 2):
-        if os.path.exists(os.path.join(SRC, "n%d.png" % n)):
-            icon(n).save(os.path.join(out, "n%d.png" % n))
+    ref = os.path.join(ROOT, "assets", "ps3_icons")
     tex = os.path.join(ROOT, "shell", "rco", "texture")
     hd = os.path.join(ROOT, "shell", "icons")
-    os.makedirs(hd, exist_ok=True)
+    for f in os.listdir(ref):
+        if f.endswith(".png"):
+            os.remove(os.path.join(ref, f))
+    for n in range(1, 71):
+        p = os.path.join(SRC, "icon_%02d_128x128.png" % n)
+        if os.path.exists(p):
+            shutil.copy(p, os.path.join(ref, "icon_%02d.png" % n))
+    for f in os.listdir(hd):
+        if f.startswith(("cat_", "sys_")) and f.endswith((".png", ".gxt")):
+            os.remove(os.path.join(hd, f))
     for name, n in CATS.items():
         im = icon(n)
-        scaled(im, 64).save(os.path.join(tex, "cat_%s.png" % name))
+        gxt(im, 64, os.path.join(tex, "cat_%s.gxt" % name))
+        gxt(im, 128, os.path.join(hd, "cat_%s.gxt" % name))
         scaled(im, 96).save(os.path.join(hd, "cat_%s.png" % name))
+    for name, n in FOLDERS.items():
+        gxt(icon(n), 128, os.path.join(tex, "%s.gxt" % name))
     icon(XMBSET).save(os.path.join(hd, "cat_xmbsettings.png"))
     for name, n in SYS.items():
         icon(n).save(os.path.join(hd, "sys_%s.png" % name))

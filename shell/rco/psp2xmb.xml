@@ -127,6 +127,13 @@
         <plane style="xmb_style_icon" texture="tex_folder" id="xmb_crumb_icon">
           <layout_hint size="64, 64" />
         </plane>
+        <!-- Games / Emulators folder icons: hidden, main.cpp takes their textures -->
+        <plane style="xmb_style_icon" texture="tex_folder_game" id="xmb_folder_game">
+          <layout_hint size="64, 64" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_folder_emu" id="xmb_folder_emu">
+          <layout_hint size="64, 64" />
+        </plane>
         <text style="xmb_style_label" id="xmb_crumb">
           <layout_hint size="200, 32" />
         </text>
@@ -332,14 +339,14 @@
 
   <stringtable />
   <texturetable>
-    <texture src="texture/cat_settings.png" type="texture/png" id="tex_cat_settings" />
-    <texture src="texture/cat_photo.png" type="texture/png" id="tex_cat_photo" />
-    <texture src="texture/cat_music.png" type="texture/png" id="tex_cat_music" />
-    <texture src="texture/cat_video.png" type="texture/png" id="tex_cat_video" />
-    <texture src="texture/cat_game.png" type="texture/png" id="tex_cat_game" />
-    <texture src="texture/cat_network.png" type="texture/png" id="tex_cat_network" />
-    <texture src="texture/cat_utilities.png" type="texture/png" id="tex_cat_utilities" />
-    <texture src="texture/cat_emulators.png" type="texture/png" id="tex_cat_emulators" />
+    <texture src="texture/cat_settings.gxt" type="texture/gxt" id="tex_cat_settings" />
+    <texture src="texture/cat_photo.gxt" type="texture/gxt" id="tex_cat_photo" />
+    <texture src="texture/cat_music.gxt" type="texture/gxt" id="tex_cat_music" />
+    <texture src="texture/cat_video.gxt" type="texture/gxt" id="tex_cat_video" />
+    <texture src="texture/cat_game.gxt" type="texture/gxt" id="tex_cat_game" />
+    <texture src="texture/cat_network.gxt" type="texture/gxt" id="tex_cat_network" />
+    <texture src="texture/cat_utilities.gxt" type="texture/gxt" id="tex_cat_utilities" />
+    <texture src="texture/cat_emulators.gxt" type="texture/gxt" id="tex_cat_emulators" />
     <texture src="texture/focus_glow.png" type="texture/png" id="tex_focus_glow" />
     <texture src="texture/opt_panel.png" type="texture/png" id="tex_opt_panel" />
     <texture src="texture/swatch.png" type="texture/png" id="tex_swatch" />
@@ -347,7 +354,9 @@
     <texture src="texture/slider.png" type="texture/png" id="tex_slider" />
     <texture src="texture/knob.png" type="texture/png" id="tex_knob" />
     <texture src="texture/row_glow.png" type="texture/png" id="tex_row_glow" />
-    <texture src="texture/folder.png" type="texture/png" id="tex_folder" />
+    <texture src="texture/folder.gxt" type="texture/gxt" id="tex_folder" />
+    <texture src="texture/folder_game.gxt" type="texture/gxt" id="tex_folder_game" />
+    <texture src="texture/folder_emu.gxt" type="texture/gxt" id="tex_folder_emu" />
   </texturetable>
   <filetable />
 </resource>

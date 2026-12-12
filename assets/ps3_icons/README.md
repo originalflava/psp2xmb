@@ -1,12 +1,11 @@
-PS3 XMB icons, built by `python tools/ps3_icons.py` from the user's extracted set
-(`assets/ps3_icons/src/`, not in git; pass another folder as the first argument).
+PS3 XMB icons: the user's set, `icon_NN.png` (01..70, 128 px, white, shape in alpha).
+Built by `python tools/ps3_icons.py <source folder> <psp2gxt.exe>` (psp2gxt is Sony's SDK tool, never in git).
 
-The source holds pairs: `nN.png` (N even) is the icon (white, shape in alpha, 127 = empty) and `nN-1.png` its glow.
-Each `nN.png` here is the pair composited: glow at 35% white behind, icon on top, 128 px.
+Resident icons are DXT5 `.gxt` (a quarter of a PNG's image memory):
+- Categories (`shell/rco/texture/cat_*.gxt`, 64 px, 4 KB each): Settings 23 (wrench), Photo 03, Music 04, Video 05, Game 06, Network 07, Utilities 29, Emulators 28.
+- Folders (`shell/rco/texture/folder*.gxt`, 128 px, 16 KB each): folder 63, Game folder 64, Emulators folder 67.
+- Selected category (`shell/icons/cat_*.gxt`, 128 px, 16 KB; `cat_*.png` 96 px is the fallback).
 
-Categories (64 px in `shell/rco/texture/cat_*.png`, 96 px for the selected one in `shell/icons/`):
-Settings n46 (wrench), Photo n6, Music n8, Video n10, Game n12, Network n14, Utilities n58, Emulators n56.
-The XMB Settings row itself: n48 (`shell/icons/cat_xmbsettings.png`).
-
-System apps (`shell/icons/sys_*.png`, 128 px, deployed to `ur0:data/psp2xmb/icons/`):
-Settings n46, Friends n16, Remote Play n70, Store n2, Messages n68.
+Through the icon cache (PNG, shrunk to 64 px): XMB Settings row 24 (`cat_xmbsettings.png`), Sony apps (`sys_*.png`):
+Store 01, Settings 02 (toolbox), Photos 03, Music 04, Videos 05, Browser 07, Friends 08, Calendar 27, Email 34, Messages 34,
+Remote Play / PS4 Link 35, Trophies 40, Welcome Park 45, Near 59, Party 60, Content Manager 62.

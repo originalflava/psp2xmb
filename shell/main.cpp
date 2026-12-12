@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:", "icons:"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -1304,7 +1304,10 @@ static void cfg_line(int r, wchar_t *line);
  * (tools/ps3_icons.py) when on the card, else the app's own icon. Looked up
  * once per app; a missing file is logged once. */
 static const char *const k_sys_ps3[][2] = {{"settings", "settings"}, {"friends", "friends"}, {"remote play", "remoteplay"},
-                                            {"ps4 link", "remoteplay"}, {"store", "store"}, {"message", "messages"}};
+                                            {"ps4 link", "remoteplay"}, {"store", "store"}, {"message", "messages"},
+                                            {"browser", "browser"}, {"photo", "photos"}, {"music", "music"}, {"video", "videos"},
+                                            {"calendar", "calendar"}, {"email", "email"}, {"troph", "trophies"}, {"welcome park", "welcomepark"},
+                                            {"near", "near"}, {"party", "party"}, {"content manager", "contentmanager"}}; /* user's picks (tools/ps3_icons.py SYS) */
 static int s_xmbset_icon = -1; /* cat_xmbsettings.png on the card (checked once) */
 static const char *sys_ps3_name(int app) {
     if (s_apps[app].system == 2) {
@@ -1336,6 +1339,8 @@ static void icons_boot_check(void) {
     static int done;
     if (done++) return;
     static const char *const f[] = {"cat_xmbsettings", "sys_settings", "sys_friends", "sys_remoteplay", "sys_store", "sys_messages",
+                                    "sys_browser", "sys_photos", "sys_music", "sys_videos", "sys_calendar", "sys_email", "sys_trophies",
+                                    "sys_welcomepark", "sys_near", "sys_party", "sys_contentmanager",
                                     "cat_settings", "cat_photo", "cat_music", "cat_video", "cat_game", "cat_network", "cat_utilities", "cat_emulators"};
     char miss[200], p[64];
     int n = 0, k = 0;
@@ -1669,7 +1674,12 @@ static void sub_line(int e, wchar_t *w) {
 }
 
 static int s_layout_gen; /* bumped when the page is opened again: redraw everything */
-static intrusive_ptr<graph::Surface> *s_folder_tex; /* the RCO folder texture, shared by every folder row */
+static intrusive_ptr<graph::Surface> *s_folder_tex; /* the RCO folder textures, shared by every folder row: [0] folder, [1] Game, [2] Emulators */
+static intrusive_ptr<graph::Surface> *folder_tex(void) { /* user: Games and Emulators folders have their own icon */
+    if (!s_folder_tex) return NULL;
+    int c = s_selected == CAT_GAME ? 1 : s_selected == CAT_EMULATORS ? 2 : 0;
+    return c && s_folder_tex[c].get() ? &s_folder_tex[c] : s_folder_tex;
+}
 static ui::Text *s_crumb; /* open folder's name */
 static ui::Widget *s_crumb_icon;
 static int s_crumb_cfg; /* the crumb shows XMB Settings' icon: back to the folder once it has faded */
@@ -1856,7 +1866,7 @@ static void layout_items(void) {
                 w[q] = 0;
                 if (t) t->SetString(paf::wstring(w));
                 if (s_folder_tex && !s_folder_tex->get() && s_crumb_icon) s_crumb_icon->GetTexture(*s_folder_tex); /* loaded late? */
-                if (ic && s_folder_tex && s_folder_tex->get()) ic->SetTexture(*s_folder_tex);
+                if (ic && s_folder_tex && s_folder_tex->get()) ic->SetTexture(*folder_tex());
                 else if (ic && s_cat[s_selected]) { /* no folder art: the category's icon, never a stale game icon */
                     intrusive_ptr<graph::Surface> c;
                     s_cat[s_selected]->GetTexture(c);
@@ -2362,7 +2372,7 @@ static void mark_played(int app) {
 
 static void folder_open(int id) {
     if (!folder_exists(id) || s_open_folder) return;
-    if (s_crumb_cfg && s_crumb_icon && s_folder_tex && s_folder_tex->get()) s_crumb_icon->SetTexture(*s_folder_tex), s_crumb_cfg = 0;
+    if (s_crumb_icon && s_folder_tex && s_folder_tex->get()) s_crumb_icon->SetTexture(*folder_tex()), s_crumb_cfg = 0; /* this category's folder */
     s_folder_ret = s_item;
     s_open_folder = id;
     rebuild_flist();
@@ -2529,7 +2539,7 @@ static void layout_bar(void) {
         float cx = SEL_X + (158.0f - 480.0f - SEL_X) * fa, cs = ITEM_BOX_FOCUS / 64.0f;
         static int logged;
         if (fa >= 1.0f && !logged++) xs_log("folder crumb: %d px at x %d, no chevron", (int)ITEM_BOX_FOCUS, (int)cx);
-        if (s_crumb_cfg && fa < 0.01f && s_crumb_icon && s_folder_tex && s_folder_tex->get()) s_crumb_icon->SetTexture(*s_folder_tex), s_crumb_cfg = 0;
+        if (s_crumb_cfg && fa < 0.01f && s_crumb_icon && s_folder_tex && s_folder_tex->get()) s_crumb_icon->SetTexture(*folder_tex()), s_crumb_cfg = 0;
         if (s_crumb_icon) s_crumb_icon->SetPos(cx, ITEM_SEL_Y, 0.0f), s_crumb_icon->SetScale(cs, cs, 1.0f), s_crumb_icon->SetColor(1.0f, 1.0f, 1.0f, 0.92f * fa);
         if (s_crumb) s_crumb->SetPos(cx, ITEM_SEL_Y - ITEM_BOX_FOCUS / 2 - 12.0f, 0.0f), s_crumb->SetColor(1.0f, 1.0f, 1.0f, fa);
     }
@@ -5278,14 +5288,16 @@ static uint64_t s_lt_sum, s_lt_t0;
  * focus glow (16), swatches, knob, slider, row glow, panel: 236 KB from the
  * rco files, 512 - 275 at boot. Everything else psp2xmb holds a reference to
  * is counted here once each; what is left over is not ours (paf's). */
-#define RCO_TEX_KB 236
+#define RCO_TEX_KB 124 /* gxt: 8 categories 64 px DXT5 4 KB each, 3 folders 128 px 16 KB each, + the PNGs (44) */
+static int s_cat_hd_gxt; /* the selected category's icon came from a DXT5 .gxt (1 byte a pixel) */
 static int surf_kb(graph::Surface *t) { return t ? (t->GetWidth() * t->GetHeight() * 4 + 512) >> 10 : 0; }
 static void log_pool_owners(int used_kb) {
     graph::Surface *seen[48];
     int ns = 0, kb[4] = {0, 0, 0, 0}, cnt[4] = {0, 0, 0, 0}; /* list cache, category 96 px, rows outside the cache, crumb */
     for (int i = 0; i < NCAT_FIXED && s_cat_lo; i++)
         if (s_cat_lo[i].get() && ns < 48) seen[ns++] = s_cat_lo[i].get(); /* rco */
-    if (s_folder_tex && s_folder_tex->get() && ns < 48) seen[ns++] = s_folder_tex->get(); /* rco */
+    for (int i = 0; i < 3 && s_folder_tex; i++)
+        if (s_folder_tex[i].get() && ns < 48) seen[ns++] = s_folder_tex[i].get(); /* rco */
     if (!s_cat_lo) /* before cat_hd_update ran: the category icons are still the rco's (test3(2): a row's placeholder counted as 16 KB "outside the cache") */
         for (int i = 0; i < NCAT_FIXED; i++) {
             intrusive_ptr<graph::Surface> c;
@@ -5298,7 +5310,7 @@ static void log_pool_owners(int used_kb) {
         for (int j = 0; j < ns; j++)
             if (seen[j] == t) return;
         if (ns < 48) seen[ns++] = t;
-        kb[who] += surf_kb(t), cnt[who]++;
+        kb[who] += who == 1 && s_cat_hd_gxt ? (t->GetWidth() * t->GetHeight() + 512) >> 10 : surf_kb(t), cnt[who]++;
     };
     for (int i = 0; i < ICON_CACHE && s_icon_surf; i++) add(s_icon_surf[i].get(), 0);
     intrusive_ptr<graph::Surface> t;
@@ -6186,6 +6198,8 @@ static int card_convert(int app, int ps1) {
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80d.png", s_apps[app].id);
     sceIoRemove(cache); /* before PS1 pictures and Sony apps without gates */
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80e.png", s_apps[app].id);
+    sceIoRemove(cache); /* before the user's new PS3 icon set */
+    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80f.png", s_apps[app].id);
     SceIoStat st;
     if (sceIoGetstat(cache, &st) >= 0) return 1;
     uint8_t *card = (uint8_t *)sce_paf_malloc(CARD_PX_W * CARD_PX_H * 4);
@@ -6223,8 +6237,8 @@ static int card_convert(int app, int ps1) {
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
 static void icon_cache_name(int app, char *out, int size) {
-    if (s_icon_card && !s_apps[app].card_failed) sceClibSnprintf(out, size, "%s_xmb80e.png", s_apps[app].id); /* PS3 Style card (same name card_convert writes) */
-    else if (sys_ps3_name(app)) sceClibSnprintf(out, size, "%s_ps3n.png", s_apps[app].id); /* PS3 icon: no circle */
+    if (s_icon_card && !s_apps[app].card_failed) sceClibSnprintf(out, size, "%s_xmb80f.png", s_apps[app].id); /* PS3 Style card (same name card_convert writes) */
+    else if (sys_ps3_name(app)) sceClibSnprintf(out, size, "%s_ps3o.png", s_apps[app].id); /* PS3 icon: no circle (o: the user's new set) */
     else sceClibSnprintf(out, size, "%s_round64e.png" /* the bubble circle; PS1 bubbles: their case icon uncut (e: made again once for that) */, s_apps[app].id);
 }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
@@ -6249,6 +6263,8 @@ static int cache_thread(SceSize, void *) {
                         sceClibSnprintf(old, sizeof old, CACHE_DIR "%s_round64%c.png", s_apps[i].id, v);
                         sceIoRemove(old);
                     }
+                    sceClibSnprintf(old, sizeof old, CACHE_DIR "%s_ps3n.png", s_apps[i].id);
+                    sceIoRemove(old); /* the old PS3 icon set */
                 }
                 icon_cache_name(i, name, sizeof name);
                 int ps1 = ps1_extract(i);
@@ -6308,12 +6324,18 @@ static void cat_hd_update(void) {
     hd = want;
     if (hd < 0 || !s_cat[hd]) return;
     char path[80];
-    sceClibSnprintf(path, sizeof path, "ur0:data/psp2xmb/icons/%s.png", k_cat_hd[hd]);
     intrusive_ptr<graph::Surface> surf;
     graph::SurfacePool *pool = s_plugin ? s_plugin->surface_pool : NULL; /* never SceShell's shared pool */
     int32_t err = 0;
-    common::SharedPtr<LocalFile> file = LocalFile::Open(path, SCE_O_RDONLY, 0, &err);
-    if (pool && err >= 0 && file.get()) surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file));
+    static int gxt_bad; /* paf refused a .gxt file once: PNGs from then on */
+    for (int g = gxt_bad ? 1 : 0; g < 2 && !surf.get(); g++) { /* user: the 128 px DXT5 .gxt (16 KB, the 96 px PNG is 36 KB), else the PNG */
+        sceClibSnprintf(path, sizeof path, "ur0:data/psp2xmb/icons/%s.%s", k_cat_hd[hd], g ? "png" : "gxt");
+        err = 0;
+        common::SharedPtr<LocalFile> file = LocalFile::Open(path, SCE_O_RDONLY, 0, &err);
+        if (pool && err >= 0 && file.get()) surf = graph::Surface::Load(pool, *reinterpret_cast<common::SharedPtr<File> *>(&file));
+        if (!g && !surf.get() && err >= 0) gxt_bad = 1, xs_log("icons: paf did not load %s, the PNGs instead", path);
+        s_cat_hd_gxt = !g && surf.get();
+    }
     if (!surf.get()) {
         failed++;
         if (err < 0) failed = 99; /* not on the card: no retries (reported once at boot by icons_boot_check) */
@@ -6322,7 +6344,7 @@ static void cat_hd_update(void) {
     }
     s_cat[hd]->SetTexture(surf);
     static int logged;
-    if (!logged++) xs_log("icons: selected category at 96 px (%s)", path);
+    if (!logged++) xs_log("icons: selected category at 96 px (%s, %d x %d)", path, surf->GetWidth(), surf->GetHeight());
 }
 
 static void load_theme_icons(void) {
@@ -6434,8 +6456,17 @@ static void open_page(void) {
     s_crumb_icon = s_page->FindChild("xmb_crumb_icon");
     /* the folder rows share the crumb plane's RCO texture: no pool bytes */
     if (s_crumb_icon && !s_folder_tex) {
-        s_folder_tex = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof *s_folder_tex);
-        if (s_folder_tex) sce_paf_memset(s_folder_tex, 0, sizeof *s_folder_tex), s_crumb_icon->GetTexture(*s_folder_tex);
+        s_folder_tex = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof *s_folder_tex * 3);
+        if (s_folder_tex) {
+            sce_paf_memset(s_folder_tex, 0, sizeof *s_folder_tex * 3), s_crumb_icon->GetTexture(*s_folder_tex);
+            static const char *const fp[2] = {"xmb_folder_game", "xmb_folder_emu"}; /* hidden planes, only for their rco textures */
+            for (int i = 0; i < 2; i++) {
+                ui::Widget *w = s_page->FindChild(fp[i]);
+                if (w) w->GetTexture(s_folder_tex[i + 1]), w->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+            }
+            xs_log("icons: folders from the rco (DXT5 gxt): folder %s, Game %s, Emulators %s", s_folder_tex[0].get() ? "ok" : "missing",
+                   s_folder_tex[1].get() ? "ok" : "missing (old rco?)", s_folder_tex[2].get() ? "ok" : "missing (old rco?)");
+        }
     }
     if (s_crumb_icon) s_crumb_icon->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
     if (s_crumb) s_crumb->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
