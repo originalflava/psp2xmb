@@ -3114,7 +3114,7 @@ static void cfg_line(int r, wchar_t *line) {
         w_cat_ascii(line, 64, s_roms_on ? "Shown" : "Hidden");
     } else if (r == 24) {
         w_copy(line, 64, L"Icon style:  ");
-        w_cat_ascii(line, 64, s_icon_card ? "XMB Style" : "Vita Style");
+        w_cat_ascii(line, 64, s_icon_card ? "PS3 Style" : "Vita Style");
     } else if (r == 23) {
         w_copy(line, 64, L"X button:  ");
         w_cat_ascii(line, 64, s_la_skip ? "Starts the game" : "Opens LiveArea");
@@ -3703,7 +3703,7 @@ static void cfg_activate(int r) {
         s_icon_card = !s_icon_card;
         save_settings();
         icons_restyle();
-        xs_log("settings: icon style %s", s_icon_card ? "XMB Style (80x45 cards, 2x when selected)" : "Vita Style (as main)");
+        xs_log("settings: icon style %s", s_icon_card ? "PS3 Style (80x45 cards, 2x when selected)" : "Vita Style (as main)");
     } else if (r == 23) {
         s_la_skip = !s_la_skip;
         save_settings();
