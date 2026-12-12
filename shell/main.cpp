@@ -1544,7 +1544,7 @@ static intrusive_ptr<graph::Surface> load_png_mem(uint8_t *buf, int size);
 
 static unsigned s_rebinds; /* rows given a new entry (title + icon) */
 /* the failure flag of the icon kind shown now (cards: PS3 system icons stay icons) */
-static int icon_bad(int app) { return s_icon_card && !sys_ps3_name(app) ? s_apps[app].card_failed : s_apps[app].icon_failed; }
+static int icon_bad(int app) { return s_icon_card && !sys_ps3_name(app) && !s_apps[app].card_failed ? 0 : s_apps[app].icon_failed; } /* no card: the bubble icon's flag */
 static int s_icon_fresh; /* app_icon read this icon from the card just now */
 static unsigned s_icon_loads; /* icons decoded on this thread, ever */
 static graph::Surface *app_icon(int app) {
@@ -1892,11 +1892,9 @@ static void layout_items(void) {
         float ar = 1.0f; /* every icon the same round shape in the PS3 box */
         float sx = (ar >= 1.0f ? box : box * ar) / ITEM_ICON_PX, sy = (ar >= 1.0f ? box / ar : box) / ITEM_ICON_PX;
         float gx = scale, gy = scale; /* the glow */
-        if (s_icon_card) { /* PS3 ICON0: a 16:9 card, 2x when selected; square icons (system, folders) at the card's height */
+        if (s_icon_card && s_row_ar[k] > 1.3f) { /* PS3 ICON0: a 16:9 card, 2x when selected; everything square (no gate, system, folders) as on main */
             float cw = CARD_W + CARD_W * f, ch = cw * (CARD_H / CARD_W);
-            if (s_row_ar[k] > 1.3f) sx = cw / ITEM_ICON_PX, sy = ch / ITEM_ICON_PX;
-            else sx = sy = ch / ITEM_ICON_PX;
-            gx = sx, gy = sy;
+            sx = gx = cw / ITEM_ICON_PX, sy = gy = ch / ITEM_ICON_PX;
         }
         /* PS3 (user's screenshot): focus 1, the rows below an even ~55% grey,
          * fading after the third; above the bar 0.45 */
@@ -5853,7 +5851,7 @@ static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
  * sees the finished 80x45 card (14 KB), loaded like any icon. */
 #define CARD_PX_W 80
 #define CARD_PX_H 45
-static int s_cards_gate, s_cards_icon0, s_cards_failed;
+static int s_cards_gate, s_cards_none, s_cards_failed;
 static uint8_t *read_whole(const char *path, int *len, int max) { /* + a NUL after the data */
     SceUID fd = sceIoOpen(path, SCE_O_RDONLY, 0);
     if (fd < 0) return NULL;
@@ -5937,64 +5935,31 @@ static int card_from_gate(const char *path, uint8_t *card) {
     sce_paf_free(px);
     return t != NULL;
 }
-static int card_from_icon0(const char *path, uint8_t *card) {
-#define CARD_ICON 41 /* the icon at 1:1, 2 px inside the card's height */
-    int w = 0, h = 0;
-    uint8_t *px = decode_near(path, CARD_ICON, CARD_ICON, &w, &h);
-    if (!px) return 0;
-    uint8_t *t = (uint8_t *)sce_paf_malloc(CARD_ICON * CARD_ICON * 4);
-    if (!t) return sce_paf_free(px), 0;
-    rgba_resize(px, w, h, t, CARD_ICON, CARD_ICON);
-    sce_paf_free(px);
-    round_mask(t, CARD_ICON, CARD_ICON); /* the bubble circle, as the icon is drawn on the Vita */
-    for (int y = 0; y < CARD_PX_H; y++) /* the dark card: black 40%, a faint light edge */
-        for (int x = 0; x < CARD_PX_W; x++) {
-            uint8_t *q = card + (y * CARD_PX_W + x) * 4;
-            int edge = x == 0 || y == 0 || x == CARD_PX_W - 1 || y == CARD_PX_H - 1;
-            q[0] = q[1] = q[2] = edge ? 255 : 0;
-            q[3] = edge ? 36 : 102;
-        }
-    int ox = (CARD_PX_W - CARD_ICON) / 2, oy = (CARD_PX_H - CARD_ICON) / 2;
-    for (int y = 0; y < CARD_ICON; y++)
-        for (int x = 0; x < CARD_ICON; x++) { /* the icon over the card */
-            const uint8_t *s = t + (y * CARD_ICON + x) * 4;
-            uint8_t *d = card + ((oy + y) * CARD_PX_W + ox + x) * 4;
-            unsigned sa = s[3], da = d[3] * (255 - sa) / 255, oa = sa + da;
-            if (!oa) continue;
-            for (int c = 0; c < 3; c++) d[c] = (uint8_t)((s[c] * sa + d[c] * da) / oa);
-            d[3] = (uint8_t)oa;
-        }
-    sce_paf_free(t);
-    return 1;
-}
+/* 1: the app has a gate card; 0: none (no gate image, or it won't decode):
+ * the app keeps main's bubble icon (user: gate-less apps exactly as main) */
 static int card_convert(int app) {
     char cache[96], path[96];
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_card80.png", s_apps[app].id);
+    sceIoRemove(cache); /* the last build's cards, icon0 ones included: gone */
+    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_gate80.png", s_apps[app].id);
     SceIoStat st;
     if (sceIoGetstat(cache, &st) >= 0) return 1;
+    if (!gate_path(app, path, sizeof path)) return s_cards_none++, 0;
     uint8_t *card = (uint8_t *)sce_paf_malloc(CARD_PX_W * CARD_PX_H * 4);
     if (!card) return 0;
     sceClibMemset(card, 0, CARD_PX_W * CARD_PX_H * 4);
     uint64_t t0 = now_us();
-    int kind = 0;
-    if (gate_path(app, path, sizeof path) && card_from_gate(path, card)) kind = 1;
-    else {
-        sceClibMemset(card, 0, CARD_PX_W * CARD_PX_H * 4);
-        icon_src_path(app, path, sizeof path);
-        if (card_from_icon0(path, card)) kind = 2;
-    }
-    int ok = kind && png_write_rgba(cache, card, CARD_PX_W, CARD_PX_H) == 0;
+    int ok = card_from_gate(path, card) && png_write_rgba(cache, card, CARD_PX_W, CARD_PX_H) == 0;
     sce_paf_free(card);
-    if (!ok && !s_cards_failed++) xs_log("cards: failed for %s (last tried %s), its icon stays a placeholder", s_apps[app].id, path);
-    else if (kind == 1 && !s_cards_gate++) xs_log("cards: first from %s, %u ms", path, (unsigned)((now_us() - t0) / 1000));
-    else if (kind == 2 && !s_cards_icon0++) xs_log("cards: first icon0 card from %s (no gate image)", path);
+    if (!ok && !s_cards_failed++) xs_log("cards: %s not made from %s, it keeps its bubble icon", s_apps[app].id, path);
+    else if (ok && !s_cards_gate++) xs_log("cards: first from %s, %u ms", path, (unsigned)((now_us() - t0) / 1000));
     return ok;
 }
 
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
 static void icon_cache_name(int app, char *out, int size) {
-    if (s_icon_card && !sys_ps3_name(app)) sceClibSnprintf(out, size, "%s_card80.png", s_apps[app].id); /* LiveArea Start card */
+    if (s_icon_card && !sys_ps3_name(app) && !s_apps[app].card_failed) sceClibSnprintf(out, size, "%s_gate80.png", s_apps[app].id); /* LiveArea Start card */
     else if (sys_ps3_name(app)) sceClibSnprintf(out, size, "%s_ps3n.png", s_apps[app].id); /* PS3 icon: no circle */
     else sceClibSnprintf(out, size, "%s_round64b.png" /* the bubble circle; rebuilt from <id>_r64.raw when that is there */, s_apps[app].id);
 }
@@ -6018,7 +5983,7 @@ static int cache_thread(SceSize, void *) {
                 s_convert_round = !sys_ps3_name(i);
                 if (!convert_to_cache(path, name, 2)) s_apps[i].icon_failed = 1; /* 128 -> 64, round */
                 s_convert_round = 0;
-                if (!sys_ps3_name(i) && !card_convert(i)) s_apps[i].card_failed = 1; /* Icon style cards, made whichever style is on */
+                if (!sys_ps3_name(i) && !card_convert(i)) s_apps[i].card_failed = 1; /* no gate card: main's bubble icon in card mode too */
             } else {
                 sceClibSnprintf(path, sizeof path, "ur0:appmeta/%s/pic0.png", s_apps[i].id);
                 bg_cache_name(i, name, sizeof name);
@@ -6030,8 +5995,8 @@ static int cache_thread(SceSize, void *) {
         }
     s_cache_done = 1;
     xs_log("cache thread: %d files checked (new icons: %d, circle-cropped)", made, s_icons_kept);
-    xs_log("cards: %d new from LiveArea Start images, %d new from icon0 on a dark card, %d failed (80x45 PNG, decoded in paf's heap, never the texture pool)",
-           s_cards_gate, s_cards_icon0, s_cards_failed);
+    xs_log("cards: %d new from LiveArea Start images, %d apps without a gate image keep their bubble icon, %d failed (80x45 PNG, decoded in paf's heap, never the texture pool)",
+           s_cards_gate, s_cards_none, s_cards_failed);
     return sceKernelExitDeleteThread(0);
 }
 
