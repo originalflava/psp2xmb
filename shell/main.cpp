@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -1583,6 +1583,18 @@ static graph::Surface *app_icon(int app) {
         uint8_t *pbuf = NULL;
         int psize = 0, pf = pf_take(app, cache, &pbuf, &psize);
         if (pf == 0) return NULL; /* being read off the UI thread: next frame */
+        if (pf < 0 && !s_cache_done && s_pf_thread > 0) {
+            /* test3(2) log: the cache being rebuilt (39 icons) made every missing
+             * file fall back to a read here, 152 of them, 25-157 ms each with the
+             * card busy. Until the cache thread is done: wait for the next file
+             * it finishes and try the prefetch again, never read on this thread */
+            s_icon_surf[victim] = intrusive_ptr<graph::Surface>();
+            s_icon_gen[victim] = s_cache_gen;
+            s_icon_app[victim] = app;
+            static int waited;
+            if (!waited++) xs_log("icons: %s not converted yet, waiting for the cache thread (no read on the UI thread)", cache);
+            return NULL;
+        }
         s_icon_budget--;
         s_icon_surf[victim] = intrusive_ptr<graph::Surface>(); /* free the slot's old icon first */
         /* pool full (it holds about 13 icons after the theme): free the
