@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:", "icons:", "cache:", "apps:", "names.txt:", "wallpaper:"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:", "icons:", "cache:", "apps:", "names.txt:"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -1652,7 +1652,7 @@ static unsigned s_rebinds; /* rows given a new entry (title + icon) */
 static int icon_bad(int app) { return s_icon_card && !s_apps[app].card_failed && !sys_ps3_name(app) ? 0 : s_apps[app].icon_failed; } /* no card at all: the main icon's flag */
 static int s_icon_fresh; /* app_icon read this icon from the card just now */
 static unsigned s_icon_loads; /* icons decoded on this thread, ever */
-static uint64_t s_icons_first_t; /* the first screen of icons is up (wallpaper waits for it) */
+static uint64_t s_icons_first_t; /* the first screen of icons is up */
 static int s_cache_skipped;
 static graph::Surface *app_icon(int app) {
     s_icon_fresh = 0;
@@ -2682,12 +2682,6 @@ static int s_bg_app = -1;     /* app whose picture is on s_bg */
 static float s_bg_alpha, s_bg_drawn = -1.0f;
 static int s_rest_frames;     /* frames the selection has not moved */
 static int s_bg_wait_gen = -1, s_bg_wait_app = -1;
-/* user: own wallpaper. ux0:data/psp2xmb/wallpaper.png, made once by the cache
- * thread into a 512x256 DXT1 gxt (64 KB in our pool, stretched to the screen) */
-static const char *const k_wp_src[2] = {"ux0:data/psp2xmb/wallpaper.png", "ur0:data/psp2xmb/wallpaper.png"};
-#define WP_GXT "wallpaper.gxt"
-static volatile int s_wp_ready; /* 1: CACHE_DIR wallpaper.gxt is there to show */
-static int s_wp_kb;             /* its pool KB while shown (pool log) */
 
 static ui::Widget *s_dim_plane;
 static void update_dim(void) {
@@ -2773,26 +2767,6 @@ static void update_background(void) {
     /* backgrounds parked for now (480x272 didn't show; 240x136 too blurry) */
     int want = -1;
     float target = want >= 0 && want == s_bg_app ? 0.85f : 0.0f;
-    static int wp; /* 0 not loaded, 1 shown, 2 paf refused it */
-    /* test10: its 14 ms load came while the first icons were loading: after them */
-    static uint64_t wp_seen; /* or 3 s after it was ready (a category with no rows never finishes a screen) */
-    if (s_wp_ready && !wp_seen) wp_seen = now_us();
-    if (s_wp_ready && !wp && (s_icons_first_t || now_us() - wp_seen > 3000000)) {
-        if (!s_bg_surf) {
-            s_bg_surf = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof *s_bg_surf);
-            if (s_bg_surf) sce_paf_memset(s_bg_surf, 0, sizeof *s_bg_surf);
-        }
-        uint64_t t0 = now_us();
-        if (s_bg_surf) *s_bg_surf = load_cached(WP_GXT);
-        wp = s_bg_surf && s_bg_surf->get() ? 1 : 2;
-        if (wp == 1) {
-            s_bg->SetTexture(*s_bg_surf);
-            s_wp_kb = ((*s_bg_surf)->GetWidth() * (*s_bg_surf)->GetHeight() / 2 + 512) >> 10;
-        }
-        xs_log("wallpaper: %s (%u us)", wp == 1 ? "shown, 512 x 256 DXT1 gxt stretched to the screen" : "paf refused wallpaper.gxt, the wave instead",
-               (unsigned)(now_us() - t0));
-    }
-    if (wp == 1) target = 1.0f;
     /* new picture only once the old one has faded out; one try per app */
     if (want >= 0 && want != s_bg_app && s_bg_alpha < 0.02f && (s_bg_wait_gen != s_cache_gen || s_bg_wait_app != want)) {
         s_bg_wait_app = want;
@@ -5466,9 +5440,9 @@ static void log_pool_owners(int used_kb) {
         if (s_item_icons[k]) s_item_icons[k]->GetTexture(t), add(t.get(), 2);
     if (s_crumb_icon) s_crumb_icon->GetTexture(t), add(t.get(), 3);
     t = intrusive_ptr<graph::Surface>();
-    int ours = RCO_TEX_KB + kb[0] + kb[1] + kb[2] + kb[3] + s_wp_kb;
-    xs_log("pool: %d KB used = rco %d + list icons %d (%d) + category 96 px %d (%d) + rows' textures outside the cache %d (%d) + crumb %d + wallpaper %d + not held by psp2xmb %d (%d rco refs known)",
-           used_kb, RCO_TEX_KB, kb[0], cnt[0], kb[1], cnt[1], kb[2], cnt[2], kb[3], s_wp_kb, used_kb - ours, rco);
+    int ours = RCO_TEX_KB + kb[0] + kb[1] + kb[2] + kb[3];
+    xs_log("pool: %d KB used = rco %d + list icons %d (%d) + category 96 px %d (%d) + rows' textures outside the cache %d (%d) + crumb %d + not held by psp2xmb %d (%d rco refs known)",
+           used_kb, RCO_TEX_KB, kb[0], cnt[0], kb[1], cnt[1], kb[2], cnt[2], kb[3], used_kb - ours, rco);
 }
 
 /* Step 1 measurement (read only, allocates nothing): free memory at boot, on
@@ -6066,131 +6040,6 @@ static void gxt_write_rgba(const char *png_path, const uint8_t *px, int w, int h
     write_file(p, (const char *)b, 64 + data);
     sce_paf_free(b);
 }
-/* DXT1 for the wallpaper: one 4x4 block, colour box corners (inset 1/16) as
- * the two RGB565 ends, each pixel to the nearest of the 4 colours */
-static void dxt1_block(const uint8_t *px, int stride, uint8_t *out) {
-    int lo[3] = {255, 255, 255}, hi[3] = {0, 0, 0};
-    for (int y = 0; y < 4; y++)
-        for (int x = 0; x < 4; x++)
-            for (int c = 0; c < 3; c++) {
-                int v = px[y * stride + x * 4 + c];
-                if (v < lo[c]) lo[c] = v;
-                if (v > hi[c]) hi[c] = v;
-            }
-    for (int c = 0; c < 3; c++) {
-        int in = (hi[c] - lo[c]) >> 4;
-        lo[c] += in, hi[c] -= in;
-    }
-    uint16_t c0 = (uint16_t)((hi[0] >> 3) << 11 | (hi[1] >> 2) << 5 | hi[2] >> 3);
-    uint16_t c1 = (uint16_t)((lo[0] >> 3) << 11 | (lo[1] >> 2) << 5 | lo[2] >> 3);
-    uint32_t idx = 0;
-    if (c0 < c1) { uint16_t t = c0; c0 = c1, c1 = t; }
-    if (c0 != c1) {
-        int pal[4][3];
-        uint16_t e[2] = {c0, c1};
-        for (int k = 0; k < 2; k++) {
-            int r = e[k] >> 11, g = e[k] >> 5 & 63, b = e[k] & 31;
-            pal[k][0] = r << 3 | r >> 2, pal[k][1] = g << 2 | g >> 4, pal[k][2] = b << 3 | b >> 2;
-        }
-        for (int c = 0; c < 3; c++) pal[2][c] = (2 * pal[0][c] + pal[1][c]) / 3, pal[3][c] = (pal[0][c] + 2 * pal[1][c]) / 3;
-        for (int i = 0; i < 16; i++) {
-            const uint8_t *p = px + (i >> 2) * stride + (i & 3) * 4;
-            int best = 0, bd = 1 << 30;
-            for (int k = 0; k < 4; k++) {
-                int dr = p[0] - pal[k][0], dg = p[1] - pal[k][1], db = p[2] - pal[k][2], d = dr * dr + dg * dg + db * db;
-                if (d < bd) bd = d, best = k;
-            }
-            idx |= (uint32_t)best << (2 * i);
-        }
-    }
-    out[0] = (uint8_t)c0, out[1] = (uint8_t)(c0 >> 8), out[2] = (uint8_t)c1, out[3] = (uint8_t)(c1 >> 8);
-    for (int k = 0; k < 4; k++) out[4 + k] = (uint8_t)(idx >> (8 * k));
-}
-/* cache thread: wallpaper.png -> 512x256 DXT1 gxt, block order as Sony's
- * psp2gxt writes it (checked byte for byte on PC: 64x64-block Morton tiles,
- * y in the even bits). Made again only when the PNG's size or date changes. */
-static void wallpaper_convert(void) {
-    SceIoStat ss;
-    char gxt[64], key_path[64];
-    sceClibSnprintf(gxt, sizeof gxt, CACHE_DIR "%s", WP_GXT);
-    sceClibSnprintf(key_path, sizeof key_path, CACHE_DIR "wallpaper.key");
-    const char *src = NULL;
-    for (int i = 0; i < 2 && !src; i++)
-        if (sceIoGetstat(k_wp_src[i], &ss) >= 0) src = k_wp_src[i];
-    if (!src) { /* test10: none found said nothing at all */
-        xs_log("wallpaper: none (looked for %s and %s), the wave", k_wp_src[0], k_wp_src[1]);
-        return;
-    }
-    char key[48];
-    int kn = sceClibSnprintf(key, sizeof key, "%u %u %u %u %u", (unsigned)ss.st_size, ss.st_mtime.year, ss.st_mtime.month * 100u + ss.st_mtime.day,
-                             ss.st_mtime.hour * 10000u + ss.st_mtime.minute * 100u + ss.st_mtime.second, ss.st_mtime.microsecond);
-    int on = 0;
-    uint8_t *old = read_whole(key_path, &on, 64);
-    SceIoStat gs;
-    int same = old && on == kn && !sceClibMemcmp(old, key, kn) && sceIoGetstat(gxt, &gs) >= 0;
-    if (old) sce_paf_free(old);
-    if (same) {
-        s_wp_ready = 1;
-        xs_log("wallpaper: wallpaper.gxt is current (made before)");
-        return;
-    }
-    uint64_t t0 = now_us();
-    int size = 0;
-    uint8_t *data = read_whole(src, &size, 8 * 1024 * 1024);
-    if (!data || size < 33) {
-        if (data) sce_paf_free(data);
-        xs_log("wallpaper: %s not read", src);
-        return;
-    }
-    /* the decode holds the file, its packed data, every row unpacked and the
-     * pixels at once: refuse what would leave paf's heap under 384 KB */
-    int w = (int)((uint32_t)data[16] << 24 | data[17] << 16 | data[18] << 8 | data[19]);
-    int h = (int)((uint32_t)data[20] << 24 | data[21] << 16 | data[22] << 8 | data[23]);
-    int f = w >= 1024 && h >= 512 ? 2 : 1;
-    static const int k_ch[7] = {1, 0, 3, 1, 2, 0, 4};
-    int bits = (data[25] < 7 ? k_ch[data[25]] : 4) * data[24];
-    int need_kb = (int)(((int64_t)size * 2 + (int64_t)h * (1 + (w * bits + 7) / 8) + (int64_t)(w / f) * (h / f) * 4) >> 10);
-    memory::HeapAllocator *heap = memory::GetGlobalHeapAllocator();
-    int free_kb = heap ? (int)(heap->GetFreeSize() >> 10) : 0;
-    if (w <= 0 || h <= 0 || w > 4096 || h > 4096 || free_kb - need_kb < 384) {
-        sce_paf_free(data);
-        xs_log("wallpaper: %d x %d needs about %d KB to convert, paf heap has %d KB: save it as 480 x 272 or 512 x 256", w, h, need_kb, free_kb);
-        return;
-    }
-    int dw = 0, dh = 0;
-    uint8_t *px = png_decode_rgba(data, size, &dw, &dh, f);
-    sce_paf_free(data);
-    if (!px) {
-        xs_log("wallpaper: %s cannot be decoded (PNG only, not JPG)", src);
-        return;
-    }
-    uint8_t *rs = px;
-    if (dw != 512 || dh != 256) {
-        rs = (uint8_t *)sce_paf_malloc(512 * 256 * 4);
-        if (rs) rgba_resize(px, dw, dh, rs, 512, 256);
-        sce_paf_free(px);
-        if (!rs) return;
-    }
-    uint8_t *b = (uint8_t *)sce_paf_malloc(64 + 65536);
-    if (b) {
-        uint32_t hd[16] = {0x00545847u /* "GXT\0" */, 0x10000003u, 1, 64, 65536, 0, 0, 0,
-                           64, 65536, 0xFFFFFFFFu, 0, 0 /* swizzled */, 0x85000000u /* UBC1 (DXT1) */, 512u | 256u << 16, 1};
-        sceClibMemcpy(b, hd, 64);
-        for (int by = 0; by < 64; by++)
-            for (int bx = 0; bx < 128; bx++) {
-                int x = bx & 63, y = by, m = 0;
-                for (int k = 0; k < 6; k++) m |= (y >> k & 1) << (2 * k) | (x >> k & 1) << (2 * k + 1);
-                dxt1_block(rs + (by * 4 * 512 + bx * 4) * 4, 512 * 4, b + 64 + ((bx >> 6) * 4096 + m) * 8);
-            }
-        write_file(gxt, (const char *)b, 64 + 65536);
-        sce_paf_free(b);
-        write_file(key_path, key, kn);
-        s_wp_ready = 1;
-    }
-    sce_paf_free(rs);
-    xs_log("wallpaper: %s, %d x %d PNG -> 512 x 256 DXT1 gxt (64 KB), %u ms, heap had %d KB", src, w, h, (unsigned)((now_us() - t0) / 1000), free_kb);
-}
-
 /* Loads a converted image from the cache. Main thread; never converts
  * (that is the cache thread's job), so it never stalls the UI. */
 static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
@@ -6600,8 +6449,6 @@ static int cache_thread(SceSize, void *) {
     if (cache_done_load()) {
         s_cache_skipped = 1;
         s_cache_gen++;
-        while (!s_xmb_front) sceKernelDelayThread(250 * 1000);
-        wallpaper_convert();
         s_cache_done = 1;
         return sceKernelExitDeleteThread(0);
     }
@@ -6649,10 +6496,6 @@ static int cache_thread(SceSize, void *) {
             made++;
             sceKernelDelayThread(2000); /* stay out of the UI's way */
         }
-    if (!s_wp_ready) {
-        while (!s_xmb_front) sceKernelDelayThread(250 * 1000);
-        wallpaper_convert();
-    }
     cache_done_save();
     s_cache_done = 1;
     xs_log("cache thread: %d files checked (new icons: %d, circle-cropped)", made, s_icons_kept);

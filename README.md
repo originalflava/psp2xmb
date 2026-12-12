@@ -27,7 +27,6 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
 - **Custom categories**: make your own, rename them, reorder them, and delete one with Triangle.
 - **Folders**: group apps inside a category. Opening a folder slides it aside, PS3-style.
 - **Arrange mode**: pick up a category and carry it to a new spot.
-- **Wallpaper (test)**: put a PNG named `wallpaper.png` in `ux0:data/psp2xmb/` or next to the rco in `ur0:data/psp2xmb/` (480 x 272 or 512 x 256 works best). It is turned into a 64 KB DXT1 texture once and shown behind the XMB instead of the wave. Delete the file to get the wave back.
 - **Your own names**: put `TITLEID=Name` lines in `ux0:data/psp2xmb/names.txt` (for example `PSPEMU007=Policenauts`) to rename any game or app.
 - A clock, date and battery readout, top right.
 
