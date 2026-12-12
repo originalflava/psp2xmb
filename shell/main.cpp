@@ -5268,6 +5268,12 @@ static void log_pool_owners(int used_kb) {
     for (int i = 0; i < NCAT_FIXED && s_cat_lo; i++)
         if (s_cat_lo[i].get() && ns < 48) seen[ns++] = s_cat_lo[i].get(); /* rco */
     if (s_folder_tex && s_folder_tex->get() && ns < 48) seen[ns++] = s_folder_tex->get(); /* rco */
+    if (!s_cat_lo) /* before cat_hd_update ran: the category icons are still the rco's (test3(2): a row's placeholder counted as 16 KB "outside the cache") */
+        for (int i = 0; i < NCAT_FIXED; i++) {
+            intrusive_ptr<graph::Surface> c;
+            if (s_cat[i]) s_cat[i]->GetTexture(c);
+            if (c.get() && ns < 48) seen[ns++] = c.get();
+        }
     int rco = ns;
     auto add = [&](graph::Surface *t, int who) {
         if (!t) return;
@@ -5979,7 +5985,7 @@ static int card_convert(int app) {
     }
     int ok = kind && png_write_rgba(cache, card, CARD_PX_W, CARD_PX_H) == 0;
     sce_paf_free(card);
-    if (!ok) s_cards_failed++;
+    if (!ok && !s_cards_failed++) xs_log("cards: failed for %s (last tried %s), its icon stays a placeholder", s_apps[app].id, path);
     else if (kind == 1 && !s_cards_gate++) xs_log("cards: first from %s, %u ms", path, (unsigned)((now_us() - t0) / 1000));
     else if (kind == 2 && !s_cards_icon0++) xs_log("cards: first icon0 card from %s (no gate image)", path);
     return ok;
