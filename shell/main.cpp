@@ -6027,7 +6027,18 @@ static int card_from_icon(const char *path, uint8_t *card, int circle, int backi
     sce_paf_free(t);
     return 1;
 }
-static int s_cards_icon;
+static int s_cards_icon, s_bubbles_logged;
+/* an Adrenaline bubble (PSP / PS1 game): PSPEMU title ID, or ABM's boot file */
+static int is_bubble(int app) {
+    if (s_apps[app].system) return 0;
+    if (!sceClibStrncmp(s_apps[app].id, "PSPEMU", 6)) return 1;
+    char bb[64];
+    SceIoStat st;
+    sceClibSnprintf(bb, sizeof bb, "ux0:app/%s/data/boot.bin", s_apps[app].id);
+    if (sceIoGetstat(bb, &st) >= 0) return 1;
+    sceClibSnprintf(bb, sizeof bb, "ux0:app/%s/data/boot.inf", s_apps[app].id);
+    return sceIoGetstat(bb, &st) >= 0;
+}
 /* XMB Style: every app gets an 80x45 card, its gate image or its icon on a
  * dark card; 0 only when neither decodes (then main's icon) */
 static int card_convert(int app) {
@@ -6042,32 +6053,28 @@ static int card_convert(int app) {
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80.png", s_apps[app].id);
     sceIoRemove(cache); /* before own-shape icons */
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80c.png", s_apps[app].id);
+    sceIoRemove(cache); /* before bubbles used their own icon */
+    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80d.png", s_apps[app].id);
     SceIoStat st;
     if (sceIoGetstat(cache, &st) >= 0) return 1;
     uint8_t *card = (uint8_t *)sce_paf_malloc(CARD_PX_W * CARD_PX_H * 4);
     if (!card) return 0;
     sceClibMemset(card, 0, CARD_PX_W * CARD_PX_H * 4);
     uint64_t t0 = now_us();
-    int kind = 0, shaped = 0;
+    int kind = 0;
     char ip[96];
     icon_src_path(app, ip, sizeof ip);
-    char bb[64];
-    sceClibSnprintf(bb, sizeof bb, "ux0:app/%s/data/boot.bin", s_apps[app].id);
-    int bubble = !s_apps[app].system && (!sceClibStrncmp(s_apps[app].id, "PSPEMU", 6) || sceIoGetstat(bb, &st) >= 0);
-    if (!bubble && !s_apps[app].system) sceClibSnprintf(bb, sizeof bb, "ux0:app/%s/data/boot.inf", s_apps[app].id), bubble = sceIoGetstat(bb, &st) >= 0;
-    if (bubble) { /* an Adrenaline bubble (PSP / PS1) */
-        int w = 0, h = 0;
-        uint8_t *px = decode_near(ip, CARD_ICON, CARD_ICON, &w, &h);
-        if (px) shaped = icon_shaped(px, w, h), sce_paf_free(px);
-        xs_log("cards: %s is a PSP/PS1 bubble, its icon %s", s_apps[app].id, shaped ? "has its own shape (PS1 case): the icon alone, no gate, no card" : "is square: its gate image");
-    }
-    if (shaped && card_from_icon(ip, card, 0, 0)) kind = 3, sceClibSnprintf(path, sizeof path, "%s", ip);
+    int bubble = is_bubble(app);
+    /* user: PSP and PS1 bubbles' own icons already are the picture (PSP: a
+     * rectangle, PS1: the case): fitted whole into the card, uncut, no gate, no backing */
+    if (bubble && card_from_gate(ip, card)) kind = 3, sceClibSnprintf(path, sizeof path, "%s", ip);
     else if (gate_path(app, path, sizeof path) && card_from_gate(path, card)) kind = 1;
     else {
         sceClibMemset(card, 0, CARD_PX_W * CARD_PX_H * 4);
         sceClibSnprintf(path, sizeof path, "%s", ip);
         if (card_from_icon(path, card, !sys_ps3_name(app), 1)) kind = 2;
     }
+    if (bubble && s_bubbles_logged++ < 12) xs_log("cards: %s is a PSP/PS1 bubble: %s", s_apps[app].id, kind == 3 ? "its own icon, uncut, fitted" : "its icon didn't decode, fallback");
     int ok = kind && png_write_rgba(cache, card, CARD_PX_W, CARD_PX_H) == 0;
     sce_paf_free(card);
     if (!ok && !s_cards_failed++) xs_log("cards: %s not made (last tried %s), main's icon instead", s_apps[app].id, path);
@@ -6079,9 +6086,9 @@ static int card_convert(int app) {
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
 static void icon_cache_name(int app, char *out, int size) {
-    if (s_icon_card && !s_apps[app].card_failed) sceClibSnprintf(out, size, "%s_xmb80.png", s_apps[app].id); /* XMB Style card */
+    if (s_icon_card && !s_apps[app].card_failed) sceClibSnprintf(out, size, "%s_xmb80d.png", s_apps[app].id); /* PS3 Style card (same name card_convert writes) */
     else if (sys_ps3_name(app)) sceClibSnprintf(out, size, "%s_ps3n.png", s_apps[app].id); /* PS3 icon: no circle */
-    else sceClibSnprintf(out, size, "%s_round64c.png" /* the bubble circle, or the icon's own shape (c: made again once for that) */, s_apps[app].id);
+    else sceClibSnprintf(out, size, "%s_round64d.png" /* the bubble circle, or the icon's own shape (d: made again once, PSP/PS1 bubbles uncut) */, s_apps[app].id);
 }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
@@ -6101,11 +6108,13 @@ static int cache_thread(SceSize, void *) {
                 icon_src_path(i, path, sizeof path);
                 {
                     char old[64];
-                    sceClibSnprintf(old, sizeof old, CACHE_DIR "%s_round64b.png", s_apps[i].id);
-                    sceIoRemove(old); /* the last builds' circles (own-shape icons were cut) */
+                    for (char v = 'b'; v <= 'c'; v++) { /* the last builds' icons (bubbles were cut) */
+                        sceClibSnprintf(old, sizeof old, CACHE_DIR "%s_round64%c.png", s_apps[i].id, v);
+                        sceIoRemove(old);
+                    }
                 }
                 icon_cache_name(i, name, sizeof name);
-                s_convert_round = !sys_ps3_name(i);
+                s_convert_round = !sys_ps3_name(i) && !is_bubble(i); /* user: PSP / PS1 icons are already their own shape */
                 if (!convert_to_cache(path, name, 2)) s_apps[i].icon_failed = 1; /* 128 -> 64, round */
                 s_convert_round = 0;
                 if (!card_convert(i)) s_apps[i].card_failed = 1; /* XMB Style: no card at all (rare): main's icon */
