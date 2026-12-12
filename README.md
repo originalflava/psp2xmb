@@ -21,7 +21,8 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
 
 **The XMB**
 - PS3 layout and motion: the category bar, an item list that scrolls up and down, the focus glow, and the label animations.
-- PS3 category icons.
+- PS3 icons for the categories, folders and Sony's own apps (Store, Settings, Browser, Friends and more), stored as GPU-ready DXT5 textures.
+- Two icon styles (XMB Settings > Display > Icon style): **PS3 Style** shows each game's LiveArea image as a card; **Vita Style** shows the round bubble icons.
 - Eight categories: **Settings, Photo, Music, Video, Game, Network, Utilities, Emulators**. Your apps are sorted into them automatically.
 - **Custom categories**: make your own, rename them, reorder them, and delete one with Triangle.
 - **Folders**: group apps inside a category. Opening a folder slides it aside, PS3-style.
@@ -58,8 +59,9 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a full PS3-s
 3. Copy the `psp2xmb` folder (it holds `psp2xmb.rco` and `icons/`) to `ur0:data/`. You should end up with:
    ```
    ur0:data/psp2xmb/psp2xmb.rco
-   ur0:data/psp2xmb/icons/*.png
+   ur0:data/psp2xmb/icons/*.gxt
    ```
+   When updating, replace the whole `icons` folder: the icons are `.gxt` files now, and older `.png` icons there are no longer used.
 4. Add the plugin under `*main` in `ur0:tai/config.txt`:
    ```
    *main
@@ -108,6 +110,8 @@ bash scripts/build.sh
 ```
 
 The output goes to `build/shell/`: `psp2xmb.suprx`, `psp2xmb.rco`, and `icons/`. CI builds the same thing on every push.
+
+The icon textures are already in the repo. To remake them (`tools/ps3_icons.py`), you also need `psp2gxt.exe` from Sony's SDK, which isn't included.
 
 ## Credits
 

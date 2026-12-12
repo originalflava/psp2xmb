@@ -1,4 +1,4 @@
-# xmbshell: PS3-style XMB inside SceShell (PS Vita 3.65 Enso, taiHEN `*main` plugin)
+# psp2xmb: PS3-style XMB inside SceShell (PS Vita 3.65 Enso, taiHEN `*main` plugin)
 
 ## Read order (cold boot: about 5k tokens, stop when you have enough)
 1. `CAPSULE.md`: last commit, exact next step, files to touch.
@@ -9,17 +9,17 @@
 ## Commands (Git Bash, repo root)
 - Build (8 s, same as CI): `bash scripts/build.sh` (or `bash scripts/build.sh probe`)
 - Map: `python scripts/map_repo.py` after every code change; commit CODE_MAP.md with it.
-- Ship: commit straight to `main` and push; CI uploads the `xmbshell` artifact the user tests.
+- Ship: commit to the test branch (`test/vita-wallpaper`) and push; run CI there (`gh workflow run build.yml --ref test/vita-wallpaper`). Nothing goes to `main` without the user's OK.
 - Local gate: `.git/hooks/pre-push` (local only, not in git) builds shell + probe; a failed build cancels the push.
-- Deploy (user does it): `xmbshell.suprx` -> `ur0:tai/`, `xmbshell.rco` -> `ur0:data/xmbshell/`.
-- Log: user attaches `ur0:data/xmbshell/xmbshell.log` (mirror: `ux0:data/xmbshell.log`).
+- Deploy (user does it): `psp2xmb.suprx` -> `ur0:tai/`, `psp2xmb.rco` and `icons/` -> `ur0:data/psp2xmb/`.
+- Log: user attaches `ur0:data/psp2xmb/psp2xmb.log` (and `psp2xmb.old.log`).
   Summarise logs with a script; never paste them back.
-- Crash: boot guard `ux0:data/xmbshell.boot`; holding L at boot skips plugins.
+- Crash: boot guard `ux0:data/psp2xmb.boot`; holding L at boot skips plugins.
 
 ## Folders
 - `shell/`: the plugin (main.cpp UI + logic, boot.c hooks, png.cpp decode/encode, rco/ resources)
 - `probe/`: xmbprobe read-only UI mapper (user + kernel helper)
-- `tools/`: setup_paf.sh (toolchain), make_icons.py
+- `tools/`: setup_paf.sh (toolchain), ps3_icons.py (icons -> gxt; needs Sony's psp2gxt.exe, not in git)
 - `scripts/`: build.sh, map_repo.py
 - `state/`: verified facts, locked decisions, timeline (HOT above `---`)
 - `bugs/INDEX.md`: open and fixed defects. `queues/feedback.md`: append-only inbox.
