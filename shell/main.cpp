@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -5797,6 +5797,22 @@ static void round_mask(uint8_t *px, int w, int h) {
             q[3] = (uint8_t)(q[3] * a);
         }
 }
+/* user (Dr Slump, a PS1 bubble): an icon with see-through corners already has
+ * its own shape (PS1 case, Taiko): never cut into the circle, either style.
+ * 3 of the 4 corners (3x3 px each) mostly see-through. */
+static int icon_shaped(const uint8_t *px, int w, int h) {
+    if (w < 8 || h < 8) return 0;
+    int clear = 0;
+    for (int c = 0; c < 4; c++) {
+        int x0 = c & 1 ? w - 3 : 0, y0 = c & 2 ? h - 3 : 0;
+        unsigned a = 0;
+        for (int y = y0; y < y0 + 3; y++)
+            for (int x = x0; x < x0 + 3; x++) a += px[(y * w + x) * 4 + 3];
+        clear += a / 9 < 64;
+    }
+    return clear >= 3;
+}
+static int s_shaped_logged;
 static int s_convert_round; /* set by the caller for icons */
 
 static int convert_to_cache(const char *path, const char *cache_name, int shrink) {
@@ -5848,7 +5864,10 @@ static int convert_to_cache(const char *path, const char *cache_name, int shrink
         return 0;
     }
     if (s_convert_round) {
-        round_mask(px, w, h); /* the bubble circle, as before the rounded-square change (106452b^) */
+        if (icon_shaped(px, w, h)) {
+            if (s_shaped_logged++ < 10) xs_log("icons: %s keeps its own shape (see-through corners), no circle", path);
+        } else
+            round_mask(px, w, h); /* the bubble circle, as before the rounded-square change (106452b^) */
         s_icons_kept++;
     }
     int r = png_write_rgba(cache, px, w, h);
@@ -5965,7 +5984,7 @@ static int card_from_gate(const char *path, uint8_t *card) {
 /* no gate image: the app's own icon, 41 px (not enlarged), centred on a dark
  * card. Vita icon0s get the bubble circle; PS3 icon files keep their shape.
  * A non-square icon is fitted inside the 41 px square, never squashed. */
-static int card_from_icon(const char *path, uint8_t *card, int circle) {
+static int card_from_icon(const char *path, uint8_t *card, int circle, int backing) {
 #define CARD_ICON 41 /* the icon at 1:1, 2 px inside the card's height */
     int w = 0, h = 0;
     uint8_t *px = decode_near(path, CARD_ICON, CARD_ICON, &w, &h);
@@ -5987,8 +6006,8 @@ static int card_from_icon(const char *path, uint8_t *card, int circle) {
     for (int y = 0; y < rh; y++) sceClibMemcpy(t + ((fy + y) * CARD_ICON + fx) * 4, f + y * rw * 4, rw * 4);
     sce_paf_free(f);
     if (rw != rh && s_cards_odd++ < 10) xs_log("cards: %s is %dx%d (not square), fitted %dx%d inside the %d px icon", path, w, h, rw, rh, CARD_ICON);
-    if (circle) round_mask(t, CARD_ICON, CARD_ICON); /* the bubble circle, as the icon is drawn on the Vita */
-    for (int y = 0; y < CARD_PX_H; y++) /* the dark card: black 40%, a faint light edge */
+    if (circle && !icon_shaped(t, CARD_ICON, CARD_ICON)) round_mask(t, CARD_ICON, CARD_ICON); /* the bubble circle, as the icon is drawn on the Vita (own-shape icons: as drawn) */
+    for (int y = 0; y < CARD_PX_H && backing; y++) /* the dark card: black 40%, a faint light edge */
         for (int x = 0; x < CARD_PX_W; x++) {
             uint8_t *q = card + (y * CARD_PX_W + x) * 4;
             int edge = x == 0 || y == 0 || x == CARD_PX_W - 1 || y == CARD_PX_H - 1;
@@ -6015,24 +6034,39 @@ static int card_convert(int app) {
     char cache[96], path[96];
     static const char *const old[2] = {"%s_card80.png", "%s_gate80.png"}; /* earlier test builds' cards */
     for (int i = 0; i < 2; i++) {
-        char o[32];
+        char o[40];
         sceClibSnprintf(o, sizeof o, old[i], s_apps[app].id);
         sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s", o);
         sceIoRemove(cache);
     }
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80.png", s_apps[app].id);
+    sceIoRemove(cache); /* before own-shape icons */
+    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80c.png", s_apps[app].id);
     SceIoStat st;
     if (sceIoGetstat(cache, &st) >= 0) return 1;
     uint8_t *card = (uint8_t *)sce_paf_malloc(CARD_PX_W * CARD_PX_H * 4);
     if (!card) return 0;
     sceClibMemset(card, 0, CARD_PX_W * CARD_PX_H * 4);
     uint64_t t0 = now_us();
-    int kind = 0;
-    if (gate_path(app, path, sizeof path) && card_from_gate(path, card)) kind = 1;
+    int kind = 0, shaped = 0;
+    char ip[96];
+    icon_src_path(app, ip, sizeof ip);
+    char bb[64];
+    sceClibSnprintf(bb, sizeof bb, "ux0:app/%s/data/boot.bin", s_apps[app].id);
+    int bubble = !s_apps[app].system && (!sceClibStrncmp(s_apps[app].id, "PSPEMU", 6) || sceIoGetstat(bb, &st) >= 0);
+    if (!bubble && !s_apps[app].system) sceClibSnprintf(bb, sizeof bb, "ux0:app/%s/data/boot.inf", s_apps[app].id), bubble = sceIoGetstat(bb, &st) >= 0;
+    if (bubble) { /* an Adrenaline bubble (PSP / PS1) */
+        int w = 0, h = 0;
+        uint8_t *px = decode_near(ip, CARD_ICON, CARD_ICON, &w, &h);
+        if (px) shaped = icon_shaped(px, w, h), sce_paf_free(px);
+        xs_log("cards: %s is a PSP/PS1 bubble, its icon %s", s_apps[app].id, shaped ? "has its own shape (PS1 case): the icon alone, no gate, no card" : "is square: its gate image");
+    }
+    if (shaped && card_from_icon(ip, card, 0, 0)) kind = 3, sceClibSnprintf(path, sizeof path, "%s", ip);
+    else if (gate_path(app, path, sizeof path) && card_from_gate(path, card)) kind = 1;
     else {
         sceClibMemset(card, 0, CARD_PX_W * CARD_PX_H * 4);
-        icon_src_path(app, path, sizeof path);
-        if (card_from_icon(path, card, !sys_ps3_name(app))) kind = 2;
+        sceClibSnprintf(path, sizeof path, "%s", ip);
+        if (card_from_icon(path, card, !sys_ps3_name(app), 1)) kind = 2;
     }
     int ok = kind && png_write_rgba(cache, card, CARD_PX_W, CARD_PX_H) == 0;
     sce_paf_free(card);
@@ -6047,7 +6081,7 @@ static int card_convert(int app) {
 static void icon_cache_name(int app, char *out, int size) {
     if (s_icon_card && !s_apps[app].card_failed) sceClibSnprintf(out, size, "%s_xmb80.png", s_apps[app].id); /* XMB Style card */
     else if (sys_ps3_name(app)) sceClibSnprintf(out, size, "%s_ps3n.png", s_apps[app].id); /* PS3 icon: no circle */
-    else sceClibSnprintf(out, size, "%s_round64b.png" /* the bubble circle; rebuilt from <id>_r64.raw when that is there */, s_apps[app].id);
+    else sceClibSnprintf(out, size, "%s_round64c.png" /* the bubble circle, or the icon's own shape (c: made again once for that) */, s_apps[app].id);
 }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
@@ -6065,6 +6099,11 @@ static int cache_thread(SceSize, void *) {
             if (s_apps[i].system == 3) continue; /* ROMs: no icon */
             if (pass == 0) {
                 icon_src_path(i, path, sizeof path);
+                {
+                    char old[64];
+                    sceClibSnprintf(old, sizeof old, CACHE_DIR "%s_round64b.png", s_apps[i].id);
+                    sceIoRemove(old); /* the last builds' circles (own-shape icons were cut) */
+                }
                 icon_cache_name(i, name, sizeof name);
                 s_convert_round = !sys_ps3_name(i);
                 if (!convert_to_cache(path, name, 2)) s_apps[i].icon_failed = 1; /* 128 -> 64, round */
