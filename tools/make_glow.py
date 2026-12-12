@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes shell/rco/texture/focus_glow.png: 64x64 soft white glow (straight
+"""Writes assets/rco_src/focus_glow.png (tools/ps3_icons.py turns it into the rco gxt): 64x64 soft white glow (straight
 alpha) drawn behind the selected item's icon. Standard library only."""
 import os, struct, zlib
 
@@ -13,6 +13,6 @@ raw = b"".join(b"\0" + b"".join(bytes((255, 255, 255, alpha(x, y))) for x in ran
 def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
 png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", N, N, 8, 6, 0, 0, 0)) + \
       chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
-out = os.path.join(os.path.dirname(__file__), "..", "shell", "rco", "texture", "focus_glow.png")
+out = os.path.join(os.path.dirname(__file__), "..", "assets", "rco_src", "focus_glow.png")
 open(out, "wb").write(png)
 print(out, len(png), "bytes")

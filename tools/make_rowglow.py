@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes shell/rco/texture/row_glow.png: the PS3 soft white glow behind the
+"""Writes assets/rco_src/row_glow.png (tools/ps3_icons.py turns it into the rco gxt): the PS3 soft white glow behind the
 selected row of the Triangle / settings lists (64x16, stretched to 360x44).
 A rounded bar with a gaussian falloff, white, straight alpha. Stdlib only."""
 import math, os, struct, zlib
@@ -17,6 +17,6 @@ for y in range(H):
 def chunk(t, d): return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xFFFFFFFF)
 png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", W, H, 8, 6, 0, 0, 0)) + \
       chunk(b"IDAT", zlib.compress(b"".join(rows), 9)) + chunk(b"IEND", b"")
-out = os.path.join(os.path.dirname(__file__), "..", "shell", "rco", "texture", "row_glow.png")
+out = os.path.join(os.path.dirname(__file__), "..", "assets", "rco_src", "row_glow.png")
 open(out, "wb").write(png)
 print(out, len(png), "bytes")
