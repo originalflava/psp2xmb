@@ -2035,6 +2035,19 @@ static void launch_app(int app, int direct) {
         cfg_inplace_open();
         return;
     }
+    { /* test3(2): direct starts failed (the LiveArea opened) while VitaShell was suspended: what runs at each start, read once */
+        SceInt32 ids[8];
+        int n = sceAppMgrGetRunningAppIdListForShell(ids, 8), m = 0;
+        char names[64];
+        names[0] = 0;
+        for (int k = 0; k < n && k < 8; k++) {
+            char tid[16] = {0};
+            if (sceAppMgrGetNameById(ids[k], tid) < 0) continue;
+            m += sceClibSnprintf(names + m, sizeof names - m, "%s%.9s", m ? " " : "", tid);
+            if (m >= (int)sizeof names - 12) break;
+        }
+        xs_log("launch: %s (%s), running now: %s", s_apps[app].id, direct ? "direct" : "LiveArea", m ? names : "nothing");
+    }
     if (s_apps[app].system == 3) { /* a ROM: RetroArch with core + content */
         int k = s_rom_of[app];
         const char *pick = s_emu[s_rom_core[k]];
