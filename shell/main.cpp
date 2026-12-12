@@ -1826,6 +1826,10 @@ static void layout_items(void) {
             if (bound[k] != -1) {
                 if (t) t->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
                 if (ic) ic->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+                /* test3(2) pool lines: a hidden row kept a 96 px category icon (36 KB, the
+                 * 43 KB-free dip) or evicted cards (28 KB): it holds the rco folder instead */
+                if (ic && s_folder_tex && s_folder_tex->get()) ic->SetTexture(*s_folder_tex);
+                icon_ok[k] = 0;
                 bound[k] = -1;
             }
             continue;
@@ -1867,7 +1871,9 @@ static void layout_items(void) {
                 if (ic && surf) {
                     intrusive_ptr<graph::Surface> p(surf, true);
                     ic->SetTexture(p);
-                } else if (ic && s_cat[s_selected]) { /* not loaded yet: the category icon, never the last app's */
+                } else if (ic && s_cat_lo && s_selected < NCAT_FIXED && s_cat_lo[s_selected].get()) {
+                    ic->SetTexture(s_cat_lo[s_selected]); /* not loaded yet: the rco's 64 px category icon (never the 96 px copy, never the last app's) */
+                } else if (ic && s_cat[s_selected]) {
                     intrusive_ptr<graph::Surface> c;
                     s_cat[s_selected]->GetTexture(c);
                     if (c.get()) ic->SetTexture(c);
