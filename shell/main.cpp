@@ -1652,6 +1652,8 @@ static unsigned s_rebinds; /* rows given a new entry (title + icon) */
 static int icon_bad(int app) { return s_icon_card && !s_apps[app].card_failed && !sys_ps3_name(app) ? 0 : s_apps[app].icon_failed; } /* no card at all: the main icon's flag */
 static int s_icon_fresh; /* app_icon read this icon from the card just now */
 static unsigned s_icon_loads; /* icons decoded on this thread, ever */
+static uint64_t s_icons_first_t; /* the first screen of icons is up (wallpaper waits for it) */
+static int s_cache_skipped;
 static graph::Surface *app_icon(int app) {
     s_icon_fresh = 0;
     if (!s_icon_surf) {
@@ -1866,6 +1868,21 @@ static void layout_items(void) {
             s_row_ar[k] = icon_aspect(a);
             drawn = -1.0f; /* re-lay this row with the icon's own shape */
         } else if (icon_bad(a)) icon_ok[k] = 1; /* keeps the placeholder */
+    }
+    /* user (slow icons after a reboot): how long the first screen of icons
+     * takes, from the first frame with rows bound to the last row's icon */
+    if (!s_icons_first_t) {
+        static uint64_t t0;
+        static unsigned loads0;
+        int rows = 0, waiting = 0;
+        for (int k = 0; k < ITEM_SLOTS; k++)
+            if (bound[k] >= 0 && bound[k] < MAX_APPS) rows++, waiting += !icon_ok[k];
+        if (rows && !t0) t0 = tnow, loads0 = s_icon_loads;
+        if (t0 && !waiting) {
+            s_icons_first_t = tnow;
+            xs_log("icons: first screen done in %u ms (%d rows, %u loads, %u prefetched; cache pass %s)", (unsigned)((tnow - t0) / 1000), rows,
+                   s_icon_loads - loads0, s_pf_hits, s_cache_skipped ? "skipped" : s_cache_done ? "done" : "still running");
+        }
     }
     /* #11, PS3 category switch (video 0:52.3): the old list fades out
      * (SW_OUT_US), then the new one fades in sliding from the side it came
@@ -2757,7 +2774,10 @@ static void update_background(void) {
     int want = -1;
     float target = want >= 0 && want == s_bg_app ? 0.85f : 0.0f;
     static int wp; /* 0 not loaded, 1 shown, 2 paf refused it */
-    if (s_wp_ready && !wp) {
+    /* test10: its 14 ms load came while the first icons were loading: after them */
+    static uint64_t wp_seen; /* or 3 s after it was ready (a category with no rows never finishes a screen) */
+    if (s_wp_ready && !wp_seen) wp_seen = now_us();
+    if (s_wp_ready && !wp && (s_icons_first_t || now_us() - wp_seen > 3000000)) {
         if (!s_bg_surf) {
             s_bg_surf = (intrusive_ptr<graph::Surface> *)sce_paf_malloc(sizeof *s_bg_surf);
             if (s_bg_surf) sce_paf_memset(s_bg_surf, 0, sizeof *s_bg_surf);
@@ -6538,7 +6558,6 @@ static void cache_wipe_if_old(void) {
  * layout, then "<TITLEID> <icon failed><card failed>" for each app that failed.
  * Same key at boot: the flags come back from it and the pass is skipped. */
 #define CACHE_DONE CACHE_DIR "done.txt"
-static int s_cache_skipped;
 static void cache_done_key(char *k, int n) { sceClibSnprintf(k, n, "%08X %s\n", (unsigned)s_apps_key, CACHE_VERSION); }
 static int cache_done_load(void) {
     if (!s_apps_key) return 0;
