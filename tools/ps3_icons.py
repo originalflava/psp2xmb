@@ -8,6 +8,7 @@ turns DXT5 .dds into swizzled .gxt: a quarter of a PNG's image memory
   assets/ps3_icons/icon_NN.png           the 70 source icons (reference)
   shell/rco/texture/cat_*.gxt            64 px category icons (RCO, resident)
   shell/rco/texture/folder*.gxt          128 px folder icons (RCO, resident)
+  shell/rco/texture/*_glow.gxt           the focus and row glows (from assets/rco_src)
   shell/icons/cat_*.gxt                  128 px, the selected category (16 KB)
   shell/icons/cat_*.png                  96 px fallback if paf refuses a .gxt file
   shell/icons/cat_xmbsettings.gxt        64 px, the XMB Settings row (4 KB)
@@ -28,6 +29,7 @@ CATS = {  # user: Settings category = wrench, the Settings app = toolbox
     "network": 7, "utilities": 29, "emulators": 28,
 }
 FOLDERS = {"folder": 63, "folder_game": 64, "folder_emu": 67}  # user: Games / Emulators folders
+GLOWS = ("focus_glow", "row_glow")  # 64x64 16 KB -> 4 KB, 64x16 4 KB -> 1 KB
 XMBSET = 24  # the XMB Settings row
 SYS = {  # Sony apps (shell/main.cpp k_sys_ps3), user's picks
     "store": 1, "settings": 2, "photos": 3, "music": 4, "videos": 5, "browser": 7,
@@ -50,7 +52,7 @@ def scaled(im, px):
 def gxt(im, px, out):
     with tempfile.TemporaryDirectory() as t:
         dds = os.path.join(t, "i.dds")
-        scaled(im, px).save(dds, pixel_format="DXT5")
+        (im if px is None else scaled(im, px)).save(dds, pixel_format="DXT5")
         subprocess.run([GXT, "-i", dds, "-o", out], check=True, stdout=subprocess.DEVNULL)
     with open(out, "rb") as f:
         h = f.read(64)
@@ -76,6 +78,8 @@ def main():
         gxt(im, 64, os.path.join(tex, "cat_%s.gxt" % name))
         gxt(im, 128, os.path.join(hd, "cat_%s.gxt" % name))
         scaled(im, 96).save(os.path.join(hd, "cat_%s.png" % name))
+    for name in GLOWS:  # white glows, kept as their own size (assets/rco_src/*.png)
+        gxt(Image.open(os.path.join(ROOT, "assets", "rco_src", name + ".png")).convert("RGBA"), None, os.path.join(tex, name + ".gxt"))
     for name, n in FOLDERS.items():
         gxt(icon(n), 128, os.path.join(tex, "%s.gxt" % name))
     gxt(icon(XMBSET), 64, os.path.join(hd, "cat_xmbsettings.gxt"))

@@ -5288,7 +5288,7 @@ static uint64_t s_lt_sum, s_lt_t0;
  * focus glow (16), swatches, knob, slider, row glow, panel: 236 KB from the
  * rco files, 512 - 275 at boot. Everything else psp2xmb holds a reference to
  * is counted here once each; what is left over is not ours (paf's). */
-#define RCO_TEX_KB 124 /* gxt: 8 categories 64 px DXT5 4 KB each, 3 folders 128 px 16 KB each, + the PNGs (44) */
+#define RCO_TEX_KB 109 /* gxt: 8 categories 64 px DXT5 4 KB each, 3 folders 128 px 16 KB each, focus glow 4 + row glow 1, + the PNGs (24) */
 static int s_cat_hd_gxt; /* the selected category's icon came from a DXT5 .gxt (1 byte a pixel) */
 static int surf_kb(graph::Surface *t) { return t ? (t->GetWidth() * t->GetHeight() * 4 + 512) >> 10 : 0; }
 static void log_pool_owners(int used_kb) {
@@ -6457,7 +6457,7 @@ static void open_page(void) {
     xs_log("icon cache: %d slots (%d KB)", ICON_CACHE, ICON_CACHE * 16);
     swatch_draw(); /* hidden now: found after opt_draw, they sat at the centre until the Colour panel */
     xs_log("colour swatches %s", s_swatch[0] && s_swatch_sel ? "found" : "missing (old rco?)");
-    xs_log("focus glow %s", s_glow ? "found" : "missing (old rco?)");
+    xs_log("focus glow %s (DXT5 gxt, 4 KB)", s_glow ? "found" : "missing (old rco?)");
     s_dim_plane = s_page->FindChild("xmb_dim");
     s_crumb = (ui::Text *)s_page->FindChild("xmb_crumb");
     s_crumb_icon = s_page->FindChild("xmb_crumb_icon");
