@@ -1407,6 +1407,8 @@ static const char *system_uri(const wchar_t *t) {
 #define ITEM_TEXT_ACTIVE (34.0f / 30.0f)            /* ITEM_TEXT_ACTIVE_SIZE / ITEM_TEXT_SIZE */
 
 static intrusive_ptr<graph::Surface> load_cached(const char *cache_name);
+static int s_gxt_bad, s_gxt_ok; /* paf refused a zero-decode gxt icon (PNGs from then on) / loaded one fine */
+static void gxt_write_rgba(const char *png_path, const uint8_t *px, int w, int h);
 static void icon_cache_name(int app, char *out, int size);
 static void bg_cache_name(int app, char *out, int size);
 static volatile int s_cache_gen;  /* bumped by the cache thread after each finished file */
@@ -1618,6 +1620,18 @@ static graph::Surface *app_icon(int app) {
         if (pf == 1) s_icon_surf[victim] = load_png_mem(pbuf, psize), sce_paf_free(pbuf);
         else s_icon_surf[victim] = load_cached(cache), s_pf_direct++;
         lt = now_us() - lt;
+        {
+            int cn = sceClibStrnlen(cache, sizeof cache);
+            int gx = !sys_ps3_name(app) && cn > 4 && !sceClibMemcmp(cache + cn - 4, ".gxt", 4);
+            if (gx && s_icon_surf[victim].get() && !s_gxt_ok++)
+                xs_log("icons: zero-decode gxt icons on (%s, %u us to load, %d x %d)", cache, (unsigned)lt, s_icon_surf[victim]->GetWidth(), s_icon_surf[victim]->GetHeight());
+            if (gx && !s_icon_surf[victim].get() && !s_gxt_ok && !s_gxt_bad) { /* paf refuses them: PNGs from now on */
+                s_gxt_bad = 1;
+                xs_log("icons: paf refused %s, PNG icons from now on", cache);
+                icon_cache_name(app, cache, sizeof cache);
+                s_icon_surf[victim] = load_cached(cache);
+            }
+        }
         static int slow;
         if (lt > 25000 && slow++ < 10) xs_log("icon %s: %u ms to load", cache, (unsigned)(lt / 1000));
         s_icon_fresh = s_icon_surf[victim].get() != NULL;
@@ -5855,6 +5869,7 @@ static int convert_to_cache(const char *path, const char *cache_name, int shrink
                 if (sceIoRead(rf, hdr, 8) == 8 && hdr[0] == 'X' && hdr[1] == 'R') w = hdr[4] | hdr[5] << 8, h = hdr[6] | hdr[7] << 8;
                 uint8_t *px = w > 0 && h > 0 && w <= 128 && h <= 128 ? (uint8_t *)sce_paf_malloc(w * h * 4) : NULL;
                 if (px && sceIoRead(rf, px, w * h * 4) == w * h * 4) ok = png_write_rgba(cache, px, w, h) == 0;
+                if (ok) gxt_write_rgba(cache, px, w, h);
                 sceIoClose(rf);
                 if (px) sce_paf_free(px);
                 if (ok) {
@@ -5897,10 +5912,36 @@ static int convert_to_cache(const char *path, const char *cache_name, int shrink
         s_icons_kept++;
     }
     int r = png_write_rgba(cache, px, w, h);
+    if (r == 0) gxt_write_rgba(cache, px, w, h);
     sce_paf_free(px);
     return r == 0;
 }
 
+/* The PNG's pixels as an uncompressed gxt beside it (<name>.gxt): format
+ * U8U8U8U8_ARGB (bytes B G R A), linear, one mip. Width padded to 8 texels
+ * (transparent, image centred) for the GPU's linear stride. Cache thread only. */
+static void gxt_write_rgba(const char *png_path, const uint8_t *px, int w, int h) {
+    char p[96];
+    int n = sceClibSnprintf(p, sizeof p, "%s", png_path);
+    if (n < 5 || sceClibMemcmp(p + n - 4, ".png", 4)) return;
+    sceClibMemcpy(p + n - 4, ".gxt", 4);
+    int pw = (w + 7) & ~7, ox = (pw - w) / 2, data = pw * h * 4;
+    uint8_t *b = (uint8_t *)sce_paf_malloc(64 + data);
+    if (!b) return;
+    sceClibMemset(b, 0, 64 + data);
+    uint32_t hd[16] = {0x00545847u /* "GXT\0" */, 0x10000003u, 1, 64, (uint32_t)data, 0, 0, 0,
+                       64, (uint32_t)data, 0xFFFFFFFFu, 0, 0x60000000u /* linear */, 0x0C001000u /* U8U8U8U8_ARGB */,
+                       (uint32_t)pw | (uint32_t)h << 16, 1 /* mips */};
+    sceClibMemcpy(b, hd, 64);
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++) {
+            const uint8_t *s = px + (y * w + x) * 4;
+            uint8_t *d = b + 64 + (y * pw + x + ox) * 4;
+            d[0] = s[2], d[1] = s[1], d[2] = s[0], d[3] = s[3];
+        }
+    write_file(p, (const char *)b, 64 + data);
+    sce_paf_free(b);
+}
 /* Loads a converted image from the cache. Main thread; never converts
  * (that is the cache thread's job), so it never stalls the UI. */
 static intrusive_ptr<graph::Surface> load_cached(const char *cache_name) {
@@ -6178,6 +6219,13 @@ static int card_convert(int app, int ps1) {
         uint8_t *b = read_whole(ic, &n, 64 * 1024);
         if (!b) return 0;
         write_file(cache, (const char *)b, n), sce_paf_free(b);
+        { /* and its zero-decode gxt */
+            char cg[96];
+            int cl = sceClibSnprintf(cg, sizeof cg, "%s", cache), il = sceClibStrnlen(ic, sizeof ic);
+            sceClibMemcpy(cg + cl - 4, ".gxt", 4), sceClibMemcpy(ic + il - 4, ".gxt", 4);
+            uint8_t *g = read_whole(ic, &n, 64 * 1024);
+            if (g) write_file(cg, (const char *)g, n), sce_paf_free(g);
+        }
         if (s_bubbles_logged++ < 12) xs_log("cards: %s PS1: its case icon, as in Vita Style (no card)", s_apps[app].id);
         return sceIoGetstat(cache, &st) >= 0;
     }
@@ -6200,6 +6248,7 @@ static int card_convert(int app, int ps1) {
     if (bubble && s_bubbles_logged++ < 12)
         xs_log("cards: %s bubble: %s", s_apps[app].id, kind == 1 ? "PSP, its gate" : kind == 3 ? "its own icon" : "fallback");
     int ok = kind && png_write_rgba(cache, card, CARD_PX_W, CARD_PX_H) == 0;
+    if (ok) gxt_write_rgba(cache, card, CARD_PX_W, CARD_PX_H);
     sce_paf_free(card);
     if (!ok && !s_cards_failed++) xs_log("cards: %s not made (last tried %s), main's icon instead", s_apps[app].id, path);
     else if (ok && kind == 1 && !s_cards_gate++) xs_log("cards: first from %s, %u ms", path, (unsigned)((now_us() - t0) / 1000));
@@ -6209,7 +6258,15 @@ static int card_convert(int app, int ps1) {
 
 /* ---------- cache thread: converts every app's icon and background once ---------- */
 
+static void icon_cache_name_png(int app, char *out, int size);
+/* user (test): game icons and cards as uncompressed gxt next to their PNG, so the
+ * list copies the pixels instead of unpacking a PNG (test8: 5-6 ms worst frames) */
 static void icon_cache_name(int app, char *out, int size) {
+    icon_cache_name_png(app, out, size);
+    int n = sceClibStrnlen(out, size);
+    if (!s_gxt_bad && !sys_ps3_name(app) && n > 4 && !sceClibMemcmp(out + n - 4, ".png", 4)) sceClibMemcpy(out + n - 4, ".gxt", 4);
+}
+static void icon_cache_name_png(int app, char *out, int size) {
     if (sys_ps3_name(app)) sceClibSnprintf(out, size, "%s_ps3.gxt", s_apps[app].id); /* user: Sony's apps = their PS3 icon, as Sony does: a 64 px DXT5 gxt (4 KB), both styles, no circle, no card */
     else if (s_icon_card && !s_apps[app].card_failed) sceClibSnprintf(out, size, "%s_xmb80i.png", s_apps[app].id); /* PS3 Style card (same name card_convert writes) */
     else sceClibSnprintf(out, size, "%s_round64e.png" /* the bubble circle; PS1 bubbles: their case icon uncut (e: made again once for that) */, s_apps[app].id);
@@ -6220,7 +6277,7 @@ static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, s
 
 /* the cache's layout version: a build that changes cached files bumps it, and
  * the old files are all deleted once (not ~10 removes per app every boot) */
-#define CACHE_VERSION "1"
+#define CACHE_VERSION "2" /* 2: icons and cards also as gxt */
 static void cache_wipe_if_old(void) {
     int n = 0;
     char *v = (char *)read_whole(CACHE_DIR "version.txt", &n, 16);
