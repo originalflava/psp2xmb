@@ -6126,8 +6126,12 @@ static int ps1_extract(int app) {
     sceClibSnprintf(icon, sizeof icon, CACHE_DIR "%s_ps1i.png", s_apps[app].id);
     SceIoStat st;
     if (sceIoGetstat(icon, &st) >= 0) return 1;
+    char no[64]; /* checked before, not PS1: an empty marker, so its boot file is read once, not every boot */
+    sceClibSnprintf(no, sizeof no, CACHE_DIR "%s_notps1", s_apps[app].id);
+    if (sceIoGetstat(no, &st) >= 0) return 0;
     if (!bubble_pbp(app, pbp, sizeof pbp)) {
-        if (s_ps1_logged++ < 12) xs_log("ps1: %s: no .pbp named in its data/boot.bin or boot.inf (PSP ISO, or not found)", s_apps[app].id);
+        if (s_ps1_logged++ < 12) xs_log("ps1: %s: no .pbp named in its data/boot.bin or boot.inf (PSP ISO, or not found), remembered", s_apps[app].id);
+        write_file(no, "", 0);
         return 0;
     }
     SceUID fd = sceIoOpen(pbp, SCE_O_RDONLY, 0);
@@ -6151,6 +6155,7 @@ static int ps1_extract(int app) {
         if (ps1) pbp_copy(fd, o[1], o[2], icon);
     }
     sceIoClose(fd);
+    if (!ps1) write_file(no, "", 0);
     if (s_ps1_logged++ < 12)
         xs_log("ps1: %s -> %s: %s", s_apps[app].id, pbp, ps1 ? (sceIoGetstat(icon, &st) >= 0 ? "PS1, ICON0 copied" : "PS1, no ICON0 in it") : "not PS1 (PSP)");
     return ps1 && sceIoGetstat(icon, &st) >= 0;
