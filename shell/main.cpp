@@ -6062,12 +6062,12 @@ static int is_bubble(int app) {
     sceClibSnprintf(bb, sizeof bb, "ux0:app/%s/data/boot.inf", s_apps[app].id);
     return sceIoGetstat(bb, &st) >= 0;
 }
-/* ---------- PS1 bubbles: the game's own ICON0 (the case) and PIC0 ----------
+/* ---------- PS1 bubbles: the game's own ICON0 (the case) ----------
  * user: a PS1 bubble's icon0.png is the bubble manager's remake; the real
  * pictures are inside the game's EBOOT.PBP. The bubble's data/boot.bin (or
  * boot.inf) names that file: its first "<dev>:/...pbp" text. CATEGORY "ME" in
- * its PARAM.SFO = PS1. ICON0 and PIC0 are PNGs in the PBP, copied as they are
- * to CACHE_DIR <id>_ps1i.png / <id>_ps1p.png. Cache thread only. */
+ * its PARAM.SFO = PS1. ICON0 is a PNG in the PBP, copied as it is to
+ * CACHE_DIR <id>_ps1i.png; both styles show it uncut. Cache thread only. */
 static int bubble_pbp(int app, char *out, int size) {
     static const char *const f[2] = {"ux0:app/%s/data/boot.bin", "ux0:app/%s/data/boot.inf"};
     char p[64];
@@ -6119,12 +6119,11 @@ static void pbp_copy(SceUID fd, uint32_t off, uint32_t end, const char *to) {
     sce_paf_free(b);
 }
 static int s_ps1_logged;
-/* 1: a PS1 bubble; its ICON0 (and PIC0 when the game has one) in the cache */
+/* 1: a PS1 bubble; its ICON0 in the cache */
 static int ps1_extract(int app) {
     if (!is_bubble(app)) return 0;
-    char icon[64], pic[64], pbp[200];
+    char icon[64], pbp[200];
     sceClibSnprintf(icon, sizeof icon, CACHE_DIR "%s_ps1i.png", s_apps[app].id);
-    sceClibSnprintf(pic, sizeof pic, CACHE_DIR "%s_ps1p.png", s_apps[app].id);
     SceIoStat st;
     if (sceIoGetstat(icon, &st) >= 0) return 1;
     if (!bubble_pbp(app, pbp, sizeof pbp)) {
@@ -6149,40 +6148,12 @@ static int ps1_extract(int app) {
                     ps1 = sfo[dofs] == 'M' && sfo[dofs + 1] == 'E';
             }
         }
-        if (ps1) {
-            pbp_copy(fd, o[1], o[2], icon);
-            pbp_copy(fd, o[3], o[4], pic);
-        }
+        if (ps1) pbp_copy(fd, o[1], o[2], icon);
     }
     sceIoClose(fd);
     if (s_ps1_logged++ < 12)
         xs_log("ps1: %s -> %s: %s", s_apps[app].id, pbp, ps1 ? (sceIoGetstat(icon, &st) >= 0 ? "PS1, ICON0 copied" : "PS1, no ICON0 in it") : "not PS1 (PSP)");
     return ps1 && sceIoGetstat(icon, &st) >= 0;
-}
-/* user: some PS1 PIC0s are a good rectangle for PS3 Style, others grey or
- * another shape: good = about 16:9, solid, coloured, not flat */
-static int pic_good(const char *path, const char *id) {
-    int w = 0, h = 0;
-    uint8_t *px = decode_near(path, 160, 90, &w, &h);
-    if (!px) return 0;
-    unsigned n = (unsigned)(w * h), solid = 0, colour = 0;
-    uint64_t sum = 0, sq = 0;
-    for (unsigned i = 0; i < n; i++) {
-        const uint8_t *q = px + i * 4;
-        solid += q[3] >= 200;
-        int mx = q[0] > q[1] ? q[0] : q[1], mn = q[0] < q[1] ? q[0] : q[1];
-        mx = mx > q[2] ? mx : q[2], mn = mn < q[2] ? mn : q[2];
-        colour += mx - mn >= 24;
-        unsigned l = (q[0] * 3 + q[1] * 6 + q[2]) / 10;
-        sum += l, sq += l * l;
-    }
-    sce_paf_free(px);
-    unsigned mean = (unsigned)(sum / n), var = (unsigned)(sq / n - (uint64_t)mean * mean);
-    int ar100 = w * 100 / h;
-    int good = ar100 >= 150 && ar100 <= 200 && solid * 10 >= n * 9 && colour * 10 >= n && var >= 400;
-    xs_log("ps1: %s PIC0 %dx%d, solid %u%%, coloured %u%%, contrast %u: %s", id, w, h, solid * 100 / n, colour * 100 / n, var,
-           good ? "a good rectangle, PS3 Style uses it" : "not good, the case icon instead");
-    return good;
 }
 
 /* XMB Style: every app gets an 80x45 card, its gate image or its icon on a
@@ -6231,13 +6202,7 @@ static int card_convert(int app, int ps1) {
     char ip[96];
     icon_src_path(app, ip, sizeof ip);
     int bubble = is_bubble(app);
-    if (ps1) { /* user: a good PIC0 rectangle, else the PS1 case (the game's own ICON0), uncut, no backing */
-        char pic[64];
-        sceClibSnprintf(pic, sizeof pic, CACHE_DIR "%s_ps1p.png", s_apps[app].id);
-        SceIoStat ps;
-        if (sceIoGetstat(pic, &ps) >= 0 && pic_good(pic, s_apps[app].id) && card_from_gate(pic, card)) kind = 4, sceClibSnprintf(path, sizeof path, "%s", pic);
-        else if (sceClibMemset(card, 0, CARD_PX_W * CARD_PX_H * 4), card_from_gate(ip, card)) kind = 5, sceClibSnprintf(path, sizeof path, "%s", ip);
-    } else if (bubble && gate_path(app, path, sizeof path) && card_from_gate(path, card)) kind = 1; /* PSP: its rectangle */
+    if (bubble && gate_path(app, path, sizeof path) && card_from_gate(path, card)) kind = 1; /* PSP: its rectangle */
     else if (bubble && card_from_gate(ip, card)) kind = 3, sceClibSnprintf(path, sizeof path, "%s", ip);
     else if (!s_apps[app].system && gate_path(app, path, sizeof path) && card_from_gate(path, card)) kind = 1;
     else { /* no gate, and Sony's apps (user: their gates are the icon enlarged): the Browser look, the icon at 41 px on the card */
@@ -6246,7 +6211,7 @@ static int card_convert(int app, int ps1) {
         if (card_from_icon(path, card, !sys_ps3_name(app), 1)) kind = 2;
     }
     if (bubble && s_bubbles_logged++ < 12)
-        xs_log("cards: %s bubble: %s", s_apps[app].id, kind == 4 ? "PS1, its PIC0" : kind == 5 ? "PS1, its case icon" : kind == 1 ? "PSP, its gate" : kind == 3 ? "its own icon" : "fallback");
+        xs_log("cards: %s bubble: %s", s_apps[app].id, kind == 1 ? "PSP, its gate" : kind == 3 ? "its own icon" : "fallback");
     int ok = kind && png_write_rgba(cache, card, CARD_PX_W, CARD_PX_H) == 0;
     sce_paf_free(card);
     if (!ok && !s_cards_failed++) xs_log("cards: %s not made (last tried %s), main's icon instead", s_apps[app].id, path);
