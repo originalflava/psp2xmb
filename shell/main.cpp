@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:", "icons:", "cache:"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:", "icons:", "cache:", "apps:"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -1242,16 +1242,64 @@ static void scan_roms(void) {
     }
 }
 static void icons_boot_check(void);
+/* user (faster boot): the scanned apps saved in apps.bin, keyed on every
+ * ux0:app folder's name and modified time; while nothing was installed,
+ * updated or removed, boot reads that one file instead of 54 param.sfo files */
+#define APPS_CACHE "ux0:data/psp2xmb/apps.bin"
+#define APPS_CACHE_MAGIC 0x31505841u /* "AXP1" */
+static uint32_t apps_key(void) {
+    uint32_t h = 2166136261u;
+    SceUID d = sceIoDopen("ux0:app");
+    if (d < 0) return 0;
+    SceIoDirent e;
+    for (;;) {
+        sce_paf_memset(&e, 0, sizeof e);
+        if (sceIoDread(d, &e) <= 0) break;
+        const uint8_t *k[2] = {(const uint8_t *)e.d_name, (const uint8_t *)&e.d_stat.st_mtime};
+        int kn[2] = {(int)sceClibStrnlen(e.d_name, 256), (int)sizeof e.d_stat.st_mtime};
+        uint32_t x = 2166136261u; /* each entry hashed alone, then summed: the folder order doesn't matter */
+        for (int j = 0; j < 2; j++)
+            for (int i = 0; i < kn[j]; i++) x = (x ^ k[j][i]) * 16777619u;
+        h += x;
+    }
+    sceIoDclose(d);
+    return h ? h : 1;
+}
+static int apps_cache_load(uint32_t key) {
+    SceUID fd = sceIoOpen(APPS_CACHE, SCE_O_RDONLY, 0);
+    if (fd < 0) return 0;
+    uint32_t hd[4] = {0, 0, 0, 0}; /* magic, App size, key, count */
+    int ok = sceIoRead(fd, hd, sizeof hd) == (int)sizeof hd && hd[0] == APPS_CACHE_MAGIC && hd[1] == sizeof(App) && hd[2] == key &&
+             hd[3] > 0 && hd[3] <= MAX_APPS;
+    if (ok) ok = sceIoRead(fd, s_apps, (int)(hd[3] * sizeof(App))) == (int)(hd[3] * sizeof(App));
+    sceIoClose(fd);
+    s_app_count = ok ? (int)hd[3] : 0;
+    return ok;
+}
+static void apps_cache_save(uint32_t key) {
+    SceUID fd = sceIoOpen(APPS_CACHE, SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd < 0) return;
+    uint32_t hd[4] = {APPS_CACHE_MAGIC, sizeof(App), key, (uint32_t)s_app_count};
+    sceIoWrite(fd, hd, sizeof hd);
+    sceIoWrite(fd, s_apps, (int)(s_app_count * sizeof(App)));
+    sceIoClose(fd);
+}
 static void scan_apps(void) {
     if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
     if (!s_apps) return;
     s_app_count = 0;
+    uint64_t t0 = now_us();
     s_ux0_dirs = count_dirs("ux0:app");
-    {
+    uint32_t key = apps_key();
+    if (key && apps_cache_load(key))
+        xs_log("apps: %d from apps.bin (nothing in ux0:app changed), %d ms", s_app_count, (int)((now_us() - t0) / 1000));
+    else {
         Scratch sfo(8192); /* param.sfo reads, freed after the scan */
         if (!sfo.p) return;
         scan_dir("ux0:app", 0, sfo);
         scan_dir("vs0:app", 1, sfo);
+        if (key && s_app_count < MAX_APPS) apps_cache_save(key);
+        xs_log("apps: %d scanned from param.sfo, %d ms, saved to apps.bin", s_app_count, (int)((now_us() - t0) / 1000));
     }
     if (s_roms_on) scan_roms();
     if (s_app_count >= MAX_APPS) xs_log("apps: list full at %d, some apps not shown", MAX_APPS);
