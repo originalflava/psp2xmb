@@ -208,6 +208,29 @@ fail:
     return NULL;
 }
 
+/* Each output pixel averages its source box (at least 1 pixel), colour
+ * weighted by alpha so transparent pixels leave no dark fringe. */
+void rgba_resize(const uint8_t *src, int sw, int sh, uint8_t *dst, int dw, int dh) {
+    for (int y = 0; y < dh; y++) {
+        int y0 = y * sh / dh, y1 = (y + 1) * sh / dh;
+        if (y1 <= y0) y1 = y0 + 1;
+        for (int x = 0; x < dw; x++) {
+            int x0 = x * sw / dw, x1 = (x + 1) * sw / dw;
+            if (x1 <= x0) x1 = x0 + 1;
+            uint32_t r = 0, g = 0, b = 0, a = 0, n = 0;
+            for (int yy = y0; yy < y1 && yy < sh; yy++)
+                for (int xx = x0; xx < x1 && xx < sw; xx++) {
+                    const uint8_t *p = src + (yy * sw + xx) * 4;
+                    r += p[0] * p[3], g += p[1] * p[3], b += p[2] * p[3], a += p[3], n++;
+                }
+            uint8_t *o = dst + (y * dw + x) * 4;
+            if (a) o[0] = (uint8_t)((r + a / 2) / a), o[1] = (uint8_t)((g + a / 2) / a), o[2] = (uint8_t)((b + a / 2) / a);
+            else o[0] = o[1] = o[2] = 0;
+            o[3] = n ? (uint8_t)((a + n / 2) / n) : 0;
+        }
+    }
+}
+
 /* ---------- writer ---------- */
 
 static uint32_t s_crc_table[256];
