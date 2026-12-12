@@ -2667,7 +2667,7 @@ static int s_rest_frames;     /* frames the selection has not moved */
 static int s_bg_wait_gen = -1, s_bg_wait_app = -1;
 /* user: own wallpaper. ux0:data/psp2xmb/wallpaper.png, made once by the cache
  * thread into a 512x256 DXT1 gxt (64 KB in our pool, stretched to the screen) */
-#define WP_SRC "ux0:data/psp2xmb/wallpaper.png"
+static const char *const k_wp_src[2] = {"ux0:data/psp2xmb/wallpaper.png", "ur0:data/psp2xmb/wallpaper.png"};
 #define WP_GXT "wallpaper.gxt"
 static volatile int s_wp_ready; /* 1: CACHE_DIR wallpaper.gxt is there to show */
 static int s_wp_kb;             /* its pool KB while shown (pool log) */
@@ -6113,7 +6113,13 @@ static void wallpaper_convert(void) {
     char gxt[64], key_path[64];
     sceClibSnprintf(gxt, sizeof gxt, CACHE_DIR "%s", WP_GXT);
     sceClibSnprintf(key_path, sizeof key_path, CACHE_DIR "wallpaper.key");
-    if (sceIoGetstat(WP_SRC, &ss) < 0) return; /* none: the wave */
+    const char *src = NULL;
+    for (int i = 0; i < 2 && !src; i++)
+        if (sceIoGetstat(k_wp_src[i], &ss) >= 0) src = k_wp_src[i];
+    if (!src) { /* test10: none found said nothing at all */
+        xs_log("wallpaper: none (looked for %s and %s), the wave", k_wp_src[0], k_wp_src[1]);
+        return;
+    }
     char key[48];
     int kn = sceClibSnprintf(key, sizeof key, "%u %u %u %u %u", (unsigned)ss.st_size, ss.st_mtime.year, ss.st_mtime.month * 100u + ss.st_mtime.day,
                              ss.st_mtime.hour * 10000u + ss.st_mtime.minute * 100u + ss.st_mtime.second, ss.st_mtime.microsecond);
@@ -6129,10 +6135,10 @@ static void wallpaper_convert(void) {
     }
     uint64_t t0 = now_us();
     int size = 0;
-    uint8_t *data = read_whole(WP_SRC, &size, 8 * 1024 * 1024);
+    uint8_t *data = read_whole(src, &size, 8 * 1024 * 1024);
     if (!data || size < 33) {
         if (data) sce_paf_free(data);
-        xs_log("wallpaper: %s not read", WP_SRC);
+        xs_log("wallpaper: %s not read", src);
         return;
     }
     /* the decode holds the file, its packed data, every row unpacked and the
@@ -6154,7 +6160,7 @@ static void wallpaper_convert(void) {
     uint8_t *px = png_decode_rgba(data, size, &dw, &dh, f);
     sce_paf_free(data);
     if (!px) {
-        xs_log("wallpaper: %s cannot be decoded (PNG only)", WP_SRC);
+        xs_log("wallpaper: %s cannot be decoded (PNG only, not JPG)", src);
         return;
     }
     uint8_t *rs = px;
@@ -6181,7 +6187,7 @@ static void wallpaper_convert(void) {
         s_wp_ready = 1;
     }
     sce_paf_free(rs);
-    xs_log("wallpaper: %d x %d PNG -> 512 x 256 DXT1 gxt (64 KB), %u ms, heap had %d KB", w, h, (unsigned)((now_us() - t0) / 1000), free_kb);
+    xs_log("wallpaper: %s, %d x %d PNG -> 512 x 256 DXT1 gxt (64 KB), %u ms, heap had %d KB", src, w, h, (unsigned)((now_us() - t0) / 1000), free_kb);
 }
 
 /* Loads a converted image from the cache. Main thread; never converts
