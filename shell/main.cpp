@@ -6285,6 +6285,9 @@ static int card_convert(int app, int ps1) {
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80i.png", s_apps[app].id);
     SceIoStat st;
     if (sceIoGetstat(cache, &st) >= 0) return 1;
+    char no[64]; /* test9: OPBA00001 retried on every pass (failed 1 -> 5): an empty marker, tried once */
+    sceClibSnprintf(no, sizeof no, CACHE_DIR "%s_nocard", s_apps[app].id);
+    if (sceIoGetstat(no, &st) >= 0) return 0;
     if (ps1) { /* user: PS1 games in PS3 Style exactly as in Vita Style: the game's case icon, uncut, no card */
         char ic[64];
         sceClibSnprintf(ic, sizeof ic, CACHE_DIR "%s_round64e.png", s_apps[app].id);
@@ -6323,7 +6326,8 @@ static int card_convert(int app, int ps1) {
     int ok = kind && png_write_rgba(cache, card, CARD_PX_W, CARD_PX_H) == 0;
     if (ok) gxt_write_rgba(cache, card, CARD_PX_W, CARD_PX_H);
     sce_paf_free(card);
-    if (!ok && !s_cards_failed++) xs_log("cards: %s not made (last tried %s), main's icon instead", s_apps[app].id, path);
+    if (!kind) write_file(no, "", 0);
+    if (!ok && !s_cards_failed++) xs_log("cards: %s not made (last tried %s), main's icon instead, remembered", s_apps[app].id, path);
     else if (ok && kind == 1 && !s_cards_gate++) xs_log("cards: first from %s, %u ms", path, (unsigned)((now_us() - t0) / 1000));
     else if (ok && kind == 2 && !s_cards_icon++) xs_log("cards: first icon card from %s (no gate image)", path);
     return ok;
