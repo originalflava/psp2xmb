@@ -1284,6 +1284,23 @@ static void apps_cache_save(uint32_t key) {
     sceIoWrite(fd, s_apps, (int)(s_app_count * sizeof(App)));
     sceIoClose(fd);
 }
+/* user: a game deleted from the XMB is dropped from apps.bin by its title ID
+ * (no 300-400 ms param.sfo rescan); s_apps_key is the key apps.bin was saved under */
+static uint32_t s_apps_key;
+static char s_drop_id[12];
+static int apps_cache_drop(uint32_t key) {
+    if (!s_drop_id[0] || !key || !s_apps_key || !apps_cache_load(s_apps_key)) return 0;
+    int n = 0;
+    for (int i = 0; i < s_app_count; i++)
+        if (s_apps[i].system || sceClibStrncmp(s_apps[i].id, s_drop_id, 9)) {
+            if (n != i) s_apps[n] = s_apps[i];
+            n++;
+        }
+    if (n != s_app_count - 1) return s_app_count = 0, 0; /* not exactly one gone: scan */
+    s_app_count = n;
+    apps_cache_save(key);
+    return 1;
+}
 static void scan_apps(void) {
     if (!s_apps) s_apps = (App *)sce_paf_malloc(sizeof(App) * MAX_APPS);
     if (!s_apps) return;
@@ -1291,7 +1308,11 @@ static void scan_apps(void) {
     uint64_t t0 = now_us();
     s_ux0_dirs = count_dirs("ux0:app");
     uint32_t key = apps_key();
-    if (key && apps_cache_load(key))
+    int dropped = apps_cache_drop(key);
+    s_drop_id[0] = 0;
+    if (dropped)
+        xs_log("apps: deleted game dropped from apps.bin (no rescan), %d left, %d ms", s_app_count, (int)((now_us() - t0) / 1000));
+    else if (key && apps_cache_load(key))
         xs_log("apps: %d from apps.bin (nothing in ux0:app changed), %d ms", s_app_count, (int)((now_us() - t0) / 1000));
     else {
         Scratch sfo(8192); /* param.sfo reads, freed after the scan */
@@ -1299,8 +1320,10 @@ static void scan_apps(void) {
         scan_dir("ux0:app", 0, sfo);
         scan_dir("vs0:app", 1, sfo);
         if (key && s_app_count < MAX_APPS) apps_cache_save(key);
+        else key = 0;
         xs_log("apps: %d scanned from param.sfo, %d ms, saved to apps.bin", s_app_count, (int)((now_us() - t0) / 1000));
     }
+    s_apps_key = key;
     if (s_roms_on) scan_roms();
     if (s_app_count >= MAX_APPS) xs_log("apps: list full at %d, some apps not shown", MAX_APPS);
     if (s_app_count < MAX_APPS) {
@@ -3094,7 +3117,8 @@ static void rescan_if_installed(void) {
     if (!s_app_count || !s_cache_done) return;
     int n = count_dirs("ux0:app");
     if (n < 0 || n == s_ux0_dirs) return;
-    xs_log("apps: ux0:app changed (%d -> %d folders), scanning again", s_ux0_dirs, n);
+    if (s_ux0_dirs == -2) xs_log("apps: lists again (%d folders in ux0:app)", n);
+    else xs_log("apps: ux0:app changed (%d -> %d folders), scanning again", s_ux0_dirs, n);
     if (s_opt_open) opt_close();
     save_state(); /* folder contents by title ID: indexes move */
     int sel = s_selected, it = s_item;
@@ -5756,6 +5780,7 @@ static void frame(void *arg) {
     if (s_uninst_state == 2) { /* an app was deleted: the lists again */
         s_uninst_state = 0;
         xs_log("delete %s: 0x%08X", s_uninst_id, s_uninst_res);
+        if (s_uninst_res >= 0) sceClibMemcpy(s_drop_id, s_uninst_id, sizeof s_drop_id);
         s_ux0_dirs = -2; /* forces the rescan */
         rescan_if_installed();
     }
