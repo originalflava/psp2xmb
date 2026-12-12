@@ -73,7 +73,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:", "icons:"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:", "icons:", "cache:"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -6160,27 +6160,6 @@ static int ps1_extract(int app) {
  * dark card; 0 only when neither decodes (then main's icon) */
 static int card_convert(int app, int ps1) {
     char cache[96], path[96];
-    static const char *const old[2] = {"%s_card80.png", "%s_gate80.png"}; /* earlier test builds' cards */
-    for (int i = 0; i < 2; i++) {
-        char o[40];
-        sceClibSnprintf(o, sizeof o, old[i], s_apps[app].id);
-        sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s", o);
-        sceIoRemove(cache);
-    }
-    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80.png", s_apps[app].id);
-    sceIoRemove(cache); /* before own-shape icons */
-    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80c.png", s_apps[app].id);
-    sceIoRemove(cache); /* before bubbles used their own icon */
-    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80d.png", s_apps[app].id);
-    sceIoRemove(cache); /* before PS1 pictures and Sony apps without gates */
-    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80e.png", s_apps[app].id);
-    sceIoRemove(cache); /* before the user's new PS3 icon set */
-    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80f.png", s_apps[app].id);
-    sceIoRemove(cache); /* the new set upside down */
-    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80g.png", s_apps[app].id);
-    sceIoRemove(cache); /* PS1 cards were Bubble Manager's icon on a card */
-    sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80h.png", s_apps[app].id);
-    sceIoRemove(cache); /* booted in PS3 Style: the round icon was saved under the card's name */
     sceClibSnprintf(cache, sizeof cache, CACHE_DIR "%s_xmb80i.png", s_apps[app].id);
     SceIoStat st;
     if (sceIoGetstat(cache, &st) >= 0) return 1;
@@ -6231,9 +6210,34 @@ static void icon_cache_name(int app, char *out, int size) {
 static void round_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_round64e.png", s_apps[app].id); }
 static void bg_cache_name(int app, char *out, int size) { sceClibSnprintf(out, size, "%s_pic480.png", s_apps[app].id); }
 
+/* the cache's layout version: a build that changes cached files bumps it, and
+ * the old files are all deleted once (not ~10 removes per app every boot) */
+#define CACHE_VERSION "1"
+static void cache_wipe_if_old(void) {
+    int n = 0;
+    char *v = (char *)read_whole(CACHE_DIR "version.txt", &n, 16);
+    int same = v && n == (int)sizeof CACHE_VERSION - 1 && !sceClibMemcmp(v, CACHE_VERSION, n);
+    if (v) sce_paf_free(v);
+    if (same) return;
+    int gone = 0;
+    SceUID d = sceIoDopen(CACHE_DIR);
+    if (d >= 0) {
+        SceIoDirent e;
+        char p[96];
+        while (sceIoDread(d, &e) > 0) {
+            if (SCE_S_ISDIR(e.d_stat.st_mode)) continue;
+            sceClibSnprintf(p, sizeof p, CACHE_DIR "%s", e.d_name);
+            gone += sceIoRemove(p) >= 0;
+        }
+        sceIoDclose(d);
+    }
+    write_file(CACHE_DIR "version.txt", CACHE_VERSION, sizeof CACHE_VERSION - 1);
+    xs_log("cache: layout %s, %d old files deleted once", CACHE_VERSION, gone);
+}
 static int cache_thread(SceSize, void *) {
     sceIoMkdir("ux0:data/psp2xmb", 0777);
     sceIoMkdir(CACHE_DIR, 0777);
+    cache_wipe_if_old();
     char path[64], name[32];
     int made = 0;
     /* icons first (small, needed for the list), then backgrounds */
@@ -6245,19 +6249,6 @@ static int cache_thread(SceSize, void *) {
             if (s_apps[i].system == 3) continue; /* ROMs: no icon */
             if (pass == 0) {
                 icon_src_path(i, path, sizeof path);
-                {
-                    char old[64];
-                    for (char v = 'b'; v <= 'd'; v++) { /* the last builds' icons */
-                        sceClibSnprintf(old, sizeof old, CACHE_DIR "%s_round64%c.png", s_apps[i].id, v);
-                        sceIoRemove(old);
-                    }
-                    sceClibSnprintf(old, sizeof old, CACHE_DIR "%s_ps3n.png", s_apps[i].id);
-                    sceIoRemove(old); /* the old PS3 icon set */
-                    sceClibSnprintf(old, sizeof old, CACHE_DIR "%s_ps3o.png", s_apps[i].id);
-                    sceIoRemove(old); /* the new set, upside down */
-                    sceClibSnprintf(old, sizeof old, CACHE_DIR "%s_ps3p.png", s_apps[i].id);
-                    sceIoRemove(old); /* the PNG copy, before the gxt */
-                }
                 icon_cache_name(i, name, sizeof name);
                 if (sys_ps3_name(i)) { /* the gxt as it is: GPU-ready, nothing to decode or make */
                     char to[64];
