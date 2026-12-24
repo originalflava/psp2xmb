@@ -149,6 +149,16 @@
         <text style="xmb_style_battery" id="xmb_battery">
           <layout_hint size="60, 28" />
         </text>
+        <!-- Wi-Fi: 1 to 3 bars, left of the date; code places them and shows one -->
+        <plane style="xmb_style_icon" texture="tex_wifi_1" id="xmb_wifi_1">
+          <layout_hint size="20, 16" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_wifi_2" id="xmb_wifi_2">
+          <layout_hint size="20, 16" />
+        </plane>
+        <plane style="xmb_style_icon" texture="tex_wifi_3" id="xmb_wifi_3">
+          <layout_hint size="20, 16" />
+        </plane>
         <plane style="xmb_style_icon" id="xmb_clock_line">
           <layout_hint size="220, 1" />
         </plane>
@@ -399,6 +409,9 @@
     <texture src="texture/slider.png" type="texture/png" id="tex_slider" />
     <texture src="texture/knob.png" type="texture/png" id="tex_knob" />
     <texture src="texture/bolt.png" type="texture/png" id="tex_bolt" />
+    <texture src="texture/wifi_1.png" type="texture/png" id="tex_wifi_1" />
+    <texture src="texture/wifi_2.png" type="texture/png" id="tex_wifi_2" />
+    <texture src="texture/wifi_3.png" type="texture/png" id="tex_wifi_3" />
     <texture src="texture/row_glow.png" type="texture/png" id="tex_row_glow" />
     <texture src="texture/folder.gxt" type="texture/gxt" id="tex_folder" />
     <texture src="texture/folder_game.gxt" type="texture/gxt" id="tex_folder_game" />

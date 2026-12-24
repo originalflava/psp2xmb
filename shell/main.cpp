@@ -74,7 +74,7 @@ static volatile int s_log_len, s_log_lock, s_log_dropped;
 static int s_log_verbose;
 static int log_important(const char *l) {
     static const char *const k[] = {"fail", "error", "crash", "cannot", "missing", "not loaded", "disabled",
-                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:", "icons:", "cache:", "apps:", "names.txt:", "stack:", "mem:", "custom icon:", "rom icons:", "console icons:", "storage:", "system info:", "keyboard:", "notif", "issue #", "text:", "pad:"};
+                                    "X gate", "####", "boot:", "crash", " 0x8", "dropped", "custom category", "store row", "ps: switcher", "ps: store", "folder crumb", "focus: home", "triangle menu", "status bar: taps", "oled:", "wifi:", "launch:", "focus: LiveArea", "pool:", "cards:", "icon style", "not converted yet", "own shape", "ps1:", "icons:", "cache:", "apps:", "names.txt:", "stack:", "mem:", "custom icon:", "rom icons:", "console icons:", "storage:", "system info:", "keyboard:", "notif", "issue #", "text:", "pad:"};
     for (unsigned i = 0; i < sizeof k / sizeof k[0]; i++)
         if (sceClibStrstr(l, k[i])) return 1;
     return 0;
@@ -205,6 +205,7 @@ static int s_start_cat = -1; /* XMB Settings "Start in": -1 the last used catego
 static int s_sort;      /* XMB Settings "Sort": 0 recently played first, 1 A-Z, 2 Manual (Square = Move, order.txt) */
 static int s_vol_level = 2; /* XMB Settings "Sound volume": 0 low, 1 mid, 2 high */
 static int s_bat_on = 1;   /* XMB Settings "Battery %" next to the clock */
+static int s_wifi_on = 1;  /* XMB Settings "Wi-Fi icon" left of the date */
 static int s_clock_force;  /* redraw the clock line now */
 static int s_idle_opt = 1; /* XMB Settings "Idle dim": index into k_idle_s */
 static int s_la_skip; /* XMB Settings > Display > X button (user): 1 = X starts games and apps directly, no LiveArea */
@@ -527,7 +528,7 @@ static void cat_hd_update(void);
 static int s_cat_hd_gen; /* bumped whenever a category icon's texture changes (its 128 px copy in or out) */
 static void glow_update(void);
 static int s_sub_off; /* user: no "Last played / Version" line under the selected item */
-#define CFG_ROWS 30 /* + Menu size (29) */ /* + Switcher shortcuts (28, issue #23) */ /* + Scroll animation (27) */ /* + About psp2xmb (26, issue #20) */ /* + Notifications (25) */ /* + Icon style (24) */ /* + X button (23) */ /* + OLED care (22) */ /* + Debug log (21) */ /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
+#define CFG_ROWS 31 /* + Wi-Fi icon (30) */ /* + Menu size (29) */ /* + Switcher shortcuts (28, issue #23) */ /* + Scroll animation (27) */ /* + About psp2xmb (26, issue #20) */ /* + Notifications (25) */ /* + Icon style (24) */ /* + X button (23) */ /* + OLED care (22) */ /* + Debug log (21) */ /* + Icons (theme folder / PS3) */ /* Start in, Wave colour, 6 categories, Hidden apps, Sounds, Sort, Volume, Battery, Idle dim, Arrange, ROMs, Custom categories, Select button, Wave on/off, Game info line */
 #define ROM_CONSOLES 34 /* +ScummVM, PICO-8, RPG Maker, Flash (0.3.1) */ /* k_cores; new consoles only ever go at the end (settings save "emu <index>") */
 #define EMU_LEN 24 /* "@mednafen_pce_fast" (Emu4Vita++ core) + NUL */
 /* with ROMs shown, one "<console> emulator" row per console follows */
@@ -1333,14 +1334,14 @@ static int cfg_group_rows(int g, short *out) {
             for (int k = 0; k < NSYS; k++) out[n++] = (short)(INFO_SYS + k);
         return n;
     }
-    static const signed char rows[NGROUPS - 2][12] = {
+    static const signed char rows[NGROUPS - 2][13] = {
         {1, 20, -1},          /* Wave colour, Icons (Wave on/off removed: user, test10, it never worked) */
         {0, 14, 2, 16, -1},   /* Start in, Arrange, Show / Hide, Custom categories */
-        {10, 27, 29, 19, 12, 13, 23, 24, 22, 28, 21, -1}, /* Sort, Scroll animation, Menu size, Game info line, Battery, Idle dim, X button, Icon style, OLED care, Switcher shortcuts, Debug log */
+        {10, 27, 29, 19, 12, 30, 13, 23, 24, 22, 28, 21, -1}, /* Sort, Scroll animation, Menu size, Game info line, Battery, Wi-Fi icon, Idle dim, X button, Icon style, OLED care, Switcher shortcuts, Debug log */
         {9, 11, -1},          /* Sounds, Volume */
         {15, -1}};            /* ROMs, then one emulator row per console */
     int n = 0;
-    for (int i = 0; i < 12 && rows[g][i] >= 0; i++) out[n++] = (short)rows[g][i];
+    for (int i = 0; i < 13 && rows[g][i] >= 0; i++) out[n++] = (short)rows[g][i];
     if (g == G_ROMS && s_roms_on) {
         int any = 0;
         for (int c = 0; c < ROM_CONSOLES; c++) any |= s_rom_seen[c] > 0;
@@ -3465,6 +3466,54 @@ static ui::Text *s_battery;
 static ui::Widget *s_bat_bolt;
 static int s_bat_room, s_bat_chg, s_bat_digits; /* % shown (room kept), charging (bolt shown), digits in the % */
 #define BAT_ROOM 52
+/* Wi-Fi: a small fan left of the date while connected (rco xmb_wifi_1..3 =
+ * bars, one shown at a time), hidden when not. s_wifi_x: its centre, screen
+ * px at Menu size Normal.
+ * SceNetCtl isn't linked: its two calls are looked up in SceShell's own
+ * SceLibNetCtl on every poll (every 2 s), so a missing module only means no
+ * icon, and no pointer outlives the module. */
+#define WIFI_PLANES 3
+static ui::Widget *s_wifi[WIFI_PLANES];
+static int s_wifi_lvl, s_wifi_x; /* bars shown, 0 = hidden */
+extern "C" int taiGetModuleExportFunc(const char *modname, uint32_t libnid, uint32_t funcnid, uintptr_t *func);
+static int wifi_bars(int pct) { return pct >= 67 ? 3 : pct >= 34 ? 2 : 1; }
+static int wifi_poll(void) {
+    static int last = -1000;
+    int state = 0, pct = -1, r;
+    uint64_t t = now_us();
+    uintptr_t fs = 0, fi = 0;
+    r = taiGetModuleExportFunc("SceLibNetCtl", 0xC6083AE1, 0x6D26AC68, &fs);              /* sceNetCtlInetGetState */
+    if (r >= 0) r = taiGetModuleExportFunc("SceLibNetCtl", 0xC6083AE1, 0xB26D07F3, &fi); /* sceNetCtlInetGetInfo */
+    if (r >= 0 && fs && fi) {
+        r = ((int (*)(int *))fs)(&state);
+        if (r >= 0 && state == 3) { /* connected */
+            alignas(4) char info[256]; /* SceNetCtlInfo: a 0x100 byte union */
+            sce_paf_memset(info, 0, sizeof info);
+            r = ((int (*)(int, void *))fi)(10, info); /* SCE_NETCTL_INFO_GET_RSSI_PERCENTAGE */
+            if (r >= 0) pct = *(int *)info;
+        }
+    }
+    int bars = 0;
+    if (pct > 0) {
+        /* 5% of slack around each limit, so the bars don't flicker */
+        int lo = wifi_bars(pct - 5), hi = wifi_bars(pct + 5);
+        bars = !s_wifi_lvl ? wifi_bars(pct) : s_wifi_lvl < lo ? lo : s_wifi_lvl > hi ? hi : s_wifi_lvl;
+    }
+    int what = r < 0 ? r : bars;
+    static int logged;
+    if (what != last && logged < 12) {
+        logged++;
+        xs_log("wifi: %d bars (state %d, signal %d%%, result %08X, %d us)", bars, state, pct, r, (int)(now_us() - t));
+    }
+    last = what;
+    return bars;
+}
+/* the date and time's width at 16 pt, for the icon's place: digits 10.5 px,
+ * "/" 7, the gap 13, ":" 5, " " 6, "AM" / "PM" 34 (measured on a photo) */
+static float clock_width(int month, int day, int h12) {
+    int digits = (month > 9 ? 2 : 1) + (day > 9 ? 2 : 1) + (h12 > 9 ? 2 : 1) + 2;
+    return (float)digits * 10.5f + 65.0f;
+}
 /* OLED care: the clock band (text + line) steps around an 8-step loop, one
  * step a minute, at most 3 px each way, so its glyph edges never sit on
  * the same pixels for hours. Off: the base place (text ends at screen x 944). */
@@ -3473,7 +3522,7 @@ static void clock_place(int minute_of_day) {
     static int placed = -1000; /* nothing placed yet (-2 matched "no drift, % shown": the % stayed mid-screen) */
     int i = s_oled ? minute_of_day & 7 : -1;
     int chg = s_bat_room && s_bat_chg && s_bat_bolt;
-    int key = ((((i + 1) * 2 + s_bat_room) * 2 + chg) * 4 + (s_bat_digits & 3)) * 4 + s_ui_opt;
+    int key = (((((i + 1) * 2 + s_bat_room) * 2 + chg) * 4 + (s_bat_digits & 3)) * 4 + s_ui_opt) * 1024 + (s_wifi_x & 1023);
     if (key == placed) return;
     if (s_oled && placed < 0) xs_log("oled: clock drift on, step %d", i);
     if (placed == -1000) xs_log("clock: placed, battery %% at x %d (bolt: faint shadow)", (int)(944.0f - (float)BAT_ROOM + 6.0f));
@@ -3491,6 +3540,8 @@ static void clock_place(int minute_of_day) {
      * "%" 14.8 px of ink), raised 3 px to sit on the "%"'s middle */
     float tw = (float)s_bat_digits * 10.5f + 14.8f;
     if (s_bat_bolt) s_bat_bolt->SetPos(CLK_X(944.0f - (float)BAT_ROOM + 6.0f + tw + 4.0f + 5.0f - 480.0f) + dx, CLK_Y(272.0f - 52.0f + 2.0f) + dy, 0.0f), s_bat_bolt->SetScale(1.1f * k, 1.1f * k, 1.0f); /* user: 1 px lower than the +3; 10% larger */
+    for (int w = 0; w < WIFI_PLANES; w++) /* raised 1 px: the fan's middle on the digits' */
+        if (s_wifi[w]) s_wifi[w]->SetPos(CLK_X((float)s_wifi_x - 480.0f) + dx, CLK_Y(272.0f - 52.0f + 1.0f) + dy, 0.0f), s_wifi[w]->SetScale(k, k, 1.0f);
     if (s_clock_line) s_clock_line->SetPos(CLK_X(944.0f - 110.0f - 480.0f) + dx, CLK_Y(272.0f - 66.0f) + dy, 0.0f), s_clock_line->SetScale(k, k, 1.0f);
 #undef CLK_X
 #undef CLK_Y
@@ -3515,6 +3566,7 @@ static void update_clock(void) {
     if (!s_bat_on) bat = -1;
     /* charging: the bolt shows; plugged in at 100% (full) it doesn't */
     int chg = bat >= 0 && bat < 100 && scePowerIsBatteryCharging() > 0;
+    s_wifi_lvl = s_wifi_on && s_wifi[0] ? wifi_poll() : 0; /* idle_tick shows it */
     int key = ((((dt.month * 32 + dt.day) * 24 + dt.hour) * 60 + dt.minute) * 128 + (bat + 1)) * 2 + chg;
     if (key == shown && !s_clock_force) return;
     s_clock_force = 0;
@@ -3526,8 +3578,10 @@ static void update_clock(void) {
     s_bat_digits = bat >= 100 ? 3 : bat >= 10 ? 2 : 1;
     s_bat_room = bat >= 0 && s_battery;
     wave_clock_tick(dt.month, dt.day, dt.hour, dt.minute);
-    clock_place(dt.hour * 60 + dt.minute);
     int h = dt.hour % 12;
+    /* 10 px of icon, 5 px of space (+ 2 px of the texture's margin) */
+    s_wifi_x = (int)(944.0f - (s_bat_room ? (float)BAT_ROOM : 0.0f) - clock_width(dt.month, dt.day, h ? h : 12) - 15.0f);
+    clock_place(dt.hour * 60 + dt.minute);
     char b[32];
     int n = sceClibSnprintf(b, sizeof b, "%d/%d  %d:%02d %s", dt.month, dt.day, h ? h : 12, dt.minute, dt.hour < 12 ? "AM" : "PM");
     /* an old rco without xmb_battery: the % stays in the clock line (no pulse) */
@@ -3796,6 +3850,7 @@ static void save_settings_now(void) {
     if (!s_icon_card) n += sceClibSnprintf(b + n, sizeof b - n, "iconvita 1\n");
     if (s_icon_set) n += sceClibSnprintf(b + n, sizeof b - n, "icons theme\n");
     if (s_log_verbose) n += sceClibSnprintf(b + n, sizeof b - n, "log debug\n");
+    if (!s_wifi_on) n += sceClibSnprintf(b + n, sizeof b - n, "wifiicon 0\n");
     n = settings_room(fd, b, n, &total);
     n += sceClibSnprintf(b + n, sizeof b - n, "sfx %d\n", s_sfx_on);
     n += sceClibSnprintf(b + n, sizeof b - n, "sort %d\nvolume %d\nbattery %d\nidle %d\n", s_sort, s_vol_level, s_bat_on, s_idle_opt);
@@ -3842,6 +3897,7 @@ static void load_settings(void) {
         if (sceClibStrncmp(l, "iconvita 1", 10) == 0) s_icon_card = 0;
         if (sceClibStrncmp(l, "icons theme", 11) == 0) s_icon_set = 1;
         if (sceClibStrncmp(l, "log debug", 9) == 0) s_log_verbose = 1;
+        if (sceClibStrncmp(l, "wifiicon 0", 10) == 0) s_wifi_on = 0;
         if (sceClibStrncmp(l, "wavec ", 6) == 0 && l[6] >= '0' && l[6] <= '2' && l[7] == ' ' && wavec()) {
             uint8_t v[WC];
             int ok = 1, nv = 9;
@@ -4128,6 +4184,9 @@ static void cfg_line(int r, wchar_t *line) {
     } else if (r == 12) {
         w_copy(line, 64, L"Battery %:  ");
         w_cat_ascii(line, 64, s_bat_on ? "Shown" : "Hidden");
+    } else if (r == 30) {
+        w_copy(line, 64, L"Wi-Fi icon:  ");
+        w_cat_ascii(line, 64, s_wifi_on ? "Shown" : "Hidden");
     } else if (r == 13) {
         w_copy(line, 64, L"Idle dim:  ");
         w_cat_ascii(line, 64, k_idle_name[s_idle_opt]);
@@ -4763,12 +4822,12 @@ static void wave_preview(void) {
 
 /* XMB Settings > Reset XMB Settings > Yes (user): every setting back to
  * its default - start category, wave colour + custom colours + on/off,
- * sounds, sort, volume, battery, idle dim, ROMs, Select button, emulators,
+ * sounds, sort, volume, battery, Wi-Fi icon, idle dim, ROMs, Select button, emulators,
  * category order and hidden categories, game info line. Kept: custom
  * categories and the apps in them, folders, hidden apps (user content). */
 static void reset_all_settings(void) {
     int roms = s_roms_on;
-    s_start_cat = -1, s_sort = 0, s_vol_level = 2, s_anim_opt = 0, s_ui_opt = 0, s_bat_on = 1, s_idle_opt = 1, s_roms_on = 0, s_sfx_on = 1;
+    s_start_cat = -1, s_sort = 0, s_vol_level = 2, s_anim_opt = 0, s_ui_opt = 0, s_bat_on = 1, s_wifi_on = 1, s_idle_opt = 1, s_roms_on = 0, s_sfx_on = 1;
     s_sub_off = 0, s_wave_preset = 1, s_log_verbose = 0, s_oled = 0, s_la_skip = 0, s_store_row = 0;
     if (!s_icon_card) s_icon_card = 1, icons_restyle();
     if (s_icon_set) s_icon_set = 0, s_icon_restart = 1;
@@ -4914,6 +4973,11 @@ static void cfg_activate(int r) {
         s_clock_force = 1;
         save_settings();
         xs_log("settings: battery %d", s_bat_on);
+    } else if (r == 30) {
+        s_wifi_on = !s_wifi_on;
+        s_clock_force = 1;
+        save_settings();
+        xs_log("settings: wifi icon %d", s_wifi_on);
     } else if (r == 13) {
         s_idle_opt = (s_idle_opt + 1) % 5;
         save_settings();
@@ -5926,6 +5990,14 @@ static void idle_tick(int active) {
             bset = ca, chg_set = s_bat_chg;
             if (s_battery) s_battery->SetColor(1.0f, 1.0f, 1.0f, ca);
             if (s_bat_bolt) s_bat_bolt->SetColor(1.0f, 1.0f, 1.0f, s_bat_chg ? ca : 0.0f);
+        }
+        /* and so does the Wi-Fi icon */
+        static float wset = -1.0f;
+        static int lvl_set = -1;
+        if (ca != wset || s_wifi_lvl != lvl_set) {
+            wset = ca, lvl_set = s_wifi_lvl;
+            for (int w = 0; w < WIFI_PLANES; w++)
+                if (s_wifi[w]) s_wifi[w]->SetColor(1.0f, 1.0f, 1.0f, w == s_wifi_lvl - 1 ? 0.9f * ca : 0.0f);
         }
     }
     if (!active) a = 1.0f; /* away: back at once */
@@ -8983,6 +9055,13 @@ static void open_page(void) {
     s_bat_bolt = s_page->FindChild("xmb_bat_bolt");
     if (s_bat_bolt) s_bat_bolt->SetColor(1.0f, 1.0f, 1.0f, 0.0f), s_bat_bolt->SetScale(1.1f, 1.1f, 1.0f); /* user: 10% larger */
     xs_log("clock: battery text %s, charging bolt %s", s_battery ? "found" : "missing (old rco?): % stays in the clock line", s_bat_bolt ? "found (steady, 110%, 1 px lower)" : "missing");
+    for (int w = 0; w < WIFI_PLANES; w++) {
+        char id[16];
+        sceClibSnprintf(id, sizeof id, "xmb_wifi_%d", w + 1);
+        s_wifi[w] = s_page->FindChild(id);
+        if (s_wifi[w]) s_wifi[w]->SetColor(1.0f, 1.0f, 1.0f, 0.0f);
+    }
+    xs_log("wifi: icon %s", s_wifi[0] && s_wifi[1] && s_wifi[2] ? "found" : "missing (old rco?)");
     s_clock_line = s_page->FindChild("xmb_clock_line");
     if (s_clock_line) s_clock_line->SetPos(944.0f - 110.0f - 480.0f, 272.0f - 66.0f, 0.0f), s_clock_line->SetColor(1.0f, 1.0f, 1.0f, 0.25f);
     if (s_dim_plane) s_dim_plane->SetColor(0.0f, 0.0f, 0.0f, 0.0f), s_dim_plane->SetPos(0.0f, 0.0f, 0.0f);

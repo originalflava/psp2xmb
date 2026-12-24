@@ -34,6 +34,7 @@ psp2xmb is a taiHEN plugin that turns the LiveArea home screen into a PS3-style 
   - **PS3 Style**: each game's LiveArea image as a wide card. The selected row gets a sharp, full-size copy.
   - **Vita Style**: the round bubble icons.
 - **Clock, date and battery** top right, PS3-style, with a charging bolt.
+- **Wi-Fi icon** left of the date while connected, 1 to 3 bars. Hide it with Display > Wi-Fi icon.
 - **Game info line**: last played or version under the selected item, or hidden.
 - **Sounds**: PS3 XMB sounds on every step, with three volume levels.
 - **Idle dim**: the screen dims after 30 seconds to 10 minutes, or never.
@@ -104,7 +105,7 @@ Everything is in **Settings → XMB Settings**, in PS3-style submenus:
 |---|---|
 | **Theme** | Wave colour, Icons (PS3 / Theme folder) |
 | **Categories** | Start in, Arrange categories, Show / Hide Categories, Custom categories |
-| **Display** | Sort, Scroll animation, Menu size, Game info line, Battery %, Idle dim, X button, Icon style, OLED care, Switcher shortcuts, Debug log |
+| **Display** | Sort, Scroll animation, Menu size, Game info line, Battery %, Wi-Fi icon, Idle dim, X button, Icon style, OLED care, Switcher shortcuts, Debug log |
 | **Sound** | Sounds, Sound volume |
 | **Select button** | Off or Arrange categories |
 | **Hidden apps** | bring hidden apps back |
